@@ -277,19 +277,45 @@ Function .onInit
   Call AcquirePreviewDeploymentLock
 FunctionEnd
 
+; Keep NSIS's existing-name normalization for upgrades. Its directory lookup
+; fails for a new folder, so normalize the spelling alone in that case.
+Function NormalizePreviewDestinationPath
+  Exch $0
+  Push $1
+  Push $2
+  StrCpy $2 $0 2 1
+  StrCmp $2 ":\" 0 preview_destination_path_invalid
+  ClearErrors
+  GetFullPathName $1 "$0"
+  IfErrors 0 preview_destination_path_done
+  ClearErrors
+  System::Call '$SYSDIR\kernel32.dll::GetFullPathNameW(w r0, i ${NSIS_MAX_STRLEN}, w .r1, p 0) i.r2'
+  StrCmp $2 "error" preview_destination_path_invalid
+  StrCmp $2 0 preview_destination_path_invalid
+  IntCmpU $2 ${NSIS_MAX_STRLEN} preview_destination_path_invalid preview_destination_path_done preview_destination_path_invalid
+preview_destination_path_invalid:
+  StrCpy $1 ""
+preview_destination_path_done:
+  StrCpy $0 $1
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
 ; A selected folder must be empty or contain this preview's own application.
 ; This avoids placing preview runtime files into another application's folder.
 Function CheckPreviewDestination
   Push $0
   Push $1
   StrCpy $PreviewDestinationOwned 0
-  ClearErrors
-  GetFullPathName $INSTDIR "$INSTDIR"
-  IfErrors destination_unsafe
-  StrCpy $0 $INSTDIR 2 1
-  StrCmp $0 ":\" 0 destination_unsafe
-  StrLen $0 $INSTDIR
-  IntCmp $0 3 destination_unsafe destination_unsafe 0
+  Push "$INSTDIR"
+  Call NormalizePreviewDestinationPath
+  Pop $0
+  StrCpy $1 $0 2 1
+  StrCmp $1 ":\" 0 destination_unsafe
+  StrLen $1 $0
+  IntCmp $1 3 destination_unsafe destination_unsafe 0
+  StrCpy $INSTDIR $0
   Push "$INSTDIR"
   Call IsSafePreviewPath
   Pop $0
@@ -307,11 +333,9 @@ destination_recovery_check:
     ; preserves startup commands and prevents two stable installs sharing it.
     ReadRegStr $0 HKCU "${APP_KEY}" "InstallLocation"
     StrCmp $0 "" destination_registered_path_done
-    StrCpy $1 $0 2 1
-    StrCmp $1 ":\" 0 destination_registered_path_mismatch
-    ClearErrors
-    GetFullPathName $0 "$0"
-    IfErrors destination_registered_path_mismatch
+    Push "$0"
+    Call NormalizePreviewDestinationPath
+    Pop $0
     StrCmp $0 $INSTDIR destination_registered_path_done
   destination_registered_path_mismatch:
     Pop $1
@@ -1444,9 +1468,10 @@ stable_staged_done:
   System::Store "l"
 FunctionEnd
 
-; A repeat install of this exact release can replace its own identical files.
-; Hash and move the installed file through the same write-denying handle.
-Function BackUpIdenticalStableFile
+; A reinstall can replace identical files and the packaging files from the
+; two public 0.7.0 Setups. Match each digest only at its original relative
+; path and move the installed file through the same write-denying handle.
+Function BackUpStableReinstallFile
   System::Store "s"
   Pop $0 ; relative path
   Pop $1 ; staged path
@@ -1454,11 +1479,33 @@ Function BackUpIdenticalStableFile
   Push "$1"
   Call ReadStableStagedSHA256
   Pop $3
-  StrCmp $3 "" stable_identical_done
+  StrCmp $3 "" stable_reinstall_done
+  !if "${APP_VERSION}" == "0.7.0"
+  !if "${APP_SHA256}" == "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"
+    ; Digests are from the original public Setup and its public folder fix.
+    ${Switch} $0
+      ${Case} "BUILD-SOURCE.json"
+        StrCpy $3 "$3|543DDAA26690B293F4812B77364F283545A2903AE82E650CF5023032986F1843|1C557F445DA11671F90E1010C6764F586DD875A1B49FB98F6606449F7232E865"
+        ${Break}
+      ${Case} "SHA256SUMS.txt"
+        StrCpy $3 "$3|E8746D2E1878B654EA7CDB4A5AB9615127CCA88AEBE13E343309BF915C7F2569|E263A2E6A040A60D96520D5A55D939E1540E3F17BAC6F22DE8D001892D6BAB8C"
+        ${Break}
+      ${Case} "SIGNATURES.json"
+        StrCpy $3 "$3|E31292C050CD6CCBF44882904F3027CC8718AC830A59D0A83A355371B782968A|6BBB27BF4C2FD8E14981DB9C9C43D6DB39AEE4964356AE2225DCD8C35E298D9B"
+        ${Break}
+      ${Case} "SOURCE.json"
+        StrCpy $3 "$3|B3DF7926314458C0BAED736F3144D4491A26487895DDECD366B682E91983A6A0|24599ABF3D575603BDA3705AF673474150C5C52A85A8ADB1F8B548A7A62FC7E0"
+        ${Break}
+      ${Case} "Uninstall.exe"
+        StrCpy $3 "$3|C8FE331DFFB6DD76C58FE3AD020D1AF8F2982C1630B1DFE81D54FA1DF4071DF3|39DB8FA39AB40FF9D267A1E31A646C87A731D7703352D71317BD09B309C20ED8"
+        ${Break}
+    ${EndSwitch}
+  !endif
+  !endif
   Push "$0"
   Push "$3"
   Call RetirePreviewInstalledFile
-stable_identical_done:
+stable_reinstall_done:
   System::Store "l"
 FunctionEnd
 
@@ -1813,11 +1860,11 @@ publish_file_exists:
   StrCmp $4 0 0 publish_file_failed
   !ifdef SNIP_STUDIO_STABLE
     ; A legacy file still present either was not owned or could not be moved.
-    ; Preserve it and roll back. For a reinstall, check exact staged bytes.
+    ; Preserve it and roll back. A reinstall may only move verified files.
     StrCmp $StableLegacyUpgrade 1 publish_file_failed
     Push "$2"
     Push "$5"
-    Call BackUpIdenticalStableFile
+    Call BackUpStableReinstallFile
     StrCmp $StableOriginalMoved 1 0 publish_file_failed
   !else
     ${GetParent} "$3" $4

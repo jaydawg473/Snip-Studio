@@ -27,6 +27,9 @@ function Get-PolicyFailures([string]$Text) {
     $find = Get-InstallerBlock $Text 'Function FindInstalledPreviewWindow' 'FunctionEnd'
     $close = Get-InstallerBlock $Text 'Function CloseInstalledPreviewForUpdate' 'FunctionEnd'
     $publisher = Get-InstallerBlock $Text 'Function PublishPreviewStagedFile' 'FunctionEnd'
+    $reinstall = Get-InstallerBlock $Text 'Function BackUpStableReinstallFile' 'FunctionEnd'
+    $reinstallPaths = @([regex]::Matches($reinstall, '(?m)^\s*\$\{Case\} "([^"]+)"') |
+        ForEach-Object { $_.Groups[1].Value })
     $retire = Get-InstallerBlock $Text 'Function RetirePreviewInstalledFile' 'FunctionEnd'
     $restore = Get-InstallerBlock $Text 'Function RestorePreviewOriginalFile' 'FunctionEnd'
     $owned = Get-InstallerBlock $Text 'Function un.VerifyStableUninstallOwnership' 'FunctionEnd'
@@ -52,8 +55,11 @@ function Get-PolicyFailures([string]$Text) {
         ))
         'Require the original installation path for an existing upgrade' = (Test-Order $destination @(
             'ReadRegStr $0 HKCU "${APP_KEY}" "InstallLocation"',
-            'GetFullPathName $0 "$0"', 'StrCmp $0 $INSTDIR destination_registered_path_done',
-            'destination_registered_path_mismatch:', 'Abort'
+            'StrCmp $0 "" destination_registered_path_done',
+            'Push "$0"', 'Call NormalizePreviewDestinationPath', 'Pop $0',
+            'StrCmp $0 $INSTDIR destination_registered_path_done',
+            'destination_registered_path_mismatch:', 'SetErrorLevel 2', 'Abort',
+            'destination_registered_path_done:'
         ))
         'Recognize the verified public v0.6.21 launcher' = $Text.Contains(
             'StrCmp $5 "291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E" 0 destination_owner_free'
@@ -102,9 +108,19 @@ function Get-PolicyFailures([string]$Text) {
         ))
         'Reject a legacy file still present at a replacement path' = (Test-Order $publisher @(
             'publish_file_exists:', 'StrCmp $PreviewDestinationOwned 1 0 publish_file_failed',
-            'StrCmp $StableLegacyUpgrade 1 publish_file_failed', 'Call BackUpIdenticalStableFile',
+            'StrCmp $StableLegacyUpgrade 1 publish_file_failed', 'Call BackUpStableReinstallFile',
             'StrCmp $StableOriginalMoved 1 0 publish_file_failed', 'publish_staged:', 'Rename "$2" "$1"'
         ))
+        'Limit reinstall compatibility to the five public packaging paths for the published 0.7.0 launcher' = (
+            (Test-Order $reinstall @('Call ReadStableStagedSHA256', 'StrCmp $3 "" stable_reinstall_done',
+                '!if "${APP_VERSION}" == "0.7.0"',
+                '!if "${APP_SHA256}" == "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"',
+                '${Switch} $0', '${EndSwitch}', '!endif', '!endif', 'Push "$0"', 'Push "$3"',
+                'Call RetirePreviewInstalledFile')) -and
+            ($reinstallPaths -join ',') -ceq 'BUILD-SOURCE.json,SHA256SUMS.txt,SIGNATURES.json,SOURCE.json,Uninstall.exe' -and
+            [regex]::Matches($reinstall, '(?m)^\s*StrCpy \$3 "\$3\|[A-F0-9]{64}\|[A-F0-9]{64}"\s*$').Count -eq 5 -and
+            !$reinstall.Contains('${Default}')
+        )
         'Bind previous-file identity and verify no alternate streams before moving' = (Test-Order $retire @(
             'CreateFileW(w r1, i 0x80010000, i 1', 'StrCmp $6 0 0 retirement_free_stream_info',
             'CompareStringOrdinal', 'Call ReadPreviewRetiredSHA256', 'retirement_hash_match:',
@@ -174,6 +190,8 @@ if ($failures.Count) { throw "Stable installer policy failed: $($failures -join 
 
 $mutations = @{
     '${IfNot} ${IsNativeAMD64}' = '${IfNot} ${RunningX64}'
+    'Call NormalizePreviewDestinationPath' = 'GetFullPathName $0 "$0"'
+    'StrCmp $0 $INSTDIR destination_registered_path_done' = 'Goto destination_registered_path_done'
     '0 destination_owner_free ; stable 0.6.21' = '0 destination_owner_verified ; stable 0.6.21'
     '/SD IDNO IDYES stable_exit_confirmed' = '/SD IDYES IDYES stable_exit_confirmed'
     'FindWindowExW(p -3, p r0, p 0, w r1)' = 'FindWindowExW(p -3, p r0, p 0, p 0)'
@@ -182,6 +200,9 @@ $mutations = @{
     'StrCmp $R7 0 stable_close_wait_for_exit' = 'StrCmp $R7 0 preview_close_release'
     'StrCmp $4 0 stable_close_exited' = 'StrCmp $4 0 preview_close_again'
     'StrCmp $StableLegacyUpgrade 1 publish_file_failed' = 'StrCmp $StableLegacyUpgrade 1 publish_staged'
+    '!if "${APP_VERSION}" == "0.7.0"' = '!if 1'
+    '${Case} "Uninstall.exe"' = '${Case} "user-settings.json"'
+    'StrCpy $3 "$3|C8FE331DFFB6DD76C58FE3AD020D1AF8F2982C1630B1DFE81D54FA1DF4071DF3|39DB8FA39AB40FF9D267A1E31A646C87A731D7703352D71317BD09B309C20ED8"' = 'StrCpy $3 "$3|*"'
     'StrCmp $4 $5 retirement_backup_file' = 'Goto retirement_backup_file'
     'StrCmp $5 "$R0" 0 stable_remove_free' = 'StrCmp $5 "$R0" 0 stable_remove_kept'
     'CopyFileW(w r1, w r0, i 1)' = 'CopyFileW(w r1, w r0, i 0)'
@@ -195,4 +216,4 @@ foreach ($before in $mutations.Keys) {
     }
 }
 
-"PASS: 21 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: 22 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."

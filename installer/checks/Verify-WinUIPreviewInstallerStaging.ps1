@@ -23,11 +23,14 @@ function Find-InstallPolicyFailures([string]$Text) {
     $activate = Get-Body $Text 'Function PublishPreviewStagedFile' 'FunctionEnd'
     $restore = Get-Body $Text 'Function RestorePreviewOriginalFile' 'FunctionEnd'
     $rollback = Get-Body $Text 'Function RollBackPreviewDeployment' 'FunctionEnd'
+    $prepareStage = Get-Body $Text 'Function PreparePreviewStage' 'FunctionEnd'
     $stageFailure = Get-Body $Text 'Function AbortPreviewStaging' 'FunctionEnd'
     $deleteStagedFile = Get-Body $Text 'Function DeletePreviewStagedFile' 'FunctionEnd'
     $deleteStagedDirectory = Get-Body $Text 'Function RemoveEmptyPreviewStageDirectory' 'FunctionEnd'
     $stageCleanup = Get-Body $Text 'Function RemovePreviewStagedFiles' 'FunctionEnd'
     $discard = Get-Body $Text 'Function DiscardPreviewStage' 'FunctionEnd'
+    $normalizeDestination = Get-Body $Text 'Function NormalizePreviewDestinationPath' 'FunctionEnd'
+    $safePath = Get-Body $Text 'Function ${Prefix}IsSafePreviewPath' 'FunctionEnd'
     $destination = Get-Body $Text 'Function CheckPreviewDestination' 'FunctionEnd'
     $destinationState = Get-Body $Text 'Function ReadPreviewDestinationState' 'FunctionEnd'
     $destinationOwner = Get-Body $Text 'Function VerifyOwnedPreviewLauncher' 'FunctionEnd'
@@ -112,6 +115,31 @@ function Find-InstallPolicyFailures([string]$Text) {
             -not $destination.Contains('Call DiscardPreviewStage') -and
             -not $uninstallInit.Contains('RMDir')
         )
+        'New destinations use bounded path normalization without requiring the folder to exist' = (
+            Test-LineOrder $normalizeDestination @(
+                'StrCpy $2 $0 2 1', 'StrCmp $2 ":\" 0 preview_destination_path_invalid',
+                'GetFullPathName $1 "$0"', 'IfErrors 0 preview_destination_path_done',
+                '::GetFullPathNameW(w r0, i ${NSIS_MAX_STRLEN}, w .r1, p 0) i.r2',
+                'StrCmp $2 "error" preview_destination_path_invalid',
+                'StrCmp $2 0 preview_destination_path_invalid',
+                'IntCmpU $2 ${NSIS_MAX_STRLEN} preview_destination_path_invalid preview_destination_path_done preview_destination_path_invalid',
+                'preview_destination_path_invalid:', 'StrCpy $1 ""',
+                'preview_destination_path_done:', 'StrCpy $0 $1', 'Exch $0'
+            )
+        )
+        'Setup validates the selected path and defers directory creation until staging' = (
+            $Text.Contains('!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckPreviewDestination') -and
+            (Test-LineOrder $destination @(
+                'Push "$INSTDIR"', 'Call NormalizePreviewDestinationPath', 'Pop $0',
+                'StrCmp $1 ":\" 0 destination_unsafe', 'IntCmp $1 3 destination_unsafe destination_unsafe 0',
+                'StrCpy $INSTDIR $0', 'Push "$INSTDIR"', 'Call IsSafePreviewPath', 'Pop $0',
+                'StrCmp $0 1 destination_recovery_check', 'destination_unsafe:', 'Abort',
+                'destination_recovery_check:', 'Call ReadPreviewDestinationState'
+            )) -and
+            -not [regex]::IsMatch($destination, '(?m)^\s*(?:CreateDirectory|GetFullPathName)\b') -and
+            (Test-LineOrder $prepareStage @('StrCpy $PreviewInstallRoot $INSTDIR',
+                'CreateDirectory "$PreviewInstallRoot"', 'IfErrors staging_directory_failed'))
+        )
         'Destination scan proves absence or clean enumeration completion' = (
             (Test-LineOrder $destinationState @('StrCpy $7 "unknown"', '::GetFileAttributesW(w r0) i.r1 ?e',
                 'StrCmp $1 -1 0 destination_state_directory', 'StrCmp $3 2 destination_state_empty',
@@ -183,8 +211,16 @@ function Find-InstallPolicyFailures([string]$Text) {
             $Text.Contains('Call RemoveEmptyPreviewStageDirectory')
         )
         'Native path validation rejects links and treats API failure as an error' = (
-            $Text.Contains('FILE_ATTRIBUTE_REPARSE_POINT') -and
-            $Text.Contains('StrCmp $1 "error" preview_path_unsafe')
+            Test-LineOrder $safePath @(
+                '::GetFileAttributesW(w r0) i.r1 ?e', 'StrCmp $1 "error" preview_path_unsafe',
+                'StrCmp $1 -1 preview_path_missing', 'IntOp $2 $1 & 0x400',
+                'StrCmp $2 0 preview_path_parent preview_path_unsafe', 'preview_path_missing:',
+                'StrCmp $2 2 preview_path_parent', 'StrCmp $2 3 0 preview_path_unsafe',
+                'preview_path_parent:', '${GetParent} "$0" $3', 'StrCpy $0 $3',
+                'StrCmp $1 2 0 preview_path_component', 'StrCpy $0 "$0\"',
+                '::GetFileAttributesW(w r0) i.r1', 'StrCmp $1 -1 preview_path_unsafe',
+                'IntOp $2 $1 & 0x400', 'StrCmp $2 0 preview_path_safe preview_path_unsafe'
+            )
         )
         'Silent update requests only the idle-safe protocol and refuses pending closure' = (
             $Text.Contains('StrCpy $6 2 ; New previews receive an idle-only request during silent setup.') -and
@@ -249,6 +285,13 @@ $mutations = @(
     @{ Before = 'StrCmp $1 3 stage_discard_removed stage_discard_warn'; After = 'StrCmp $1 3 stage_discard_removed stage_discard_removed' }
     @{ Before = 'StrCmp $PreviewStageCleanupFailed 0 preview_close_cancel_clean'; After = 'Goto preview_close_cancel_clean' }
     @{ Before = 'StrCmp $1 3 uninstall_ready'; After = 'Goto uninstall_ready' }
+    @{ Before = 'IfErrors 0 preview_destination_path_done'; After = 'IfErrors preview_destination_path_invalid preview_destination_path_done' }
+    @{ Before = 'StrCmp $2 "error" preview_destination_path_invalid'; After = '; ignore resolver failure' }
+    @{ Before = 'StrCmp $2 0 preview_destination_path_invalid'; After = '; ignore a failed Win32 call' }
+    @{ Before = 'IntCmpU $2 ${NSIS_MAX_STRLEN} preview_destination_path_invalid preview_destination_path_done preview_destination_path_invalid'; After = 'Goto preview_destination_path_done' }
+    @{ Before = 'StrCmp $1 ":\" 0 destination_unsafe'; After = '; allow a non-drive destination' }
+    @{ Before = 'StrCmp $0 1 destination_recovery_check'; After = 'Goto destination_recovery_check' }
+    @{ Before = 'StrCmp $2 0 preview_path_parent preview_path_unsafe'; After = 'Goto preview_path_parent' }
     @{ Before = 'StrCmp $3 2 0 destination_state_free'; After = '; any initial enumeration failure counts as empty' }
     @{ Before = 'StrCmp $3 18 0 destination_state_close'; After = '; any followup enumeration failure counts as complete' }
     @{ Before = 'Call ReadPreviewDestinationState'; After = 'IfFileExists "$INSTDIR\${APP_EXE}" destination_ok' }
@@ -268,4 +311,4 @@ foreach ($mutation in $mutations) {
         throw ('Source policy failed to detect mutation: ' + $mutation.After)
     }
 }
-'PASS: 23 WinUI installer source-policy checks and 29 negative mutations. No native execution.'
+"PASS: 25 WinUI installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
