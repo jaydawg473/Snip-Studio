@@ -38,6 +38,14 @@ internal static partial class Program
             Check(!currentInfo.NewerPublishedVersion && currentInfo.SetupDownloadUri is null && currentInfo.ReleaseUri.AbsoluteUri == releaseUrl,
                 "An equal or older stable release keeps the review link without offering Setup");
         }
+        const string patchTag = "v0.7.1";
+        const string patchSetup = "SnipStudio-0.7.1-Setup.exe";
+        string patchPage = releasePage + "/tag/" + patchTag;
+        string patchDownload = releasePage + "/download/" + patchTag + "/" + patchSetup;
+        var patch = DesktopUpdateService.ParseLatestRelease("0.7.0", Latest(releaseTag: patchTag, address: patchPage,
+            assets: [Asset(patchSetup, patchDownload)]));
+        Check(patch.NewerPublishedVersion && patch.PublishedTag == patchTag && patch.SetupDownloadUri?.AbsoluteUri == patchDownload,
+            "Snip Studio 0.7.0 recognizes the exact Windows 0.7.1 Setup asset");
         const string predecessorTag = "v0.6.21";
         const string predecessorSetup = "SnipStudio-0.6.21-Setup.exe";
         const string predecessorReleaseUrl = releasePage + "/tag/" + predecessorTag;

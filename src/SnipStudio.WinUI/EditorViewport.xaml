@@ -78,8 +78,8 @@
             </Grid>
         </Canvas>
         <Canvas x:Name="TextLayer" Visibility="Collapsed">
-            <Border x:Name="TextEditorFrame" Background="White" BorderBrush="#FF0078D4" BorderThickness="1" Padding="0">
-                <RichEditBox x:Name="InlineEditor" AcceptsReturn="True" TextWrapping="Wrap" Padding="0" BorderThickness="0" MinWidth="0" MinHeight="0" Background="White" Foreground="Black" KeyDown="OnInlineKeyDown" TextChanged="OnInlineTextChanged" SelectionChanged="OnInlineSelectionChanged" GotFocus="OnInlineSelectionChanged" LostFocus="OnInlineSelectionChanged" CopyingToClipboard="OnInlineCopyingToClipboard" CuttingToClipboard="OnInlineCuttingToClipboard" />
+            <Border x:Name="TextEditorFrame" BorderBrush="#FF0078D4" BorderThickness="1" Padding="0">
+                <RichEditBox x:Name="InlineEditor" AcceptsReturn="True" TextWrapping="Wrap" Padding="0" BorderThickness="0" MinWidth="0" MinHeight="0" KeyDown="OnInlineKeyDown" TextChanged="OnInlineTextChanged" SelectionChanged="OnInlineSelectionChanged" GotFocus="OnInlineSelectionChanged" LostFocus="OnInlineSelectionChanged" CopyingToClipboard="OnInlineCopyingToClipboard" CuttingToClipboard="OnInlineCuttingToClipboard" />
             </Border>
         </Canvas>
         <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4" Margin="12" IsHitTestVisible="False">

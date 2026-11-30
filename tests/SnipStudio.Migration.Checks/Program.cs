@@ -95,6 +95,8 @@ internal static partial class Program
         completedGroups.Add("Crop, source-area removal, atomic export and reopening");
         await CheckTextFidelityAsync();
         completedGroups.Add("Exact text values, source style values, edits and history");
+        CheckTextEditorContrast();
+        completedGroups.Add("Light, dark, and mixed rich-text foregrounds get a readable editor background");
         await CheckIndependentMessageLoopLifecycleAsync();
         completedGroups.Add("Rich-text editing survives another STA's bounded message-loop startup and exit");
         await CheckEmojiAndEraseAsync();
@@ -145,6 +147,10 @@ internal static partial class Program
         completedGroups.Add("OCR excludes raster-proven icons and preserves original text and source clipping");
         await CheckOcrNoteEditRoutingAsync();
         completedGroups.Add("Editable note ink takes priority over another note's frame and ambiguous OCR overlaps preserve the image");
+        await CheckOcrLineColorAtPanelBoundaryAsync();
+        completedGroups.Add("Recognized text preserves the ink and panel colors at a contrasting panel boundary");
+        CheckOcrTextWeight();
+        completedGroups.Add("Source text formatting preserves regular and bold characters on light and dark snips");
         await CheckReviewedTranslationWritebackAsync();
         completedGroups.Add("Reviewed translation updates eligible notes and raster text together with one Undo");
         await CheckRecognizedTextReviewAsync();

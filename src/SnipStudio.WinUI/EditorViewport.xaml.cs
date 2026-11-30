@@ -49,6 +49,7 @@ public sealed partial class EditorViewport : UserControl
     private const double EraserDiameterDip = 12;
     private readonly ViewportState view = new();
     private readonly List<ImagePoint> gesturePoints = [];
+    private readonly RichTextEditorPresentation textPresentation;
     private PreviewTool tool = PreviewTool.Pen;
     private bool gestureActive, panning;
     private bool gestureFreehand;
@@ -63,6 +64,9 @@ public sealed partial class EditorViewport : UserControl
     private IReadOnlyList<OcrBounds> recognizedBands = [];
     private IReadOnlyList<OcrBounds>? dragRecognizedBands;
     private OcrBounds? recognizedDraftMask;
+    private uint? textSourceBackground;
+    private uint? activeTextArgb;
+    private bool? activeTextBold;
     private TextEditDraft? textDraft;
     private TextEditDraft? initialTextDraft;
     private string initialNativeText = "";
@@ -75,6 +79,7 @@ public sealed partial class EditorViewport : UserControl
     internal event EventHandler? TextApplyRequested;
     internal event EventHandler? TextCancelRequested;
     internal event EventHandler? DraftChanged;
+    internal event EventHandler? TextSelectionFormatChanged;
     internal event EventHandler<SelectionTransformEventArgs>? SelectionTransformCommitted;
     internal event EventHandler<string>? GestureFeedback;
     internal event EventHandler? RecognizedSelectionDismissed;
@@ -100,6 +105,8 @@ public sealed partial class EditorViewport : UserControl
     internal bool TextDraftWithinLimit { get; private set; } = true;
     internal bool TextCanUndo => IsTextEditing && InlineEditor.Document.CanUndo();
     internal bool TextCanRedo => IsTextEditing && InlineEditor.Document.CanRedo();
+    internal uint? ActiveTextArgb => activeTextArgb;
+    internal bool? ActiveTextBold => activeTextBold;
     internal string SelectedInlineText => IsTextEditing ? InlineEditor.Document.Selection.Text : "";
     internal void UndoText() { if (TextCanUndo) { InlineEditor.Document.Undo(); UpdateTextDraftState(); } }
     internal void RedoText() { if (TextCanRedo) { InlineEditor.Document.Redo(); UpdateTextDraftState(); } }
@@ -109,6 +116,7 @@ public sealed partial class EditorViewport : UserControl
         set
         {
             CancelGesture();
+            ClearTextNavigationHover();
             if (tool == PreviewTool.Crop && value != PreviewTool.Crop) ClearCropFrame();
             bool leaveTextActions = tool == PreviewTool.OcrSelect && tool != value;
             tool = value;
@@ -122,7 +130,12 @@ public sealed partial class EditorViewport : UserControl
         }
     }
 
-    public EditorViewport() => InitializeComponent();
+    public EditorViewport()
+    {
+        InitializeComponent();
+        textPresentation = new(InlineEditor);
+        TextEditorFrame.Background = textPresentation.Background;
+    }
 
     internal void SetSelection(ImageRectangle? bounds)
     {
@@ -153,31 +166,16 @@ public sealed partial class EditorViewport : UserControl
         CancelGesture();
         textDraft = initialTextDraft = draft;
         recognizedDraftMask = sourceLine?.Mask;
+        textSourceBackground = sourceLine?.BackgroundArgb;
         ConfigureSourceTextSelection(sourceGeometry, draft.Text);
-        var editorBackground = new SolidColorBrush(sourceLine is null ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(0, 0, 0, 0));
-        TextEditorFrame.Background = InlineEditor.Background = editorBackground;
         if (sourceLine is not null)
-        {
             RecognizedDraftMask.Fill = new SolidColorBrush(ToColor(sourceLine.BackgroundArgb));
-            InlineEditor.Resources["TextControlBackgroundFocused"] = editorBackground;
-            InlineEditor.Resources["TextControlBackgroundPointerOver"] = editorBackground;
-        }
-        else
-        {
-            InlineEditor.Resources.Remove("TextControlBackgroundFocused");
-            InlineEditor.Resources.Remove("TextControlBackgroundPointerOver");
-        }
         loadingText = true;
         try
         {
             InlineEditor.FontFamily = new FontFamily(draft.FontFamily);
             InlineEditor.FontSize = draft.FontSize;
-            if (!string.IsNullOrEmpty(draft.Rtf))
-            {
-                // Opening a saved document must preserve its paragraph boundaries.
-                InlineEditor.Document.SetText(TextSetOptions.FormatRtf | TextSetOptions.ApplyRtfDocumentDefaults, draft.Rtf);
-            }
-            else InlineEditor.Document.SetText(TextSetOptions.None, draft.Text);
+            textPresentation.LoadDraft(draft);
             InlineEditor.Document.ClearUndoRedoHistory();
             initialNativeText = ReadInlineText();
             InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out initialNativeRtf);
@@ -258,6 +256,7 @@ public sealed partial class EditorViewport : UserControl
     internal void EndTextEdit()
     {
         textDraft = initialTextDraft = null;
+        textSourceBackground = null;
         initialNativeText = initialNativeRtf = "";
         recognizedDraftMask = null;
         ClearSourceTextSelection();
@@ -265,9 +264,20 @@ public sealed partial class EditorViewport : UserControl
         TextLayer.Visibility = Visibility.Collapsed;
         InlineEditor.Document.SetText(TextSetOptions.None, "");
         TextDraftWithinLimit = true;
+        UpdateActiveTextFormat();
         Focus(FocusState.Programmatic);
     }
     internal void RestoreTextFocus() { if (IsTextEditing) InlineEditor.Focus(FocusState.Programmatic); }
+
+    internal (int Start, int Length)? CaptureInlineSelection()
+    {
+        if (!IsTextEditing) return null;
+        var selection = InlineEditor.Document.Selection;
+        int start = selection.StartPosition;
+        int end = selection.EndPosition;
+        return (Math.Min(start, end), Math.Abs(end - start));
+    }
+
     internal void SelectInlineText(int start, int length)
     {
         if (textDraft is null) return;
@@ -275,6 +285,7 @@ public sealed partial class EditorViewport : UserControl
         start = Math.Clamp(start, 0, textLength);
         int end = start + Math.Clamp(length, 0, textLength - start);
         InlineEditor.Document.Selection.SetRange(start, end);
+        UpdateActiveTextFormat();
     }
 
     internal void FormatTextStyle(TextFontStyle flag, bool enabled)
@@ -298,6 +309,8 @@ public sealed partial class EditorViewport : UserControl
         if (loadingText || textDraft is null) return;
         string text = ReadInlineText();
         TextDraftWithinLimit = text.Length <= 16000;
+        textPresentation.UpdateBackground(text.Length, textDraft.Argb, textDraft.ReplacementBackground ?? textSourceBackground);
+        UpdateActiveTextFormat();
         if (recognizedDraftMask is not null)
         {
             InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out string rtf);
@@ -305,6 +318,21 @@ public sealed partial class EditorViewport : UserControl
                 textDraft.ReplacementBackground == initialTextDraft?.ReplacementBackground);
         }
         DraftChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void UpdateActiveTextFormat()
+    {
+        uint? color = textDraft is null ? null : textPresentation.ReadSelectionArgb();
+        bool? bold = (textDraft is null ? FormatEffect.Undefined : InlineEditor.Document.Selection.CharacterFormat.Bold) switch
+        {
+            FormatEffect.On => true,
+            FormatEffect.Off => false,
+            _ => null
+        };
+        if (activeTextArgb == color && activeTextBold == bold) return;
+        activeTextArgb = color;
+        activeTextBold = bold;
+        TextSelectionFormatChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnInlineKeyDown(object sender, KeyRoutedEventArgs args)
@@ -472,6 +500,7 @@ public sealed partial class EditorViewport : UserControl
             DrawObjectSelection();
             DrawCropFrame();
             PositionRecognizedTextHighlights();
+            PositionTextNavigationHover();
             UpdateRecognizedBands();
             UpdateSourceTextVisual();
             if (textDraft is not null)
@@ -523,6 +552,7 @@ public sealed partial class EditorViewport : UserControl
         var current = args.GetCurrentPoint(Host);
         bool middle = current.Properties.IsMiddleButtonPressed;
         if (!middle && !current.Properties.IsLeftButtonPressed) return;
+        ClearTextNavigationHover();
         CanvasPoint position = new(current.Position.X, current.Position.Y);
         if (!middle && IsTextEditing)
         {
@@ -685,12 +715,13 @@ public sealed partial class EditorViewport : UserControl
                 if (tool == PreviewTool.Arrow) UpdateArrowDrawingPreview(lineDisplay);
                 else StrokePreview.Points[1] = new Point(lineDisplay.X, lineDisplay.Y);
             }
-            else if (tool == PreviewTool.OcrSelect)
+            else if (tool is PreviewTool.OcrSelect or PreviewTool.Text)
             {
                 const double dragThresholdDip = 3;
                 double dragX = position.X - previousPan.X, dragY = position.Y - previousPan.Y;
                 gestureDragged |= dragX * dragX + dragY * dragY >= dragThresholdDip * dragThresholdDip;
-                if (gestureDragged && RecognizedSelectionPreview is { } preview)
+                if (tool == PreviewTool.Text) UpdateRectanglePreview(image);
+                else if (gestureDragged && RecognizedSelectionPreview is { } preview)
                 {
                     dragRecognizedBands = preview(gesturePoints[0], next);
                     UpdateRecognizedBands();

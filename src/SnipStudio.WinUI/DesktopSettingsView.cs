@@ -17,6 +17,7 @@ internal sealed class DesktopSettingsView : Window
     private static readonly string[] Categories = ["Screenshots", "Recording", "Workspace", "Shortcuts", "Updates"];
     private readonly CancellationTokenSource lifetime = new();
     private readonly Action<DesktopPreferences> save;
+    private readonly DesktopWindowSizing sizing;
     private readonly string originalEditorPath;
     private readonly JsonNode? initialSettings;
     private DesktopPreferences draft;
@@ -113,16 +114,17 @@ internal sealed class DesktopSettingsView : Window
         navigation.SelectionChanged += (_, _) => SelectPage(navigation.SelectedIndex);
         compactNavigation.SelectionChanged += (_, _) => SelectPage(compactNavigation.SelectedIndex);
         CreatePages(0);
-        _ = new DesktopWindowSizing(this, placementOwner, 820, 650, 660, 500);
+        sizing = new DesktopWindowSizing(this, placementOwner, 820, 650, 660, 500);
         InstallerExitHook.Attach(this);
     }
 
-    internal void Show()
+    internal void Show(WindowId placementOwner = default)
     {
-        AppWindow.Show();
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
-        AppWindow.MoveInZOrderAtTop();
+        sizing.EnsureVisibleOn(placementOwner);
+        AppWindow.Show();
         Activate();
+        AppWindow.MoveInZOrderAtTop();
     }
 
     internal void ShowPendingExit()
@@ -407,11 +409,10 @@ internal sealed class DesktopSettingsView : Window
 
     private static NumberBox AddNumber(StackPanel page, string title, int current, int min, int max, Action<int> assign)
     {
-        var box = new NumberBox
+        var box = new StudioNumberStepper
         {
             Header = title, Minimum = min, Maximum = max, Value = current, Width = 170,
-            HorizontalAlignment = HorizontalAlignment.Left, SmallChange = 1, LargeChange = 1,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+            HorizontalAlignment = HorizontalAlignment.Left, SmallChange = 1, LargeChange = 1
         };
         box.ValueChanged += (_, args) =>
         {

@@ -78,7 +78,9 @@ public sealed partial class EditorViewport
 
     private void OnInlineSelectionChanged(object sender, RoutedEventArgs args)
     {
-        if (!loadingText) UpdateSourceTextVisual();
+        if (loadingText) return;
+        UpdateActiveTextFormat();
+        UpdateSourceTextVisual();
     }
 
     private void UpdateSourceTextVisual()

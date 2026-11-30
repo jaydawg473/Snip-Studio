@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using SnipStudio.WinUI.Backend;
 
@@ -7,7 +8,24 @@ public sealed partial class MainWindow
 {
     private static DesktopSettingsView? settingsWindow;
 
-    private void OnSettingsClicked(object sender, RoutedEventArgs args) => OpenSettingsWindow();
+    private void OnSettingsClicked(object sender, RoutedEventArgs args)
+    {
+        if (FileBar.IsOpen)
+        {
+            FileBar.Closed -= OnSettingsOverflowClosed;
+            FileBar.Closed += OnSettingsOverflowClosed;
+            FileBar.IsOpen = false;
+            return;
+        }
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, OpenSettingsWindow);
+    }
+
+    private void OnSettingsOverflowClosed(object? sender, object args)
+    {
+        FileBar.Closed -= OnSettingsOverflowClosed;
+        // Allow the overflow to finish returning focus before opening Settings.
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, OpenSettingsWindow);
+    }
 
     private void OpenSettingsWindow()
     {
@@ -16,7 +34,7 @@ public sealed partial class MainWindow
         {
             if (settingsWindow is { } existing)
             {
-                existing.Show();
+                existing.Show(AppWindow.Id);
                 return;
             }
 
@@ -31,11 +49,13 @@ public sealed partial class MainWindow
                 if (ReferenceEquals(settingsWindow, settings)) settingsWindow = null;
             };
             settingsWindow = settings;
-            settings.Show();
+            settings.Show(AppWindow.Id);
         }
         catch (Exception failure) when (failure is not OutOfMemoryException and not AccessViolationException)
         {
             ReportUnexpectedFailure(failure);
+            ErrorNotice.Title = "Settings could not open";
+            SetStatus("Settings could not open. Review the message above.");
         }
     }
 

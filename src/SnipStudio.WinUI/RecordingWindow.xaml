@@ -2,6 +2,7 @@
     x:Class="SnipStudio.WinUI.RecordingWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:SnipStudio.WinUI"
     Title="Snip Studio — Record video">
     <Grid x:Name="RecordingRoot" Padding="16" RowSpacing="12" SizeChanged="OnLayoutSizeChanged" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Grid.KeyboardAccelerators>
@@ -97,11 +98,11 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                             <StackPanel x:Name="TrimStartActions" Orientation="Horizontal" Spacing="6">
-                                <NumberBox x:Name="TrimStartBox" Header="Start (seconds)" Value="0" Minimum="0" SmallChange="0.1" Width="112"/>
+                                <local:StudioNumberStepper x:Name="TrimStartBox" Header="Start (seconds)" Value="0" Minimum="0" SmallChange="0.1" Width="136"/>
                                 <Button x:Name="SetStartButton" Content="Set start" ToolTipService.ToolTip="Use the filmstrip playhead as the trim start" Click="OnSetStartClicked" VerticalAlignment="Bottom"/>
                             </StackPanel>
                             <StackPanel x:Name="TrimEndActions" Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                <NumberBox x:Name="TrimEndBox" Header="End (seconds)" Value="0" Minimum="0" SmallChange="0.1" Width="112"/>
+                                <local:StudioNumberStepper x:Name="TrimEndBox" Header="End (seconds)" Value="0" Minimum="0" SmallChange="0.1" Width="136"/>
                                 <Button x:Name="SetEndButton" Content="Set end" ToolTipService.ToolTip="Use the filmstrip playhead as the trim end" Click="OnSetEndClicked" VerticalAlignment="Bottom"/>
                             </StackPanel>
                             <TextBlock x:Name="TrimRangeText" Grid.Row="1" Grid.ColumnSpan="2" FontSize="12" TextWrapping="Wrap"
@@ -142,8 +143,8 @@
                     <Button.Flyout>
                         <Flyout x:Name="CompressEmailFlyout" Placement="Top" Opening="OnVideoExportFlyoutOpening">
                             <StackPanel Spacing="8" Width="280">
-                                <NumberBox x:Name="TargetSizeBox" Header="Maximum file size (MB)" Value="20" Minimum="1" Maximum="1000"
-                                           SpinButtonPlacementMode="Compact" HorizontalAlignment="Stretch" ValueChanged="OnEmailTargetChanged"/>
+                                <local:StudioNumberStepper x:Name="TargetSizeBox" Header="Maximum file size (MB)" Value="20" Minimum="1" Maximum="1000"
+                                                          HorizontalAlignment="Stretch" ValueChanged="OnEmailTargetChanged"/>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Button Content="10 MB" Tag="10" Click="OnEmailSizeShortcutClicked"/>
                                     <Button Content="20 MB" Tag="20" Click="OnEmailSizeShortcutClicked"/>
@@ -187,7 +188,7 @@
                                         </StackPanel>
                                         <Grid ColumnSpacing="16">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                            <NumberBox x:Name="FpsBox" Header="Frames/sec" Value="15" Minimum="5" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" Width="120" HorizontalAlignment="Left"/>
+                                            <local:StudioNumberStepper x:Name="FpsBox" Header="Frames/sec" Value="15" Minimum="5" Maximum="30" SmallChange="1" Width="132" HorizontalAlignment="Left"/>
                                             <CheckBox x:Name="CursorCheck" Grid.Column="1" Content="Show pointer" IsChecked="True" VerticalAlignment="Bottom"/>
                                         </Grid>
                                         <StackPanel x:Name="DevicesRow" Spacing="10">

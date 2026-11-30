@@ -45,6 +45,7 @@ public sealed partial class MainWindow : Window
         Viewport.GestureCommitted += OnGestureCommitted;
         Viewport.RecognizedSelectionPreview = PreviewOcrSelection;
         Viewport.SnappedHighlightPreview = PreviewSnappedHighlight;
+        Viewport.TextNavigationProbe = ProbeTextNavigation;
         Viewport.SnapHighlighterToText = SnapHighlighterButton.IsChecked == true;
         SnapHighlighterButton.Checked += OnSnapHighlighterChanged;
         SnapHighlighterButton.Unchecked += OnSnapHighlighterChanged;
@@ -64,6 +65,11 @@ public sealed partial class MainWindow : Window
         Viewport.TextApplyRequested += async (_, _) => await ApplyTextDraftAsync();
         Viewport.TextCancelRequested += (_, _) => CancelTextDraft();
         Viewport.DraftChanged += (_, _) => UpdateTextDraftCommands();
+        Viewport.TextSelectionFormatChanged += (_, _) =>
+        {
+            RefreshTextInkChip();
+            if (Viewport.IsTextEditing) BoldButton.IsChecked = Viewport.ActiveTextBold;
+        };
         Viewport.ViewChanged += (_, _) => UpdateViewStatus();
         Root.ActualThemeChanged += (_, _) => RefreshInkToolIcons();
         ConfigureAccelerators();
@@ -373,10 +379,11 @@ public sealed partial class MainWindow : Window
     private async void OnGestureCommitted(object? sender, DrawGestureEventArgs args)
     {
         CancelPendingSnipResize();
+        bool wasEditingText = Viewport.IsTextEditing;
         await RunActionAsync(args.Tool == PreviewTool.OcrSelect ? "Reading selection…" : "Rendering edit…", async () =>
         {
             long beforeRevision = session.Revision;
-            await CommitGestureAsync(args);
+            await CommitGestureAsync(args, wasEditingText);
             if (args.ReachedPointLimit) SetStatus("Long stroke kept at the preview limit. Lift the pointer, then draw again to continue.");
             else if (session.Revision != beforeRevision)
                 SetStatus(args.Tool.IsShapeTool() ? "Shape added. Use the round handle to rotate or choose Width to change its outline." :
@@ -507,6 +514,7 @@ public sealed partial class MainWindow : Window
         RestoreToolStrokeWidth();
         SyncInkStrokeControls();
         RefreshInkToolIcons();
+        RefreshTextInkChip();
         if (session.HasImage) SetStatus(ToolInstruction());
     }
 
@@ -525,8 +533,8 @@ public sealed partial class MainWindow : Window
         OcrContextBar.Visibility = textActions ? Visibility.Visible : Visibility.Collapsed;
         ObjectContextBar.Visibility = objectControls ? Visibility.Visible : Visibility.Collapsed;
         CropContextBar.Visibility = crop ? Visibility.Visible : Visibility.Collapsed;
-        InkContextBar.Visibility = ink || text || eraser ? Visibility.Visible : Visibility.Collapsed;
-        ColorButton.Visibility = ink || text ? Visibility.Visible : Visibility.Collapsed;
+        InkContextBar.Visibility = ink || eraser ? Visibility.Visible : Visibility.Collapsed;
+        ColorButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         StrokeWidthContainer.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         DrawLinePatternContainer.Visibility = drawShape ? Visibility.Visible : Visibility.Collapsed;
         ShowLinePattern(DrawLinePatternButton, drawingLinePattern);
@@ -559,7 +567,7 @@ public sealed partial class MainWindow : Window
 
     private void OnInkColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
-        if (changingColor || Viewport is null || busy || closed) return;
+        if (changingColor || Viewport is null || busy || closed || selectedTool == PreviewTool.Text) return;
         var color = args.NewColor;
         uint argb = 0xFF000000u | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
         ApplyInk(argb);
@@ -572,7 +580,7 @@ public sealed partial class MainWindow : Window
         PreviewTool.Highlighter => "Highlighter: drag over the image. Escape cancels; Ctrl+Z undoes.",
         PreviewTool.Rectangle => "Rectangle: drag between two corners. Escape cancels; Ctrl+Z undoes.",
         PreviewTool.Select => "Move: grab an object at the four-way arrow. Drag a corner to resize or the round handle to rotate. Arrow keys nudge.",
-        PreviewTool.Text => "Text: click to create or edit text. Apply text or Ctrl+Enter keeps your draft; Escape cancels it.",
+        PreviewTool.Text => TextNavigationInstruction(),
         PreviewTool.Eraser => "Eraser: click or drag over annotations to remove them. Release to apply. Ctrl+Z undoes the gesture.",
         PreviewTool.Crop => "Crop: drag the edges or corners inward, then choose Apply crop. Escape cancels.",
         PreviewTool.RemoveArea => "Remove image area: drag a rectangle and choose its replacement color before applying.",
@@ -660,12 +668,11 @@ public sealed partial class MainWindow : Window
         await RunActionAsync("Set a zoom percentage…", async () =>
         {
             if (!PreviewIsCurrent) return false;
-            var value = new NumberBox
+            var value = new StudioNumberStepper
             {
                 Header = "Zoom (%)",
                 Value = Math.Round(Viewport.ZoomPercent, 1),
-                SmallChange = 5,
-                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+                SmallChange = 5
             };
             var dialog = new ContentDialog
             {

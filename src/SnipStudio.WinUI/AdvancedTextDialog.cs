@@ -19,6 +19,7 @@ internal sealed class AdvancedTextDialog
     private readonly uint? originalFill;
     private readonly float maximumWidth;
     private readonly RichEditBox editor;
+    private readonly RichTextEditorPresentation editorPresentation;
     private readonly ContentDialog dialog;
     private readonly InfoBar feedback = new() { IsClosable = false, Severity = InfoBarSeverity.Error };
     private readonly ComboBox font;
@@ -58,13 +59,10 @@ internal sealed class AdvancedTextDialog
             TextWrapping = TextWrapping.Wrap,
             Height = 196,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Background = new SolidColorBrush(ToColor(replacementFill ?? 0xFFFFFFFF)),
-            Foreground = new SolidColorBrush(ToColor(draft.Argb)),
             FontFamily = new FontFamily(draft.FontFamily),
             FontSize = draft.FontSize
         };
-        editor.Resources["TextControlBackgroundFocused"] = editor.Background;
-        editor.Resources["TextControlBackgroundPointerOver"] = editor.Background;
+        editorPresentation = new(editor);
         AutomationProperties.SetName(editor, "Text draft");
         SetEditorWidth(root.Size.Width);
 
@@ -109,9 +107,7 @@ internal sealed class AdvancedTextDialog
             box.Children.Add(ColorButton("Replacement fill", ToColor(replacementFill.Value), color =>
             {
                 fill = Argb(color) | 0xFF000000;
-                editor.Background = new SolidColorBrush(color);
-                editor.Resources["TextControlBackgroundFocused"] = editor.Background;
-                editor.Resources["TextControlBackgroundPointerOver"] = editor.Background;
+                UpdateEditorBackground();
                 editor.Focus(FocusState.Programmatic);
             }, out _));
         var frame = new Expander
@@ -180,6 +176,7 @@ internal sealed class AdvancedTextDialog
             }
         };
         editor.SelectionChanged += (_, _) => SyncTools();
+        editor.TextChanged += (_, _) => { if (!syncing) UpdateEditorBackground(); };
         editor.CopyingToClipboard += (_, args) => { args.Handled = true; CopySelection(cut: false); };
         editor.CuttingToClipboard += (_, args) => { args.Handled = true; CopySelection(cut: true); };
         editor.Paste += (_, args) => { args.Handled = true; _ = PasteAsync(); };
@@ -197,7 +194,7 @@ internal sealed class AdvancedTextDialog
         syncing = true;
         try
         {
-            editor.Document.SetText(TextSetOptions.FormatRtf | TextSetOptions.ApplyRtfDocumentDefaults, original.Rtf);
+            editorPresentation.LoadDraft(original);
             initialText = ReadText();
             editor.Document.GetText(TextGetOptions.FormatRtf, out initialRtf);
             editor.Document.ClearUndoRedoHistory();
@@ -205,8 +202,11 @@ internal sealed class AdvancedTextDialog
             editor.Document.Selection.SetRange(Math.Clamp(start, 0, initialText.Length), Math.Clamp(end, 0, initialText.Length));
         }
         finally { syncing = false; }
+        UpdateEditorBackground();
         SyncTools();
     }
+
+    private void UpdateEditorBackground() => editorPresentation.UpdateBackground(ReadText().Length, original.Argb, fill);
 
     private bool TryReadResult()
     {
@@ -261,7 +261,7 @@ internal sealed class AdvancedTextDialog
                 .FirstOrDefault(name => name.Equals(ch.Name, StringComparison.CurrentCultureIgnoreCase));
             size.Value = float.IsFinite(ch.Size) && ch.Size is >= 0.75f and <= 768 ? ch.Size : double.NaN;
             foreach (var style in styleButtons) style.Button.IsChecked = style.IsOn(ch);
-            if (ch.ForegroundColor.A == 255) ink.Color = ch.ForegroundColor;
+            if (editorPresentation.ReadSelectionArgb() is uint textColor) ink.Color = ToColor(textColor);
             if (ch.BackgroundColor.A == 255) highlight.Color = ch.BackgroundColor;
             before.Value = para.SpaceBefore is >= 0 and <= 120 ? para.SpaceBefore : double.NaN;
             after.Value = para.SpaceAfter is >= 0 and <= 120 ? para.SpaceAfter : double.NaN;
@@ -287,6 +287,7 @@ internal sealed class AdvancedTextDialog
         var format = selection.CharacterFormat;
         apply(format);
         selection.CharacterFormat = format;
+        UpdateEditorBackground();
         editor.Focus(FocusState.Programmatic);
         SyncTools();
     }
@@ -335,6 +336,7 @@ internal sealed class AdvancedTextDialog
     {
         if (undo && editor.Document.CanUndo()) editor.Document.Undo();
         if (!undo && editor.Document.CanRedo()) editor.Document.Redo();
+        UpdateEditorBackground();
         editor.Focus(FocusState.Programmatic);
         SyncTools();
     }
@@ -438,13 +440,12 @@ internal sealed class AdvancedTextDialog
     }
 
     private static NumberBox Number(string label, double minimum, double maximum, double value) =>
-        new()
+        new StudioNumberStepper
         {
             Header = label,
             Minimum = minimum,
             Maximum = maximum,
             Value = value,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
 

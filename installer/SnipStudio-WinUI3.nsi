@@ -21,6 +21,7 @@ Unicode true
   !define APP_SETUP_NAME "SnipStudio"
   !define APP_RELEASE_URL "https://github.com/jaydawg473/Snip-Studio"
   !define APP_STARTUP_VALUE "Snip Studio - Automation Forge"
+  !define STABLE_PREVIOUS_WINUI_APP_SHA256 "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"
   !define PREVIEW_EXIT_MESSAGE "AutomationForge.SnipStudio.RequestInstallerExit.v1"
   !define PREVIEW_DEPLOYMENT_MUTEX "Global\AutomationForge.SnipStudio.Deployment.v1"
   !define PREVIEW_TRANSACTION_FOLDER ".SnipStudio-transaction"
@@ -65,6 +66,7 @@ Var PreviewRetireReleaseFiles
 Var PreviewDestinationOwned
 !ifdef SNIP_STUDIO_STABLE
 Var StableLegacyUpgrade
+Var StablePayloadUpgrade
 Var StableLegacyBrokerCaption
 Var StableOriginalMoved
 Var StableUninstallerSHA256
@@ -445,6 +447,7 @@ Function VerifyOwnedPreviewLauncher
   StrCpy $6 0
   !ifdef SNIP_STUDIO_STABLE
     StrCpy $StableLegacyUpgrade 0
+    StrCpy $StablePayloadUpgrade 0
   !endif
   ClearErrors
   ReadRegStr $0 HKCU "${APP_KEY}" "InstallLocation"
@@ -484,11 +487,14 @@ Function VerifyOwnedPreviewLauncher
   StrCmp $5 "" destination_owner_free
   StrCmp $5 "${APP_SHA256}" destination_owner_verified
   !ifdef SNIP_STUDIO_STABLE
+    StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_upgrade
     StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy
     StrCmp $5 "370991B1BEE29F8B3AAC29C95323438AD9B8BEA94B3859C008FE3AD38AF8CD5C" destination_owner_verified_legacy ; stable 0.6.23
     StrCmp $5 "291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E" 0 destination_owner_free ; stable 0.6.21
   destination_owner_verified_legacy:
     StrCpy $StableLegacyUpgrade 1
+  destination_owner_verified_upgrade:
+    StrCpy $StablePayloadUpgrade 1
   !else
     StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified
     StrCmp $5 "97F0E066B9274A85CE0DAC32034549E2A3605C1EF2ED0B9E153EBF93A724FEB7" destination_owner_verified ; preview.28
@@ -1859,9 +1865,9 @@ publish_file_exists:
   IntOp $4 $4 & 0x410 ; FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT
   StrCmp $4 0 0 publish_file_failed
   !ifdef SNIP_STUDIO_STABLE
-    ; A legacy file still present either was not owned or could not be moved.
+    ; A predecessor file still present either was not owned or could not be moved.
     ; Preserve it and roll back. A reinstall may only move verified files.
-    StrCmp $StableLegacyUpgrade 1 publish_file_failed
+    StrCmp $StablePayloadUpgrade 1 publish_file_failed
     Push "$2"
     Push "$5"
     Call BackUpStableReinstallFile
@@ -2053,9 +2059,9 @@ Section "${APP_NAME} (required)" MainApplication
   ; Keep the launcher absent while any installed dependency may be changing.
   DetailPrint "Applying the update..."
   !ifdef SNIP_STUDIO_STABLE
-    ${If} $StableLegacyUpgrade == 1
+    ${If} $StablePayloadUpgrade == 1
       Push "${APP_EXE}"
-      Push "${PREVIOUS_APP_SHA256}|370991B1BEE29F8B3AAC29C95323438AD9B8BEA94B3859C008FE3AD38AF8CD5C|291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E"
+      Push "${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|370991B1BEE29F8B3AAC29C95323438AD9B8BEA94B3859C008FE3AD38AF8CD5C|291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E"
       Call RetirePreviewInstalledFile
     ${EndIf}
   !endif
@@ -2064,7 +2070,7 @@ Section "${APP_NAME} (required)" MainApplication
   Call PublishPreviewStagedFile
   StrCpy $PreviewHoldExecutable 0
   !ifdef SNIP_STUDIO_STABLE
-    ${If} $StableLegacyUpgrade == 1
+    ${If} $StablePayloadUpgrade == 1
       !include "${LEGACY_OVERLAP_INCLUDE}"
     ${EndIf}
   !endif

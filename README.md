@@ -6,7 +6,7 @@ Snip Studio brings capture, image editing, text extraction, recording and video 
 
 ## Current release source
 
-The source version is **0.7.0** (file version **0.7.0.0**). **Check for updates** offers releases from the original Snip Studio update channel. Use the validation and release notes alongside a signed package to identify its verified source and test results.
+The source version is **0.7.1** (file version **0.7.1.0**). **Check for updates** offers releases from the original Snip Studio update channel. Use the validation and release notes alongside a signed package to identify its verified source and test results.
 
 ## Preview.4 reference
 
@@ -44,6 +44,7 @@ The signed local package includes `VALIDATION.md` for the exact tests, hardware 
 ## Source and development
 
 - [Migration design and remaining work](MIGRATION.md)
+- [Snip Studio 0.7.1 release notes](release-notes-0.7.1.md)
 - [Snip Studio 0.7.0 release notes](release-notes-0.7.0.md)
 - [Preview.4 release notes](release-notes-0.7.0-preview.4.md)
 - [Native WinUI frontend](src/SnipStudio.WinUI)

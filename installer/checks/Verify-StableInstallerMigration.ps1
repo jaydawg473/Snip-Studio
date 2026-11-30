@@ -23,6 +23,7 @@ function Get-PolicyFailures([string]$Text) {
     $uninstall = Get-InstallerBlock $Text 'Section "Uninstall"' 'SectionEnd'
     $init = Get-InstallerBlock $Text 'Function .onInit' 'FunctionEnd'
     $destination = Get-InstallerBlock $Text 'Function CheckPreviewDestination' 'FunctionEnd'
+    $launcherOwner = Get-InstallerBlock $Text 'Function VerifyOwnedPreviewLauncher' 'FunctionEnd'
     $caption = Get-InstallerBlock $Text 'Function ReadStableLegacyBrokerCaption' 'FunctionEnd'
     $find = Get-InstallerBlock $Text 'Function FindInstalledPreviewWindow' 'FunctionEnd'
     $close = Get-InstallerBlock $Text 'Function CloseInstalledPreviewForUpdate' 'FunctionEnd'
@@ -64,6 +65,22 @@ function Get-PolicyFailures([string]$Text) {
         'Recognize the verified public v0.6.21 launcher' = $Text.Contains(
             'StrCmp $5 "291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E" 0 destination_owner_free'
         )
+        'Accept the exact public 0.7.0 launcher for payload migration and keep WinUI shutdown' = (
+            $Text.Contains('!define STABLE_PREVIOUS_WINUI_APP_SHA256 "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"') -and
+            (Test-Order $launcherOwner @(
+                'StrCpy $StableLegacyUpgrade 0', 'StrCpy $StablePayloadUpgrade 0',
+                'StrCmp $0 $INSTDIR 0 destination_owner_done', 'Call IsSafePreviewPath',
+                'Call ReadPreviewRetiredSHA256', 'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
+                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_upgrade',
+                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
+                '0 destination_owner_free ; stable 0.6.21',
+                'destination_owner_verified_legacy:', 'StrCpy $StableLegacyUpgrade 1',
+                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1',
+                'destination_owner_verified:', 'StrCpy $6 1'
+            )) -and $launcherOwner -notmatch '(?m)^\s*Goto destination_owner_verified(?:_upgrade|_legacy)?\s*$' -and
+            (Test-Order $find @('${If} $StableLegacyUpgrade == 1', 'FindWindowExW(p -3, p r0, p 0, w r1)',
+                '${Else}', 'FindWindowExW(p r9, p r0, w "${PREVIEW_WINDOW_CLASS}", p 0)'))
+        )
         'Resolve the exact current-account broker caption and reject unconfirmed discovery' = (
             (Test-Order $caption @('OpenProcessToken(p r0, i 0x0008', 'GetTokenInformation(p r1, i 1',
                 'ConvertSidToStringSidW', 'AutomationForge.SnipStudio.ShortcutHost.v1.$6')) -and
@@ -101,14 +118,16 @@ function Get-PolicyFailures([string]$Text) {
             'Goto preview_close_wait', 'stable_close_exited:', 'CloseHandle(p r3)', 'Goto preview_close_done',
             'preview_close_release:', 'preview_close_pending:'
         ))
-        'Close, verify and stage exact legacy overlaps while the launcher is withheld' = (Test-Order $install @(
+        'Close, verify and stage exact predecessor overlaps while the launcher is withheld' = (Test-Order $install @(
             'Call CloseInstalledPreviewForUpdate', 'Call CheckInstalledPreviewFiles', 'Call CheckPreviewRetirementOwner',
+            '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', 'Push "${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|',
             'Call RetirePreviewInstalledFile', 'StrCpy $PreviewHoldExecutable 1', 'Call PublishPreviewStagedFile',
+            '${If} $StablePayloadUpgrade == 1',
             '!include "${LEGACY_OVERLAP_INCLUDE}"', '!define PREVIEW_FILE_CHECK "PublishPreviewStagedFile"'
         ))
-        'Reject a legacy file still present at a replacement path' = (Test-Order $publisher @(
+        'Reject a predecessor file still present at a replacement path' = (Test-Order $publisher @(
             'publish_file_exists:', 'StrCmp $PreviewDestinationOwned 1 0 publish_file_failed',
-            'StrCmp $StableLegacyUpgrade 1 publish_file_failed', 'Call BackUpStableReinstallFile',
+            'StrCmp $StablePayloadUpgrade 1 publish_file_failed', 'Call BackUpStableReinstallFile',
             'StrCmp $StableOriginalMoved 1 0 publish_file_failed', 'publish_staged:', 'Rename "$2" "$1"'
         ))
         'Limit reinstall compatibility to the five public packaging paths for the published 0.7.0 launcher' = (
@@ -193,13 +212,17 @@ $mutations = @{
     'Call NormalizePreviewDestinationPath' = 'GetFullPathName $0 "$0"'
     'StrCmp $0 $INSTDIR destination_registered_path_done' = 'Goto destination_registered_path_done'
     '0 destination_owner_free ; stable 0.6.21' = '0 destination_owner_verified ; stable 0.6.21'
+    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_legacy'
+    '!define STABLE_PREVIOUS_WINUI_APP_SHA256 "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"' = '!define STABLE_PREVIOUS_WINUI_APP_SHA256 "*"'
+    '"${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|' = '"${PREVIOUS_APP_SHA256}|'
+    'StrCpy $StablePayloadUpgrade 1' = 'StrCpy $StablePayloadUpgrade 0'
     '/SD IDNO IDYES stable_exit_confirmed' = '/SD IDYES IDYES stable_exit_confirmed'
     'FindWindowExW(p -3, p r0, p 0, w r1)' = 'FindWindowExW(p -3, p r0, p 0, p 0)'
     'StrCmp $4 1168 preview_find_done preview_find_uncertain' = 'Goto preview_find_done'
     '    StrCpy $PreviewCloseStarted $7' = '    ; leave the deadline measured from before Yes'
     'StrCmp $R7 0 stable_close_wait_for_exit' = 'StrCmp $R7 0 preview_close_release'
     'StrCmp $4 0 stable_close_exited' = 'StrCmp $4 0 preview_close_again'
-    'StrCmp $StableLegacyUpgrade 1 publish_file_failed' = 'StrCmp $StableLegacyUpgrade 1 publish_staged'
+    'StrCmp $StablePayloadUpgrade 1 publish_file_failed' = 'StrCmp $StablePayloadUpgrade 1 publish_staged'
     '!if "${APP_VERSION}" == "0.7.0"' = '!if 1'
     '${Case} "Uninstall.exe"' = '${Case} "user-settings.json"'
     'StrCpy $3 "$3|C8FE331DFFB6DD76C58FE3AD020D1AF8F2982C1630B1DFE81D54FA1DF4071DF3|39DB8FA39AB40FF9D267A1E31A646C87A731D7703352D71317BD09B309C20ED8"' = 'StrCpy $3 "$3|*"'
@@ -216,4 +239,4 @@ foreach ($before in $mutations.Keys) {
     }
 }
 
-"PASS: 22 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: 23 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."

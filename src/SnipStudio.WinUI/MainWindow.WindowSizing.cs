@@ -211,19 +211,7 @@ public sealed partial class MainWindow
         return dpi > 0 ? dpi / 96d : 1;
     }
 
-    private bool TryGetWindowSizingWorkArea(out RectInt32 work)
-    {
-        nint monitor = WindowSizingMonitorFromWindow(WindowHandle, 2); // nearest
-        var info = new WindowSizingMonitorInfo { Size = Marshal.SizeOf<WindowSizingMonitorInfo>() };
-        if (monitor != 0 && WindowSizingGetMonitorInfo(monitor, ref info))
-        {
-            work = new(info.Work.Left, info.Work.Top, info.Work.Right - info.Work.Left,
-                info.Work.Bottom - info.Work.Top);
-            return work.Width > 0 && work.Height > 0;
-        }
-        work = default;
-        return false;
-    }
+    private bool TryGetWindowSizingWorkArea(out RectInt32 work) => DesktopWindowSizing.TryGetWorkArea(WindowHandle, out work);
 
     private nint SnipWindowSizingProcedure(nint window, uint message, nuint wParam, nint lParam,
         nuint subclassId, nuint reference)
@@ -343,8 +331,6 @@ public sealed partial class MainWindow
     private delegate nint WindowSizingProcedure(nint window, uint message, nuint wParam, nint lParam,
         nuint subclassId, nuint reference);
     [StructLayout(LayoutKind.Sequential)] private struct WindowSizingNativeRect { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] private struct WindowSizingMonitorInfo
-    { public int Size; public WindowSizingNativeRect Monitor, Work; public uint Flags; }
     [DllImport("comctl32.dll", EntryPoint = "SetWindowSubclass", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)] private static extern bool WindowSizingSetWindowSubclass(nint window,
         WindowSizingProcedure callback, nuint id, nuint reference);
@@ -353,11 +339,6 @@ public sealed partial class MainWindow
         WindowSizingProcedure callback, nuint id);
     [DllImport("comctl32.dll", EntryPoint = "DefSubclassProc")]
     private static extern nint WindowSizingDefSubclassProc(nint window, uint message, nuint wParam, nint lParam);
-    [DllImport("user32.dll", EntryPoint = "MonitorFromWindow")]
-    private static extern nint WindowSizingMonitorFromWindow(nint window, uint flags);
-    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
-    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool WindowSizingGetMonitorInfo(nint monitor,
-        ref WindowSizingMonitorInfo info);
     [DllImport("user32.dll", EntryPoint = "GetDpiForWindow")]
     private static extern uint WindowSizingGetDpiForWindow(nint window);
 }

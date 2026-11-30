@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -9,13 +11,18 @@ namespace SnipStudio.WinUI;
 public sealed partial class EditorViewport
 {
     private const double TextActionsGlowSpread = 12;
+    private static readonly TimeSpan MinimumTextActionsGlow = TimeSpan.FromSeconds(2);
     private bool textActionsGlowActive;
+    private long textActionsGlowStarted;
+    private DispatcherQueueTimer? textActionsGlowEndTimer;
     private Storyboard? textActionsGlowSweep;
     private LinearGradientBrush? sweptTextActionsBrush;
     private Transform? originalTextActionsBrushTransform;
 
     internal void StartTextActionsGlow()
     {
+        textActionsGlowEndTimer?.Stop();
+        textActionsGlowStarted = Stopwatch.GetTimestamp();
         if (textActionsGlowActive) return;
         textActionsGlowActive = true;
         UpdateTextActionsGlow();
@@ -42,6 +49,27 @@ public sealed partial class EditorViewport
         textActionsGlowSweep.Begin();
     }
 
+    internal void CompleteTextActionsGlow()
+    {
+        if (!textActionsGlowActive) return;
+        TimeSpan remaining = MinimumTextActionsGlow - Stopwatch.GetElapsedTime(textActionsGlowStarted);
+        if (remaining <= TimeSpan.Zero)
+        {
+            EndTextActionsGlow();
+            return;
+        }
+
+        if (textActionsGlowEndTimer is null)
+        {
+            textActionsGlowEndTimer = DispatcherQueue.CreateTimer();
+            textActionsGlowEndTimer.IsRepeating = false;
+            textActionsGlowEndTimer.Tick += (_, _) => CompleteTextActionsGlow();
+        }
+        textActionsGlowEndTimer.Stop();
+        textActionsGlowEndTimer.Interval = remaining;
+        textActionsGlowEndTimer.Start();
+    }
+
     private void UpdateTextActionsGlow()
     {
         if (!textActionsGlowActive) return;
@@ -61,6 +89,7 @@ public sealed partial class EditorViewport
 
     internal void EndTextActionsGlow()
     {
+        textActionsGlowEndTimer?.Stop();
         textActionsGlowActive = false;
         TextActionsGlow.Visibility = Visibility.Collapsed;
         textActionsGlowSweep?.Stop();

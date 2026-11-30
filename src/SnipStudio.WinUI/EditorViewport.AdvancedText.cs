@@ -20,7 +20,7 @@ public sealed partial class EditorViewport
         {
             InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out string currentRtf);
             if (draft.Rtf != currentRtf)
-                InlineEditor.Document.SetText(TextSetOptions.FormatRtf | TextSetOptions.ApplyRtfDocumentDefaults, draft.Rtf);
+                textPresentation.LoadDraft(draft);
             if (draft.LayoutWidth > 0)
             {
                 InlineEditor.Width = draft.LayoutWidth;

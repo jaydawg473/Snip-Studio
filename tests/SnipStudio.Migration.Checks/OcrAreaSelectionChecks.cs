@@ -59,6 +59,7 @@ internal static partial class Program
             "A new word-start drag resets area state and follows the original contiguous native reading order");
         Check(session.Revision == baseline.Revision && session.AnnotationCount == 0,
             "Area selection, review and live highlight leave the snip pixels and edit history intact");
+        CheckOcrLineNavigation();
         CheckSparseWordsInOneRow();
         CheckWideGapBetweenAdjacentOcrWords();
 
@@ -73,6 +74,49 @@ internal static partial class Program
             }
             native.Lines.Add(line);
         }
+    }
+
+    private static void CheckOcrLineNavigation()
+    {
+        using var session = new EditorSession();
+        session.OpenImageBytes(CreateImage(300, 120));
+        var baseline = session.GetCaptureBaseline();
+        var native = new TextRecognitionResult { Available = true, Text = "first row later\r\nsecond row" };
+        var first = new TextLineRegion { Text = "first row later", Bounds = new RectangleF(42, 30, 232, 12) };
+        first.Words.Add(new TextWordRegion { Text = "first", Bounds = new RectangleF(42, 30, 26, 12) });
+        first.Words.Add(new TextWordRegion { Text = "row", Bounds = new RectangleF(76, 30, 24, 12) });
+        first.Words.Add(new TextWordRegion { Text = "later", Bounds = new RectangleF(225, 30, 49, 12) });
+        var second = new TextLineRegion { Text = "second row", Bounds = new RectangleF(42, 44, 78, 12) };
+        second.Words.Add(new TextWordRegion { Text = "second row", Bounds = second.Bounds });
+        native.Lines.Add(first);
+        native.Lines.Add(second);
+        native.ProtectedGraphics.Add(new RectangleF(39, 31, 7, 10));
+        var snapshot = new OcrSnapshot(session, baseline.ImageIdentity, baseline.Revision, native);
+
+        Check(session.FindRecognizedLineForNavigation(snapshot, new(72, 34), 3)?.Index == 0 &&
+            session.FindRecognizedLineForNavigation(snapshot, new(48, 28), 3)?.Index == 0,
+            "Text navigation targets a recognized line through word spacing and a small margin");
+        Check(session.FindRecognizedLineForNavigation(snapshot, new(72, 44), 3)?.Index == 1 &&
+            session.FindRecognizedLineForNavigation(snapshot, new(150, 34), 3) is null &&
+            session.FindRecognizedLineForNavigation(snapshot, new(44, 34), 3) is null &&
+            session.FindRecognizedLineForNavigation(snapshot, new(72, 70), 3) is null,
+            "Text navigation chooses the closer row and leaves protected icons, column gaps and blank canvas alone");
+        Check(session.Revision == baseline.Revision && session.AnnotationCount == 0,
+            "Probing a hover target leaves the document untouched");
+
+        session.AddText("note", new(20, 78), 0xFF102030, 14);
+        Check(session.IsOcrSnapshotFromCurrentImage(snapshot) && !session.IsOcrSnapshotCurrent(snapshot) &&
+            session.FindRecognizedLineForNavigation(snapshot, new(72, 34), 3)?.Index == 0,
+            "Edits on the same raster retain a navigation hint while invalidating OCR mutations");
+        bool staleEditRejected = false;
+        try { _ = session.PrepareRecognizedLineEditAsync(snapshot, 0).GetAwaiter().GetResult(); }
+        catch (InvalidOperationException) { staleEditRejected = true; }
+        Check(staleEditRejected, "A previous OCR revision cannot prepare an edit until recognition is refreshed");
+
+        session.OpenImageBytes(CreateImage(300, 120));
+        Check(!session.IsOcrSnapshotFromCurrentImage(snapshot) &&
+            session.FindRecognizedLineForNavigation(snapshot, new(72, 34), 3) is null,
+            "Replacing even a same-size raster clears OCR navigation targets");
     }
 
     private static void CheckSparseWordsInOneRow()

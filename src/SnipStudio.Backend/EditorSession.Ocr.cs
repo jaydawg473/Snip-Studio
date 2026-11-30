@@ -104,6 +104,48 @@ public sealed partial class EditorSession
         return OcrSnapshotMatches(snapshot);
     }
 
+    public bool IsOcrSnapshotFromCurrentImage(OcrSnapshot snapshot)
+    {
+        VerifyAccess();
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return OcrSnapshotImageMatches(snapshot);
+    }
+
+    /// <summary>Finds a text navigation target. An earlier revision of the same raster can suggest a
+    /// target, but must be recognized again before editing.</summary>
+    public OcrLineSnapshot? FindRecognizedLineForNavigation(OcrSnapshot snapshot, ImagePoint point, double padding)
+    {
+        if (!IsOcrSnapshotFromCurrentImage(snapshot) || !snapshot.Available || !double.IsFinite(padding) || padding < 0 ||
+            !double.IsFinite(point.X) || !double.IsFinite(point.Y) || point.X < 0 || point.Y < 0 ||
+            point.X >= document.ImageSize.Width || point.Y >= document.ImageSize.Height) return null;
+        var pixel = new PointF((float)point.X, (float)point.Y);
+        if (snapshot.NativeResult.ProtectedGraphics.Any(graphic => graphic.Contains(pixel))) return null;
+
+        OcrLineSnapshot? closest = null;
+        double closestDistance = double.PositiveInfinity;
+        foreach (OcrLineSnapshot line in snapshot.Lines)
+        {
+            OcrBounds bounds = line.Bounds;
+            NativeLine nativeLine = snapshot.NativeResult.Lines[line.Index];
+            if (!ValidOcrBounds(nativeLine.Bounds) || string.IsNullOrWhiteSpace(line.Text) ||
+                nativeLine.ExcludedGraphicBounds.Contains(pixel)) continue;
+            double margin = Math.Min(padding, bounds.Height / 3);
+            if (point.X < bounds.X - margin || point.X > bounds.X + bounds.Width + margin ||
+                point.Y < bounds.Y - margin || point.Y > bounds.Y + bounds.Height + margin) continue;
+            // OCR can occasionally group distant columns. The ordinary space between words is
+            // clickable, and the wide blank space between columns can still start a new note.
+            double wordReach = Math.Max(bounds.Height, margin);
+            if (line.Words.Count > 0 && !line.Words.Any(word =>
+                point.X >= word.Bounds.X - wordReach && point.X <= word.Bounds.X + word.Bounds.Width + wordReach)) continue;
+
+            double distance = Math.Abs(point.Y - (bounds.Y + bounds.Height / 2)) / bounds.Height;
+            if (distance >= closestDistance) continue;
+            closest = line;
+            closestDistance = distance;
+        }
+        return closest;
+    }
+
     /// <summary>Returns native reading-order text and visual bands; it never changes image pixels.</summary>
     public OcrSelectionSnapshot SelectRecognizedText(OcrSnapshot snapshot, ImagePoint start, ImagePoint end)
     {
@@ -615,8 +657,10 @@ public sealed partial class EditorSession
             ConvertPoint(start, nameof(start)), ConvertPoint(end, nameof(end)), (float)tolerance);
     }
 
-    private bool OcrSnapshotMatches(OcrSnapshot snapshot) => !disposed && ReferenceEquals(snapshot.Owner, this) &&
-        document.HasImage && snapshot.Revision == document.Revision && ReferenceEquals(snapshot.ImageIdentity, document.BaseIdentity);
+    private bool OcrSnapshotMatches(OcrSnapshot snapshot) => OcrSnapshotImageMatches(snapshot) && snapshot.Revision == document.Revision;
+
+    private bool OcrSnapshotImageMatches(OcrSnapshot snapshot) => !disposed && ReferenceEquals(snapshot.Owner, this) &&
+        document.HasImage && ReferenceEquals(snapshot.ImageIdentity, document.BaseIdentity);
 
     private void RequireCurrentOcr(OcrSnapshot snapshot)
     {
@@ -769,8 +813,43 @@ public sealed partial class EditorSession
         background = MostCommonOcrColor(edges, Color.White);
         using Bitmap colors = document.CopyBaseRegion(bounds);
         if (requireOpaque) RequireOpaqueOcrMask(colors);
+        if (requireOpaque && TryGetOcrPanelColor(colors, background, out Color panel))
+        {
+            Color observedInk = global::SnipStudio.SourceTextColor.Estimate(colors, panel, panel, minimumObservedSupport: 3);
+            if (OppositeOcrBrightness(panel, observedInk))
+            {
+                background = panel;
+                foreground = observedInk;
+                return;
+            }
+        }
         foreground = global::SnipStudio.SourceTextColor.Estimate(colors, background,
             background.GetBrightness() > .5f ? Color.Black : Color.White);
+    }
+
+    private static bool TryGetOcrPanelColor(Bitmap maskPixels, Color exterior, out Color panel)
+    {
+        panel = maskPixels.GetPixel(0, 0);
+        if (maskPixels.Width < 5 || maskPixels.Height < 5 || !OppositeOcrBrightness(exterior, panel)) return false;
+
+        // A tight mask can sit exactly inside a filled badge while the exterior
+        // probes all touch the surrounding page. Require the complete mask edge
+        // to share one color before using the fill inside that edge as the backdrop.
+        int expected = panel.ToArgb();
+        int right = maskPixels.Width - 1, bottom = maskPixels.Height - 1;
+        for (int x = 0; x <= right; x++)
+            if (maskPixels.GetPixel(x, 0).ToArgb() != expected || maskPixels.GetPixel(x, bottom).ToArgb() != expected)
+                return false;
+        for (int y = 1; y < bottom; y++)
+            if (maskPixels.GetPixel(0, y).ToArgb() != expected || maskPixels.GetPixel(right, y).ToArgb() != expected)
+                return false;
+        return true;
+    }
+
+    private static bool OppositeOcrBrightness(Color first, Color second)
+    {
+        float firstBrightness = first.GetBrightness(), secondBrightness = second.GetBrightness();
+        return firstBrightness <= .35f && secondBrightness >= .65f || firstBrightness >= .65f && secondBrightness <= .35f;
     }
 
     private static void RequireOpaqueOcrMask(Bitmap source)

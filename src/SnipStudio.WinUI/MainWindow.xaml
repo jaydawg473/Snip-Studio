@@ -46,6 +46,18 @@
                 <Style x:Key="StudioCaptureActionStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="Height" Value="34"/><Setter Property="MinHeight" Value="34"/><Setter Property="MinWidth" Value="0"/><Setter Property="Padding" Value="8,0"/><Setter Property="CornerRadius" Value="6"/><Setter Property="FontSize" Value="12"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="AllowFocusOnInteraction" Value="False"/>
                 </Style>
+                <Style x:Key="StudioSizeStepStyle" TargetType="RepeatButton">
+                    <Setter Property="Width" Value="28" />
+                    <Setter Property="Height" Value="30" />
+                    <Setter Property="MinWidth" Value="28" />
+                    <Setter Property="MinHeight" Value="30" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="CornerRadius" Value="5" />
+                    <Setter Property="FontFamily" Value="Segoe UI" />
+                    <Setter Property="FontSize" Value="16" />
+                    <Setter Property="HorizontalContentAlignment" Value="Center" />
+                    <Setter Property="VerticalContentAlignment" Value="Center" />
+                </Style>
                 <Style TargetType="AppBarButton" BasedOn="{StaticResource DefaultAppBarButtonStyle}">
                     <Setter Property="Width" Value="34" />
                     <Setter Property="MinWidth" Value="34" />
@@ -182,7 +194,7 @@
                 <AppBarButton x:Name="EmojiButton" Label="Emoji" LabelPosition="Collapsed" Click="OnEmojiClicked" ToolTipService.ToolTip="Choose an emoji sticker to add to the snip">
                     <AppBarButton.Icon><FontIcon Glyph="&#xE76E;" /></AppBarButton.Icon>
                 </AppBarButton>
-                <AppBarToggleButton x:Name="TextButton" Label="Add text" LabelPosition="Collapsed" Click="OnTextClicked" ToolTipService.ToolTip="Add or edit text"><AppBarToggleButton.Icon><FontIcon Glyph="" /></AppBarToggleButton.Icon></AppBarToggleButton>
+                <AppBarToggleButton x:Name="TextButton" Label="Text" LabelPosition="Collapsed" Click="OnTextClicked" ToolTipService.ToolTip="Click text to edit it or click blank space to add a note"><AppBarToggleButton.Icon><FontIcon Glyph="" /></AppBarToggleButton.Icon></AppBarToggleButton>
                 <AppBarToggleButton x:Name="EraserButton" Label="Eraser" LabelPosition="Collapsed" Click="OnEraserClicked" ToolTipService.ToolTip="Erase annotations"><AppBarToggleButton.Icon><FontIcon Glyph="" /></AppBarToggleButton.Icon></AppBarToggleButton>
                 <AppBarToggleButton x:Name="CropButton" Label="Crop" LabelPosition="Collapsed" Click="OnCropClicked" ToolTipService.ToolTip="Crop"><AppBarToggleButton.Icon><FontIcon Glyph="" /></AppBarToggleButton.Icon></AppBarToggleButton>
                 <AppBarToggleButton x:Name="RemoveAreaButton" Label="Remove area" LabelPosition="Collapsed" Click="OnRemoveAreaClicked" ToolTipService.ToolTip="Remove captured content"><AppBarToggleButton.Icon><FontIcon Glyph="" /></AppBarToggleButton.Icon></AppBarToggleButton>
@@ -217,8 +229,8 @@
                                     <StackPanel x:Name="InkStrokeControls" Visibility="Collapsed" Spacing="6">
                                         <Grid ColumnSpacing="8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                            <NumberBox x:Name="PickerStrokeWidth" Header="Width (px)" Minimum="1" Maximum="100" Value="3" SmallChange="1" MinWidth="152" SpinButtonPlacementMode="Inline" ValueChanged="OnPickerStrokeWidthChanged" />
-                                            <NumberBox x:Name="PickerStrokeOpacity" Grid.Column="1" Header="Opacity (%)" Minimum="1" Maximum="100" Value="100" SmallChange="1" LargeChange="10" MinWidth="152" SpinButtonPlacementMode="Inline" ValueChanged="OnPickerOpacityChanged" />
+                                            <local:StudioNumberStepper x:Name="PickerStrokeWidth" Header="Width (px)" Minimum="1" Maximum="100" Value="3" SmallChange="1" MinWidth="152" ValueChanged="OnPickerStrokeWidthChanged" />
+                                            <local:StudioNumberStepper x:Name="PickerStrokeOpacity" Grid.Column="1" Header="Opacity (%)" Minimum="1" Maximum="100" Value="100" SmallChange="1" LargeChange="10" MinWidth="152" ValueChanged="OnPickerOpacityChanged" />
                                         </Grid>
                                         <Grid x:Name="InkSampleBackground" Height="32" CornerRadius="4" AutomationProperties.Name="Live stroke preview">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -231,18 +243,17 @@
                                         <TextBlock Text="Recent colors" />
                                         <StackPanel x:Name="RecentInkSwatches" Orientation="Horizontal" Spacing="4" />
                                     </StackPanel>
-                                    <Button Content="Eyedropper" Click="OnInkEyedropperClicked" ToolTipService.ToolTip="Pick a color anywhere on the desktop" />
+                                    <Button x:Name="PickerEyedropperButton" Content="Eyedropper" Click="OnInkEyedropperClicked" ToolTipService.ToolTip="Pick a color anywhere on the desktop" />
+                                    <Button x:Name="ApplyTextInkButton" Content="Apply text color" Click="OnApplyTextInkClicked" Visibility="Collapsed" />
                                 </StackPanel>
                             </Flyout>
                         </AppBarButton.Flyout>
                     </AppBarButton>
                     <AppBarElementContainer x:Name="StrokeWidthContainer">
                         <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" Margin="4,0,6,0">
-                            <NumberBox x:Name="StrokeWidthBox" Minimum="1" Maximum="100" Value="3" SmallChange="1" LargeChange="5" SpinButtonPlacementMode="Hidden" Width="88" Height="30" MinHeight="30" ValueChanged="OnStrokeWidthChanged" AutomationProperties.Name="Stroke width in image pixels" ToolTipService.ToolTip="Stroke width in image pixels" />
-                            <StackPanel>
-                                <RepeatButton Content="▴" Tag="Up" Click="OnStrokeSizeStepClicked" Width="26" Height="15" MinWidth="0" MinHeight="0" Padding="0" AutomationProperties.Name="Increase stroke width" />
-                                <RepeatButton Content="▾" Tag="Down" Click="OnStrokeSizeStepClicked" Width="26" Height="15" MinWidth="0" MinHeight="0" Padding="0" AutomationProperties.Name="Decrease stroke width" />
-                            </StackPanel>
+                            <NumberBox x:Name="StrokeWidthBox" Minimum="1" Maximum="100" Value="3" SmallChange="1" LargeChange="5" SpinButtonPlacementMode="Hidden" Width="62" MinWidth="0" Height="30" MinHeight="30" ValueChanged="OnStrokeWidthChanged" AutomationProperties.Name="Stroke width in image pixels" ToolTipService.ToolTip="Stroke width in image pixels" />
+                            <RepeatButton Content="−" Tag="Down" Click="OnStrokeSizeStepClicked" Style="{StaticResource StudioSizeStepStyle}" AutomationProperties.Name="Decrease stroke width" ToolTipService.ToolTip="Decrease stroke width" />
+                            <RepeatButton Content="+" Tag="Up" Click="OnStrokeSizeStepClicked" Style="{StaticResource StudioSizeStepStyle}" AutomationProperties.Name="Increase stroke width" ToolTipService.ToolTip="Increase stroke width" />
                             <TextBlock Text="px" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </AppBarElementContainer>
@@ -269,14 +280,31 @@
                 </CommandBar>
                 <CommandBar x:Name="ContextBar" Grid.Column="1" Visibility="Collapsed" DefaultLabelPosition="Right" ClosedDisplayMode="Compact" IsOpen="False" IsDynamicOverflowEnabled="True" OverflowButtonVisibility="Auto" HorizontalAlignment="Left" Background="Transparent" Padding="0">
                 <CommandBar.Resources><ResourceDictionary><x:Double x:Key="AppBarThemeCompactHeight">34</x:Double><x:Double x:Key="AppBarThemeMinHeight">34</x:Double></ResourceDictionary></CommandBar.Resources>
+                    <AppBarElementContainer>
+                        <Button x:Name="TextColorButton" Style="{StaticResource StudioCaptureActionStyle}" Padding="6,0"
+                                Click="OnTextColorClicked" AutomationProperties.Name="Text color" ToolTipService.ToolTip="Text color">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Grid Width="18" Height="18">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Border Background="#FF202020" />
+                                    <Border Grid.Column="1" Background="#FFFFFFFF" />
+                                    <Border x:Name="TextInkChip" Grid.ColumnSpan="2" Background="#FF000000" />
+                                    <Border Grid.ColumnSpan="2" BorderThickness="1" BorderBrush="{ThemeResource StudioFrameBrush}" />
+                                </Grid>
+                                <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </AppBarElementContainer>
+                    <AppBarButton Label="Text eyedropper" LabelPosition="Collapsed" Click="OnInkEyedropperClicked" AllowFocusOnInteraction="False"
+                                  ToolTipService.ToolTip="Pick the text color anywhere on the screen">
+                        <AppBarButton.Icon><PathIcon Data="M 15.8,1.1 C 16.9,0 18.7,0 19.8,1.1 C 20.9,2.2 20.9,4 19.8,5.1 L 16.6,8.3 L 17.9,9.6 L 16.5,11 L 14.6,9.1 L 6.3,17.4 L 1,19 L 2.6,13.7 L 10.9,5.4 L 9,3.5 L 10.4,2.1 L 11.7,3.4 Z M 12,6.5 L 4.3,14.2 L 3.6,16.4 L 5.8,15.7 L 13.5,8 Z" /></AppBarButton.Icon>
+                    </AppBarButton>
                     <AppBarElementContainer><ComboBox x:Name="FontFamilyBox" Width="148" MinHeight="30" Height="30" IsEditable="True" SelectedIndex="0" SelectionChanged="OnTextFormatChanged" TextSubmitted="OnFontFamilySubmitted" AutomationProperties.Name="Text font" ToolTipService.ToolTip="Text font"><ComboBoxItem Content="Segoe UI" /><ComboBoxItem Content="Arial" /><ComboBoxItem Content="Calibri" /><ComboBoxItem Content="Consolas" /><ComboBoxItem Content="Times New Roman" /></ComboBox></AppBarElementContainer>
                     <AppBarElementContainer>
                         <StackPanel Orientation="Horizontal" Spacing="3" Margin="5,0,4,0">
-                            <NumberBox x:Name="TextSizeBox" Width="98" Height="30" MinHeight="30" Minimum="1" Maximum="1024" Value="18" SmallChange="1" SpinButtonPlacementMode="Hidden" ValueChanged="OnTextSizeChanged" AutomationProperties.Name="Text size in image pixels" ToolTipService.ToolTip="Text size in image pixels" />
-                            <StackPanel>
-                                <RepeatButton Content="▴" Tag="Up" Click="OnTextSizeStepClicked" Width="26" Height="15" MinWidth="0" MinHeight="0" Padding="0" AutomationProperties.Name="Increase text size" />
-                                <RepeatButton Content="▾" Tag="Down" Click="OnTextSizeStepClicked" Width="26" Height="15" MinWidth="0" MinHeight="0" Padding="0" AutomationProperties.Name="Decrease text size" />
-                            </StackPanel>
+                            <NumberBox x:Name="TextSizeBox" Width="72" MinWidth="0" Height="30" MinHeight="30" Minimum="1" Maximum="1024" Value="18" SmallChange="1" SpinButtonPlacementMode="Hidden" ValueChanged="OnTextSizeChanged" AutomationProperties.Name="Text size in image pixels" ToolTipService.ToolTip="Text size in image pixels" />
+                            <RepeatButton Content="−" Tag="Down" Click="OnTextSizeStepClicked" Style="{StaticResource StudioSizeStepStyle}" AutomationProperties.Name="Decrease text size" ToolTipService.ToolTip="Decrease text size" />
+                            <RepeatButton Content="+" Tag="Up" Click="OnTextSizeStepClicked" Style="{StaticResource StudioSizeStepStyle}" AutomationProperties.Name="Increase text size" ToolTipService.ToolTip="Increase text size" />
                             <TextBlock Text="px" FontSize="12" VerticalAlignment="Center" />
                         </StackPanel>
                     </AppBarElementContainer>
@@ -327,9 +355,8 @@
                         <AppBarButton.Flyout>
                             <Flyout x:Name="SelectionWidthFlyout" Opening="OnSelectionWidthOpening" Closed="OnSelectionWidthClosed">
                                 <StackPanel Spacing="8">
-                                    <NumberBox x:Name="SelectionWidthBox" Header="Outline width (px)" Value="3"
-                                               Minimum="1" Maximum="100" SmallChange="1" MinWidth="148"
-                                               SpinButtonPlacementMode="Inline" />
+                                    <local:StudioNumberStepper x:Name="SelectionWidthBox" Header="Outline width (px)" Value="3"
+                                               Minimum="1" Maximum="100" SmallChange="1" MinWidth="148" />
                                     <Button Content="Apply width" Click="OnApplySelectionWidthClicked" />
                                 </StackPanel>
                             </Flyout>

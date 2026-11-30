@@ -10,7 +10,7 @@ namespace SnipStudio
     {
         // Prefer the dominant observed glyph color over antialias fringes.
         // No minimum RGB contrast: pale or dark-on-dark text still has a color.
-        internal static Color Estimate(Bitmap source, Color background, Color fallback)
+        internal static Color Estimate(Bitmap source, Color background, Color fallback, int minimumObservedSupport = 1)
         {
             if (source == null) throw new ArgumentNullException("source");
             Dictionary<int, int> colors = new Dictionary<int, int>();
@@ -98,6 +98,7 @@ namespace SnipStudio
             {
                 // A stray pixel must not dominate an otherwise coherent line.
                 if (inkSamples >= 8 && group.Count < 3) continue;
+                if (group.ModeCount < minimumObservedSupport) continue;
                 if (best == null || group.Weight > best.Weight ||
                     (group.Weight == best.Weight && group.ModeCount > best.ModeCount)) best = group;
             }

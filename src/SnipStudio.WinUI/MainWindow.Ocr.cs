@@ -33,7 +33,7 @@ public sealed partial class MainWindow
                 SetTool(PreviewTool.OcrSelect, whileBusy: true);
                 SetStatus("Recognizing text…");
             }
-            OcrSnapshot result = await GetCurrentRecognitionAsync();
+            OcrSnapshot result = await GetCurrentRecognitionAsync(wandActivated: !copyOnly);
             if (copyOnly)
             {
                 if (!SetClipboardText(result.Text, intent))
@@ -55,24 +55,29 @@ public sealed partial class MainWindow
 
     private OcrSnapshot? CurrentRecognition() => ocrSnapshot is { Available: true } snapshot && session.IsOcrSnapshotCurrent(snapshot) ? snapshot : null;
 
-    private async Task<OcrSnapshot> GetCurrentRecognitionAsync()
+    private async Task<OcrSnapshot> GetCurrentRecognitionAsync(bool wandActivated = false)
     {
-        if (CurrentRecognition() is OcrSnapshot current) return current;
-        ClearOcrSelection();
-        bool showGlow = selectedTool == PreviewTool.OcrSelect;
+        OcrSnapshot? current = CurrentRecognition();
+        bool showGlow = selectedTool == PreviewTool.OcrSelect && (wandActivated || current is null);
         try
         {
             if (showGlow) Viewport.StartTextActionsGlow();
+            if (current is not null) return current;
+            ClearOcrSelection();
             OcrSnapshot result = await session.RecognizeTextAsync(ActionToken);
+            if (result.Available && session.IsOcrSnapshotCurrent(result)) ocrSnapshot = result;
             if (!result.Available || string.IsNullOrWhiteSpace(result.Text))
                 throw new InvalidOperationException(result.Message.Length == 0 ? "No text was detected. Try a closer, sharper snip." : result.Message);
-            ocrSnapshot = result;
             UpdateOcrCommands();
             return result;
         }
         finally
         {
-            if (showGlow) Viewport.EndTextActionsGlow();
+            if (showGlow)
+            {
+                if (ActionToken.IsCancellationRequested) Viewport.EndTextActionsGlow();
+                else Viewport.CompleteTextActionsGlow();
+            }
         }
     }
 
@@ -80,6 +85,7 @@ public sealed partial class MainWindow
     {
         ocrSelection = null;
         Viewport.SetRecognizedBands(null);
+        Viewport.ClearTextNavigationHover();
         if (CurrentRecognition() is null) Viewport.SetRecognizedTextHighlights(null);
     }
 
@@ -88,7 +94,7 @@ public sealed partial class MainWindow
         if (busy || closed || selectedTool != PreviewTool.OcrSelect) return;
         SetTool(PreviewTool.Text, revealOptions: false);
         Viewport.Focus(FocusState.Programmatic);
-        SetStatus("Text actions closed. The Text tool is selected.");
+        SetStatus(TextNavigationInstruction());
     }
 
     private void OnCloseOcrClicked(object sender, RoutedEventArgs args) => CloseTextActions();
@@ -206,6 +212,7 @@ public sealed partial class MainWindow
     private void UpdateOcrCommands()
     {
         if (OcrContextBar is null || closed) return;
+        if (busy || !PreviewIsCurrent || applicationExitPending) Viewport.ClearTextNavigationHover();
         bool textActions = selectedTool == PreviewTool.OcrSelect && !applicationExitPending;
         OcrSnapshot? recognition = textActions ? CurrentRecognition() : null;
         Viewport.SetRecognizedTextHighlights(PreviewIsCurrent ? recognition?.Lines : null);
@@ -238,21 +245,40 @@ public sealed partial class MainWindow
 
     private async Task<bool> TryNavigateRecognizedTextAsync(ImagePoint point)
     {
-        if (!ocrTextNavigation || ocrSnapshot is not OcrSnapshot previous)
-            return false;
-        // Check the earlier ink footprint before refreshing a stale OCR result.
-        // Clicking blank canvas with Text still starts a new text note.
-        bool touched = previous.Lines.Any(line => line.Words.Any(word =>
-            point.X >= word.Bounds.X && point.X < word.Bounds.X + word.Bounds.Width &&
-            point.Y >= word.Bounds.Y && point.Y < word.Bounds.Y + word.Bounds.Height));
-        if (!touched) return false;
-        OcrSnapshot source = await GetCurrentRecognitionAsync();
-        ocrSelection = session.SelectRecognizedText(source, point, point);
-        if (ocrSelection.LineIndices is not { Count: 1 } lines) return false;
+        if (FindTextNavigationLine(point, Viewport.TextNavigationTolerance) is not { } line) return false;
+        OcrSnapshot? source = CurrentRecognition();
+        if (source is null)
+        {
+            SetStatus("Refreshing recognized text…");
+            source = await GetCurrentRecognitionAsync();
+            if (!session.IsOcrSnapshotCurrent(source) ||
+                session.FindRecognizedLineForNavigation(source, point, Viewport.TextNavigationTolerance) is not { } refreshed)
+            {
+                SetStatus("Recognized text changed here. Hover over the image to find an editable line.");
+                return true;
+            }
+            line = refreshed;
+        }
+        ClearOcrSelection();
         SetStatus("Matching source text…");
-        await EditOcrLineAsync(source, lines[0], point);
+        await EditOcrLineAsync(source, line.Index, point);
         return true;
     }
+
+    private OcrLineSnapshot? FindTextNavigationLine(ImagePoint point, double padding) =>
+        ocrTextNavigation && ocrSnapshot is { } snapshot ? session.FindRecognizedLineForNavigation(snapshot, point, padding) : null;
+
+    private OcrBounds? ProbeTextNavigation(ImagePoint point, double padding)
+    {
+        if (closed || busy || applicationExitPending || selectedTool != PreviewTool.Text || !PreviewIsCurrent) return null;
+        if (session.HitTestTextInk(point) is { Text.InkBounds: { } bounds })
+            return new OcrBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+        return FindTextNavigationLine(point, padding)?.Bounds;
+    }
+
+    private string TextNavigationInstruction() => Viewport.IsTextEditing
+        ? "Edit text. Choose Done or press Ctrl+Enter to keep it. Escape cancels."
+        : "Hover over existing or recognized text to find an editable line. Click blank space to add text.";
 
     private static bool SetClipboardText(string text, long? intent = null) => DesktopTextClipboard.Copy(text, intent);
 

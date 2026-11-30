@@ -474,7 +474,7 @@ namespace SnipStudio
                     if (candidate.Family == initial.FontFamily && candidate.Style == initial.Style) continue;
                     candidates.Add(candidate);
                 }
-                NativeMatch best = null;
+                NativeMatch best = null, bestRegular = null, bestItalic = null;
                 for (int candidateIndex = 0; candidateIndex < candidates.Count; candidateIndex++)
                 {
                     SourceTextCandidate candidate = candidates[candidateIndex];
@@ -543,16 +543,22 @@ namespace SnipStudio
                                 }
                             }
                         }
+                        measured.AppearanceScore = measured.PhysicalScore;
                         if (initial.FamilyContext != null) measured.PhysicalScore += initial.FamilyContext.PriorFor(candidate.Family);
                         // Score size and appearance together. Selecting a size
                         // by bounding-box geometry first can discard the model
                         // whose unstretched source-pixel glyphs actually agree.
                         if (BetterNativeFit(measured, best, original.Ink.Width)) best = measured;
+                        if (candidate.Style == FontStyle.Regular && BetterNativeFit(measured, bestRegular, original.Ink.Width))
+                            bestRegular = measured;
+                        if (candidate.Style == FontStyle.Italic && BetterNativeFit(measured, bestItalic, original.Ink.Width))
+                            bestItalic = measured;
                     }
                     }
                 }
                 token.ThrowIfCancellationRequested();
                 if (best == null || best.Grows) return initial;
+                best = VerifyBoldWeight(best, bestRegular, bestItalic);
                 SourceTextStyle result = new SourceTextStyle(best.Candidate.Family, best.Size, best.Candidate.Style, initial.Confidence,
                     "Estimated source style: " + best.Candidate.Family + StyleLabel(best.Candidate.Style) + ", " +
                     best.Size.ToString("0.#", CultureInfo.InvariantCulture) + " px. Appearance compared with editor rendering; adjust if needed.");
@@ -679,10 +685,27 @@ namespace SnipStudio
                 Grows = predicted.Ink.Width > original.Ink.Width * 1.10 + 2 || predicted.Ink.Height > original.Ink.Height + 1
             };
             result.SlantMismatch = sourceSlant >= 0 && predictedSlant >= 0 && sourceSlant != predictedSlant;
-            result.StrokeMismatch = validateStroke && StrokeMismatch(original, predicted, token);
+            if (validateStroke) MeasureStrokeFit(original, predicted, result, token);
             result.PhysicalScore = .40 * result.Score + .35 * result.Prefix32 + .25 * result.Prefix64 -
                 .15 * result.Geometry - .10 * result.MassError;
             return result;
+        }
+
+        private static NativeMatch VerifyBoldWeight(NativeMatch winner, NativeMatch regular, NativeMatch italic)
+        {
+            if ((winner.Candidate.Style & FontStyle.Bold) == 0) return winner;
+            NativeMatch lighter = (winner.Candidate.Style & FontStyle.Italic) == 0 ? regular : italic;
+            if (lighter == null || lighter.Grows || lighter.SlantMismatch != winner.SlantMismatch || lighter.StrokeMismatch)
+                return winner;
+
+            // Spacing and font-family resemblance can favor a heavier template
+            // even when the source strokes are lighter. Compare appearance
+            // without the document's family prior, and require a clearer gain
+            // when a usable lighter match is closer on the measured weight.
+            double requiredGain = .035;
+            if (winner.StrokesThicker && winner.StrokeError is double boldError && lighter.StrokeError is double lightError)
+                requiredGain += Math.Min(.12, .25 * Math.Max(0, boldError - lightError));
+            return winner.AppearanceScore - lighter.AppearanceScore >= requiredGain ? winner : lighter;
         }
 
         private static bool BetterNativeFit(NativeMatch candidate, NativeMatch current, int sourceWidth)
@@ -702,9 +725,10 @@ namespace SnipStudio
         {
             internal SourceTextCandidate Candidate;
             internal float Size;
-            internal double Score, Geometry, MassError, Prefix32, Prefix64, PhysicalScore, GlyphAgreement;
+            internal double Score, Geometry, MassError, Prefix32, Prefix64, PhysicalScore, AppearanceScore, GlyphAgreement;
+            internal double? StrokeError;
             internal int Width, Height;
-            internal bool Grows, SlantMismatch, StrokeMismatch;
+            internal bool Grows, SlantMismatch, StrokeMismatch, StrokesThicker;
         }
 
         private static int SimpleGlyphCount(string text)
@@ -809,12 +833,14 @@ namespace SnipStudio
         // thickness without assigning Regular/Bold from a family name. Require
         // disagreement in both axes before this independent evidence is used.
         // Null means unknown; each bounded coverage prefix is analyzed once.
-        private static bool StrokeMismatch(Coverage source, Coverage predicted, CancellationToken token)
+        private static void MeasureStrokeFit(Coverage source, Coverage predicted, NativeMatch match, CancellationToken token)
         {
             double[] original = StrokeWidths(source, token), candidate = StrokeWidths(predicted, token);
-            if (original == null || candidate == null) return false;
+            if (original == null || candidate == null) return;
             double horizontal = candidate[0] / original[0], vertical = candidate[1] / original[1];
-            return (horizontal < .75 && vertical < .75) || (horizontal > 4.0 / 3 && vertical > 4.0 / 3);
+            match.StrokeMismatch = (horizontal < .75 && vertical < .75) || (horizontal > 4.0 / 3 && vertical > 4.0 / 3);
+            match.StrokesThicker = horizontal > 1 && vertical > 1;
+            match.StrokeError = Math.Abs(Math.Log(horizontal)) + Math.Abs(Math.Log(vertical));
         }
 
         private static double[] StrokeWidths(Coverage coverage, CancellationToken token)

@@ -9,6 +9,10 @@ namespace SnipStudio.WinUI;
 public sealed partial class MainWindow
 {
     private (uint Argb, PreviewTool Tool)? unrecordedInk;
+    private (int Start, int Length)? textInkFlyoutSelection;
+    private bool textInkFlyout;
+    private bool textInkChipInitialized;
+    private uint? shownTextInk;
     private int penOpacity = 100;
     private byte highlighterAlpha = 80;
     private bool syncingStrokeControls;
@@ -17,6 +21,16 @@ public sealed partial class MainWindow
     private void OnInkFlyoutOpening(object sender, object args)
     {
         unrecordedInk = null;
+        textInkFlyout = selectedTool == PreviewTool.Text;
+        textInkFlyoutSelection = textInkFlyout ? Viewport.CaptureInlineSelection() : null;
+        ApplyTextInkButton.Visibility = textInkFlyout ? Visibility.Visible : Visibility.Collapsed;
+        PickerEyedropperButton.Visibility = textInkFlyout ? Visibility.Collapsed : Visibility.Visible;
+        if (textInkFlyout)
+        {
+            changingColor = true;
+            try { InkColorPicker.Color = InkFromArgb(Viewport.ActiveTextArgb ?? textColor); }
+            finally { changingColor = false; }
+        }
         SyncInkStrokeControls();
         RecentInkSwatches.Children.Clear();
         foreach (uint argb in preferences.RecentInkColors)
@@ -32,6 +46,11 @@ public sealed partial class MainWindow
             ToolTipService.SetToolTip(swatch, name);
             swatch.Click += (_, _) =>
             {
+                if (textInkFlyout)
+                {
+                    ApplyTextInkFromFlyout(argb);
+                    return;
+                }
                 InkColorPicker.Color = InkFromArgb(argb);
                 ColorButton.Flyout.Hide();
             };
@@ -42,9 +61,36 @@ public sealed partial class MainWindow
 
     private void OnInkFlyoutClosed(object sender, object args)
     {
-        if (unrecordedInk is not { } sample) return;
-        unrecordedInk = null;
-        RememberInk(sample.Argb, sample.Tool);
+        bool restoreTextFocus = textInkFlyout;
+        textInkFlyout = false;
+        textInkFlyoutSelection = null;
+        if (unrecordedInk is { } sample)
+        {
+            unrecordedInk = null;
+            RememberInk(sample.Argb, sample.Tool);
+        }
+        if (restoreTextFocus && !busy && !closed) Viewport.RestoreTextFocus();
+    }
+
+    private void OnTextColorClicked(object sender, RoutedEventArgs args)
+    {
+        if (!busy && !closed && selectedTool == PreviewTool.Text)
+            ColorButton.Flyout.ShowAt(TextColorButton);
+    }
+
+    private void OnApplyTextInkClicked(object sender, RoutedEventArgs args)
+    {
+        var color = InkColorPicker.Color;
+        ApplyTextInkFromFlyout(0xFF000000u | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B);
+    }
+
+    private void ApplyTextInkFromFlyout(uint argb)
+    {
+        if (!textInkFlyout || busy || closed || selectedTool != PreviewTool.Text) return;
+        if (textInkFlyoutSelection is { } selection) Viewport.SelectInlineText(selection.Start, selection.Length);
+        ApplyInk(argb);
+        unrecordedInk = (argb, PreviewTool.Text);
+        ColorButton.Flyout.Hide();
     }
 
     private async void OnInkEyedropperClicked(object sender, RoutedEventArgs args)
@@ -55,17 +101,24 @@ public sealed partial class MainWindow
             SetStatus("Stop the recording before sampling a color.");
             return;
         }
+        PreviewTool tool = selectedTool;
+        long revision = session.Revision;
+        bool editingText = Viewport.IsTextEditing;
+        var selection = tool == PreviewTool.Text ? Viewport.CaptureInlineSelection() : null;
         ColorButton.Flyout.Hide();
         await RunActionAsync("Pick a screen color. Esc cancels.", async () =>
         {
             uint? color = await CaptureCoordinator.PickDesktopInkAsync(ActionToken);
             if (color is not { } argb) { SetStatus("Color sampling canceled."); return false; }
+            if (closed || session.Revision != revision || selectedTool != tool || Viewport.IsTextEditing != editingText)
+                return false;
+            if (selection is { } range) Viewport.SelectInlineText(range.Start, range.Length);
             changingColor = true;
             try { InkColorPicker.Color = InkFromArgb(argb); }
             finally { changingColor = false; }
             ApplyInk(argb);
             SetStatus($"Selected color #{argb & 0xFFFFFF:X6}.");
-            RememberInk(argb, selectedTool);
+            RememberInk(argb, tool);
             return true;
         }, commitDraft: false);
     }
@@ -78,8 +131,23 @@ public sealed partial class MainWindow
         else penColor = argb;
         Viewport.InkArgb = EffectiveInk(argb, selectedTool);
         if (selectedTool == PreviewTool.Text) Viewport.FormatText(null, null, argb, null);
+        RefreshTextInkChip();
         UpdateInkStrokePreview();
         RefreshInkToolIcons();
+    }
+
+    private void RefreshTextInkChip()
+    {
+        if (closed || Viewport is null || TextInkChip is null || selectedTool != PreviewTool.Text) return;
+        uint? color = Viewport.IsTextEditing ? Viewport.ActiveTextArgb : textColor;
+        if (textInkChipInitialized && shownTextInk == color) return;
+        textInkChipInitialized = true;
+        shownTextInk = color;
+        TextInkChip.Visibility = color.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        if (color is uint argb) TextInkChip.Background = new SolidColorBrush(InkFromArgb(argb));
+        string label = color is uint ink ? $"Text color #{ink & 0xFFFFFF:X6}" : "Mixed text colors";
+        AutomationProperties.SetName(TextColorButton, label);
+        SetWorkspaceToolTip(TextColorButton, label);
     }
 
     private int ChosenInkPercent => selectedTool == PreviewTool.Highlighter

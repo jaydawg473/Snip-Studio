@@ -414,7 +414,13 @@ public sealed partial class EditorViewport
         }
         if (!IsEnabled || !view.HasImage || panning)
         {
+            ClearTextNavigationHover();
             SetObjectCursor(null);
+            return;
+        }
+        if (tool == PreviewTool.Text)
+        {
+            SetObjectCursor(UpdateTextNavigationHover(pointer) ? InputSystemCursorShape.IBeam : null);
             return;
         }
         ObjectGrip grip = objectDrag?.Grip ?? HitObjectGrip(pointer);
@@ -466,6 +472,7 @@ public sealed partial class EditorViewport
 
     private void OnPointerExitedCanvas(object sender, PointerRoutedEventArgs args)
     {
+        ClearTextNavigationHover();
         if (!gestureActive) SetObjectCursor(null);
     }
 

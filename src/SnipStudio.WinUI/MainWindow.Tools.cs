@@ -182,8 +182,11 @@ public sealed partial class MainWindow
     private void ResetDocumentSelection()
     {
         selectedAnnotationIndex = -1;
-        ocrSnapshot = null;
-        ocrTextNavigation = false;
+        if (ocrSnapshot is null || !session.IsOcrSnapshotFromCurrentImage(ocrSnapshot))
+        {
+            ocrSnapshot = null;
+            ocrTextNavigation = false;
+        }
         Viewport.SetSelection(null);
         ClearOcrSelection();
     }
@@ -195,7 +198,7 @@ public sealed partial class MainWindow
         Viewport.SetSelectedAnnotation(item);
     }
 
-    private async Task CommitGestureAsync(DrawGestureEventArgs args)
+    private async Task CommitGestureAsync(DrawGestureEventArgs args, bool wasEditingText)
     {
         ImagePoint first = args.Points[0], last = args.Points[^1];
         switch (args.Tool)
@@ -204,9 +207,15 @@ public sealed partial class MainWindow
             case PreviewTool.Crop:
                 return; // Move and Crop commit through their dedicated canvas commands.
             case PreviewTool.Text:
-                if (Math.Abs(last.X - first.X) < 2 && Math.Abs(last.Y - first.Y) < 2)
+                if (!args.IsDrag)
                 {
                     if (TryOpenTextNoteAt(first) || await TryNavigateRecognizedTextAsync(first)) return;
+                    if (wasEditingText)
+                    {
+                        SetStatus(TextNavigationInstruction());
+                        return;
+                    }
+                    last = first;
                 }
                 BeginTextDraft(first, last);
                 return;
@@ -419,12 +428,13 @@ public sealed partial class MainWindow
         Viewport.EndTextEdit();
         UpdateSelection();
         UpdateTextDraftCommands();
-        SetStatus("Text draft canceled. Your previous annotation is kept.");
+        SetStatus("Text draft canceled. " + TextNavigationInstruction());
     }
 
     private void UpdateTextDraftCommands()
     {
         if (closed || ApplyTextButton is null || Viewport is null) return;
+        RefreshTextInkChip();
         ApplyTextButton.IsEnabled = !busy && Viewport.IsTextEditing && Viewport.TextDraftWithinLimit;
         CancelTextButton.IsEnabled = !busy && Viewport.IsTextEditing;
         UndoButton.IsEnabled = !busy && (Viewport.IsTextEditing ? Viewport.TextCanUndo : session.CanUndo);
@@ -501,7 +511,10 @@ public sealed partial class MainWindow
         SetStatus("Annotations erased. Undo restores them."); return true;
     });
 
-    private static NumberBox PixelNumber(string label, double value, double max) => new() { Header = label, Value = value, Minimum = Math.Min(0, value), Maximum = Math.Max(value, Math.Max(1, max)), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+    private static NumberBox PixelNumber(string label, double value, double max) => new StudioNumberStepper
+    {
+        Header = label, Value = value, Minimum = Math.Min(0, value), Maximum = Math.Max(value, Math.Max(1, max))
+    };
 
     private async Task<bool> ReviewRemoveAreaAsync(ImagePoint first, ImagePoint last)
     {
@@ -577,14 +590,14 @@ public sealed partial class MainWindow
             var headX = PixelNumber("Head X (px)", hasEndpoints ? item.Shape!.Endpoints[1].X : 0, session.ImageWidth);
             var headY = PixelNumber("Head Y (px)", hasEndpoints ? item.Shape!.Endpoints[1].Y : 0, session.ImageHeight);
             bool supportsFrameRotation = !hasEndpoints && (item.Emoji is not null || item.Shape is not null);
-            var rotation = new NumberBox { Header = "Rotation (degrees)", Minimum = -360, Maximum = 360,
-                SmallChange = 1, LargeChange = 15, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+            var rotation = new StudioNumberStepper { Header = "Rotation (degrees)", Minimum = -360, Maximum = 360,
+                SmallChange = 1, LargeChange = 15,
                 Value = item.Emoji?.RotationDegrees ?? item.Shape?.RotationDegrees ?? 0 };
-            var outlineWidth = new NumberBox { Header = "Outline width (px)", Minimum = 1, Maximum = 100, Value = item.Shape?.OutlineWidth ?? 3 };
-            var outlineOpacity = new NumberBox { Header = "Outline opacity (%)", Minimum = 0, Maximum = 100, Value = item.Shape?.OutlineOpacity ?? 100, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+            var outlineWidth = new StudioNumberStepper { Header = "Outline width (px)", Minimum = 1, Maximum = 100, Value = item.Shape?.OutlineWidth ?? 3 };
+            var outlineOpacity = new StudioNumberStepper { Header = "Outline opacity (%)", Minimum = 0, Maximum = 100, Value = item.Shape?.OutlineOpacity ?? 100, SmallChange = 1 };
             var linePattern = new ComboBox { Header = "Line style", ItemsSource = Enum.GetValues<ShapeOutlinePattern>(),
                 SelectedItem = item.Shape?.OutlinePattern ?? ShapeOutlinePattern.Solid, HorizontalAlignment = HorizontalAlignment.Stretch };
-            var fillOpacity = new NumberBox { Header = "Fill opacity (%)", Minimum = 0, Maximum = 100, Value = item.Shape?.FillOpacity ?? 100, SmallChange = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+            var fillOpacity = new StudioNumberStepper { Header = "Fill opacity (%)", Minimum = 0, Maximum = 100, Value = item.Shape?.FillOpacity ?? 100, SmallChange = 1 };
             var fill = new CheckBox { Content = "Fill shape", IsChecked = item.Shape?.FillArgb.HasValue == true };
             var outline = new CheckBox { Content = "Show outline", IsChecked = item.Shape?.OutlineArgb.HasValue == true };
             uint colorArgb = item.Shape?.OutlineArgb ?? penColor;
