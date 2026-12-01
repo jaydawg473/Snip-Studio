@@ -76,7 +76,7 @@ internal static partial class OfflineOcrEngine
                             if (sparse is null)
                             {
                                 int previousPasses = primary.RecoveryPasses;
-                                Merge(primary, response, snapshot.Size);
+                                Merge(primary, response, snapshot.Size, gray);
                                 if (TerminalOcrRecovery.Apply(primary, response, gray, snapshot.Size, token))
                                 {
                                     if (primary.RecoveryPasses == previousPasses) RecordRecovery(primary, response);
@@ -235,7 +235,7 @@ internal static partial class OfflineOcrEngine
         return gray;
     }
 
-    internal static void Merge(NativeResult primary, Response response, Size size)
+    internal static void Merge(NativeResult primary, Response response, Size size, ReadOnlySpan<byte> gray = default)
     {
         if (response.Kind is not ("light" or "dark") || response.Rows is not { Length: > 0 and <= 64 })
             return;
@@ -265,7 +265,11 @@ internal static partial class OfflineOcrEngine
                         RectangleF.Union(line.ExcludedGraphicBounds, prior.ExcludedGraphicBounds);
             }
             if (protectedOverlap) continue;
-            if (matches.Count == 1 && primary.Lines[matches[0]].Text == line.Text) continue;
+            if (matches.Count == 1)
+            {
+                NativeLine prior = primary.Lines[matches[0]];
+                if (prior.Text == line.Text || WouldReplaceVerifiedLeadingZero(prior, line, size, gray)) continue;
+            }
             if (matches.Count == 0 && response.Kind != "dark" && primary.Lines.Count > 0)
             {
                 // New rows must align with existing text in this light column.
@@ -283,6 +287,84 @@ internal static partial class OfflineOcrEngine
         primary.Available = true;
         if (string.IsNullOrWhiteSpace(primary.Language)) primary.Language = "en";
         RecordRecovery(primary, response);
+    }
+
+    private static bool WouldReplaceVerifiedLeadingZero(NativeLine prior, NativeLine replacement, Size size,
+        ReadOnlySpan<byte> gray)
+    {
+        if (gray.IsEmpty || (long)size.Width * size.Height != gray.Length ||
+            prior.Text.Length != replacement.Text.Length || prior.Words.Count != replacement.Words.Count)
+            return false;
+        int differingIndex = prior.Text.AsSpan().CommonPrefixLength(replacement.Text);
+        if (differingIndex >= prior.Text.Length || prior.Text[differingIndex] != '0' ||
+            replacement.Text[differingIndex] != 'O' ||
+            !prior.Text.AsSpan(differingIndex + 1).SequenceEqual(replacement.Text.AsSpan(differingIndex + 1)))
+            return false;
+
+        for (int i = 0; i < prior.Words.Count; i++)
+        {
+            global::SnipStudio.TextWordRegion word = prior.Words[i];
+            global::SnipStudio.TextWordRegion alternative = replacement.Words[i];
+            if (word.Text == alternative.Text) continue;
+            if (word.Text.Length is < 4 or > 12 || !word.Text.StartsWith("000", StringComparison.Ordinal) ||
+                word.Text.Any(character => !char.IsAsciiDigit(character)) || alternative.Text.Length != word.Text.Length ||
+                alternative.Text[0] != 'O' || !alternative.Text.AsSpan(1).SequenceEqual(word.Text.AsSpan(1)))
+                return false;
+            var frame = new RectangleF(0, 0, size.Width, size.Height);
+            RectangleF overlap = RectangleF.Intersect(word.Bounds, alternative.Bounds);
+            if (!Valid(word.Bounds, frame) || overlap.Width < word.Bounds.Width * .8f ||
+                overlap.Height < word.Bounds.Height * .8f) return false;
+            Rectangle bounds = Rectangle.Ceiling(word.Bounds);
+            bounds.Inflate(1, 1);
+            return HaveIdenticalLeadingGlyphs(Rectangle.Intersect(bounds, Rectangle.Truncate(frame)),
+                word.Text.Length, size.Width, gray);
+        }
+        return false;
+    }
+
+    private static bool HaveIdenticalLeadingGlyphs(Rectangle bounds, int characters, int stride, ReadOnlySpan<byte> gray)
+    {
+        if (bounds.Width is < 15 or > 160 || bounds.Height is < 8 or > 48) return false;
+        int background = gray[bounds.Top * stride + bounds.Left];
+        if (Math.Abs(gray[bounds.Top * stride + bounds.Right - 1] - background) > 8 ||
+            Math.Abs(gray[(bounds.Bottom - 1) * stride + bounds.Left] - background) > 8 ||
+            Math.Abs(gray[(bounds.Bottom - 1) * stride + bounds.Right - 1] - background) > 8)
+            return false;
+
+        Span<(int Left, int Width)> leading = stackalloc (int, int)[3];
+        int count = 0, start = -1;
+        for (int x = bounds.Left; x <= bounds.Right; x++)
+        {
+            bool occupied = false;
+            if (x < bounds.Right)
+                for (int y = bounds.Top; y < bounds.Bottom; y++)
+                    if (Math.Abs(gray[y * stride + x] - background) >= 40) { occupied = true; break; }
+            if (occupied)
+            {
+                if (start < 0) start = x;
+            }
+            else if (start >= 0)
+            {
+                if (count < leading.Length) leading[count] = (start, x - start);
+                count++;
+                start = -1;
+            }
+        }
+        if (count != characters) return false;
+        int width = leading[0].Width;
+        // Small hinted glyphs can give O and 0 exactly the same outline.
+        if (width < 7 || leading[1].Width != width || leading[2].Width != width) return false;
+
+        // An existing zero survives only when the reader's first three zero
+        // glyphs match in the source raster, with intervening empty columns.
+        for (int y = bounds.Top; y < bounds.Bottom; y++)
+        {
+            int row = y * stride;
+            ReadOnlySpan<byte> reference = gray.Slice(row + leading[0].Left, width);
+            if (!reference.SequenceEqual(gray.Slice(row + leading[1].Left, width)) ||
+                !reference.SequenceEqual(gray.Slice(row + leading[2].Left, width))) return false;
+        }
+        return true;
     }
 
     internal static void MergeSparse(NativeResult primary, Response response, NativeRecovery.SparseColumnRecovery sparse,

@@ -36,6 +36,7 @@ internal static partial class Program
         Check(result.ProtectedGraphics.Single() == new RectangleF(12, 74, 9, 7) &&
             result.Lines[1].RecognitionClipBounds == new RectangleF(4, 0, 192, 100),
             "Offline recognition keeps protected icons and bounds writeback to the original panel");
+        CheckRepeatedLeadingZeroRecovery();
 
         static NativeLine Line(string text, RectangleF bounds)
         {
@@ -49,5 +50,56 @@ internal static partial class Program
             var box = new AlternateBox(11, top, width, 11);
             return new AlternateRow(text, box, [new AlternateWord(text, box)], .98, agreement);
         }
+    }
+
+    private static void CheckRepeatedLeadingZeroRecovery()
+    {
+        const int stride = 88, height = 24;
+        Size size = new(stride, height);
+        var rowBox = new AlternateBox(2, 5, 82, 12);
+        var wordBox = new AlternateBox(26, 6, 36, 10);
+        var prefixBox = new AlternateBox(2, 6, 20, 10);
+        var suffixBox = new AlternateBox(64, 6, 18, 10);
+        byte[] PaintIdentifier(bool dark, bool firstGlyphDiffers, int width = 7)
+        {
+            byte[] pixels = Enumerable.Repeat(dark ? (byte)18 : (byte)242, stride * height).ToArray();
+            for (int position = 0; position < 4; position++)
+                for (int y = 0; y < 10; y++)
+                    for (int x = 0; x < width; x++)
+                    {
+                        bool ink = x == 0 || x == width - 1 || y is 0 or 9 || (position == 3 && y == 5);
+                        if (position == 0 && firstGlyphDiffers && x == 2 && y == 5) ink = true;
+                        if (ink) pixels[(y + 6) * stride + 26 + position * 9 + x] = dark ? (byte)224 : (byte)25;
+                    }
+            return pixels;
+        }
+
+        string Replace(string prior, string candidate, string ending, ReadOnlySpan<byte> pixels)
+        {
+            var record = new NativeResult { Available = true, Language = "en-US" };
+            var native = new NativeLine { Text = $"Code {prior} end", Bounds = rowBox.ToRectangle() };
+            native.Words.Add(new NativeWord { Text = "Code", Bounds = prefixBox.ToRectangle() });
+            native.Words.Add(new NativeWord { Text = prior, Bounds = wordBox.ToRectangle() });
+            native.Words.Add(new NativeWord { Text = "end", Bounds = suffixBox.ToRectangle() });
+            record.Lines.Add(native);
+            AlternateRow alternative = new($"Code {candidate} {ending}", rowBox,
+                [new("Code", prefixBox), new(candidate, wordBox), new(ending, suffixBox)], .99, 3);
+            OfflineOcrEngine.Merge(record, new("light", null, [alternative]), size, pixels);
+            return record.Lines.Single().Text;
+        }
+
+        byte[] exactPositive = PaintIdentifier(dark: false, firstGlyphDiffers: false);
+        Check(Replace("0008", "O008", "end", exactPositive) == "Code 0008 end",
+            "An exact duplicate source glyph prevents replacing a recognized zero with the letter O");
+        Check(Replace("0008", "O008", "end", PaintIdentifier(dark: true, firstGlyphDiffers: false)) == "Code 0008 end",
+            "The identical glyph guard also works on light text against a dark background");
+        Check(Replace("0008", "O008", "end", PaintIdentifier(dark: false, firstGlyphDiffers: true)) == "Code O008 end",
+            "An intentional leading letter with different source pixels still receives the verified fallback result");
+        Check(Replace("0008", "O008", "end", PaintIdentifier(dark: false, firstGlyphDiffers: false, width: 5)) == "Code O008 end",
+            "Identical small hinted shapes are insufficient to prefer one OCR reading over the other");
+        Check(Replace("0008", "O008", "end", ReadOnlySpan<byte>.Empty) == "Code O008 end" &&
+            Replace("0008", "O008", "fin", exactPositive) == "Code O008 fin" &&
+            Replace("0008", "O009", "end", exactPositive) == "Code O009 end",
+            "The glyph guard abstains without source evidence or when other recognized text differs");
     }
 }
