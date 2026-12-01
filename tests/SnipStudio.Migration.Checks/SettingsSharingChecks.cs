@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using SnipStudio.WinUI;
 
@@ -7,6 +8,7 @@ internal static partial class Program
 {
     private static async Task CheckSettingsAtomicSharingAsync(string folder)
     {
+        await CheckLoadedSettingsReadAsync(folder);
         string path = Path.Combine(folder, "sharing.json");
         var store = new DesktopPreferencesStore(path);
         DesktopPreferences initial = store.Load();
@@ -110,6 +112,55 @@ internal static partial class Program
                 "Sharing failures clean their temporary file without mislabeling readable settings as corrupt");
             updating.Save(draft);
             Check(new DesktopPreferencesStore(path).Load().Theme == requestedTheme, "Settings retry succeeds after the persistent sharing fixture is closed");
+        }
+    }
+
+    private static async Task CheckLoadedSettingsReadAsync(string folder)
+    {
+        string path = Path.GetFullPath(Path.Combine(folder, "cached-load.json"));
+        var store = new DesktopPreferencesStore(path);
+        DesktopPreferences seed = store.Load();
+        seed.Theme = "Dark";
+        store.Save(seed);
+        byte[] original = File.ReadAllBytes(path);
+        string mutexName = "Local\\SnipStudio.Settings." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
+        using var release = new ManualResetEventSlim(false);
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task holder = Task.Factory.StartNew(() =>
+        {
+            try
+            {
+                using var mutex = new Mutex(initiallyOwned: false, name: mutexName);
+                if (!mutex.WaitOne(TimeSpan.FromSeconds(5))) throw new TimeoutException("The settings fixture could not take the writer mutex.");
+                try
+                {
+                    ready.SetResult(true);
+                    if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("The settings fixture did not release its writer mutex.");
+                }
+                finally { mutex.ReleaseMutex(); }
+            }
+            catch (Exception error) { ready.TrySetException(error); throw; }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        try
+        {
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // The other thread keeps ownership until this block ends. A cache
+            // read that tried the writer mutex would time out here.
+            Stopwatch clock = Stopwatch.StartNew();
+            DesktopPreferences cached = store.Load();
+            string theme = cached.Theme;
+            cached.Theme = "Light";
+            Check(theme == "Dark" && store.Load().Theme == "Dark",
+                "Loaded settings reads return independent copies while another thread owns the writer mutex");
+            clock.Stop();
+            Check(File.ReadAllBytes(path).SequenceEqual(original), "Reading loaded settings under contention does not alter on-disk bytes");
+            performance.Add(new { Operation = "Two cached settings reads under a held writer mutex", ElapsedMilliseconds = clock.Elapsed.TotalMilliseconds });
+        }
+        finally
+        {
+            release.Set();
+            await holder.WaitAsync(TimeSpan.FromSeconds(5));
         }
     }
 

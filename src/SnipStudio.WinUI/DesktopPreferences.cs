@@ -134,8 +134,11 @@ public sealed class DesktopPreferencesStore
     {
         lock (gate)
         {
-            using IDisposable fileLock = LockFile();
-            EnsureLoaded();
+            if (!loaded)
+            {
+                using IDisposable fileLock = LockFile();
+                EnsureLoaded();
+            }
             baselinePreferences = current.Preferences.Clone();
             return current.Preferences.Clone();
         }
