@@ -122,26 +122,42 @@ public static class DesktopDialogs
 
         setStatus("Downloading the Snip Studio installer…");
         var progress = new Progress<int>(percent => setStatus($"Downloading the Snip Studio installer… {percent}%"));
-        string path = await DesktopUpdateService.DownloadInstallerAsync(installer, progress, cancellationToken);
-        setStatus("Snip Studio installer saved and verified.");
+        string path;
+        string title;
+        string message;
+        try
+        {
+            path = await DesktopUpdateService.DownloadInstallerAsync(installer, progress, cancellationToken);
+            title = "Installer verified and saved";
+            message = Path.GetFileName(path);
+            setStatus("Snip Studio installer saved and verified.");
+        }
+        catch (UpdateInstallerConflictException conflict)
+        {
+            path = conflict.InstallerPath;
+            title = "Existing file blocks the download";
+            message = $"Move {Path.GetFileName(path)} out of the Updates folder, then check for updates again.";
+            setStatus("The update needs your attention. Review the existing file in the Updates folder.");
+        }
         cancellationToken.ThrowIfCancellationRequested();
+        string folderPath = Path.GetDirectoryName(path)!;
         result = await ShowBoundedAsync(new ContentDialog
         {
             XamlRoot = root,
-            Title = "Installer verified and saved",
+            Title = title,
             PrimaryButtonText = "Open folder",
             CloseButtonText = "Close",
             DefaultButton = ContentDialogButton.Primary,
             Content = new ScrollViewer
             {
-                Content = new TextBlock { Text = Path.GetFileName(path), TextWrapping = TextWrapping.Wrap },
+                Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             }
         }, 520);
         if (result != ContentDialogResult.Primary) return;
         cancellationToken.ThrowIfCancellationRequested();
-        var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(path)!);
+        var folder = await StorageFolder.GetFolderFromPathAsync(folderPath);
         if (!await Launcher.LaunchFolderAsync(folder))
-            throw new InvalidOperationException("Windows could not open the Updates folder. The verified installer was saved at " + path);
+            throw new InvalidOperationException("Windows could not open the Updates folder at " + folderPath);
     }
 }

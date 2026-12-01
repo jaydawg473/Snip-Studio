@@ -84,15 +84,21 @@ internal static partial class Program
         string conflict = Path.Combine(collision, name);
         File.WriteAllBytes(conflict, corrupt);
         using (var client = UpdateClient(_ => throw new InvalidOperationException("A conflicting file should be detected before retrieval.")))
-            await ExpectAsync<IOException>(() => DesktopUpdateService.DownloadInstallerAsync(asset, client, collision, VerifyFixture, null, default),
-                "A conflicting existing installer is never overwritten");
+            await CheckInstallerConflictAsync(() => DesktopUpdateService.DownloadInstallerAsync(asset, client, collision, VerifyFixture, null, default),
+                conflict, "A conflicting existing installer provides the exact recovery path without downloading or overwriting");
         Check(File.ReadAllBytes(conflict).SequenceEqual(corrupt), "Existing unrelated data survives a refused replacement");
+        string preserved = Path.Combine(collision, "preserved-file");
+        File.Move(conflict, preserved);
+        using (var client = UpdateClient(_ => Content(bytes)))
+            Check(await DesktopUpdateService.DownloadInstallerAsync(asset, client, collision, VerifyFixture, null, default) == conflict &&
+                File.ReadAllBytes(conflict).SequenceEqual(bytes) && File.ReadAllBytes(preserved).SequenceEqual(corrupt),
+                "Moving the conflicting file allows the verified download to retry and preserves the original bytes");
 
         string wonRace = Path.Combine(folder, "concurrent");
         using (var client = UpdateClient(_ => Content(bytes)))
-            await ExpectAsync<IOException>(() => DesktopUpdateService.DownloadInstallerAsync(asset, client, wonRace,
+            await CheckInstallerConflictAsync(() => DesktopUpdateService.DownloadInstallerAsync(asset, client, wonRace,
                 _ => File.WriteAllBytes(Path.Combine(wonRace, name), corrupt), null, default),
-                "A file created after transfer still cannot be overwritten by the installer");
+                Path.Combine(wonRace, name), "A file created after transfer provides the exact recovery path without overwriting");
         Check(Directory.EnumerateFileSystemEntries(wonRace).SequenceEqual([Path.Combine(wonRace, name)]) &&
             File.ReadAllBytes(Path.Combine(wonRace, name)).SequenceEqual(corrupt),
             "A publication collision leaves the preexisting file and no download residue");
@@ -118,6 +124,20 @@ internal static partial class Program
                 client, interruptedDirectory, VerifyFixture, progress, interrupted.Token), "Cancellation interrupts a transfer after bytes have been staged");
         Check(progress.Values.SequenceEqual([32]) && !Directory.EnumerateFileSystemEntries(interruptedDirectory).Any(),
             "Partial transfer reports real byte progress before cancellation and removes the partial file");
+
+        static async Task CheckInstallerConflictAsync(Func<Task<string>> download, string expectedPath, string description)
+        {
+            try
+            {
+                await download();
+            }
+            catch (UpdateInstallerConflictException conflict)
+            {
+                Check(conflict.InstallerPath == expectedPath, description);
+                return;
+            }
+            Check(false, description);
+        }
 
         static HttpClient UpdateClient(Func<HttpRequestMessage, HttpResponseMessage> reply) => new(new InstallerFixtureHandler(reply));
         static HttpResponseMessage Redirect(Uri destination)

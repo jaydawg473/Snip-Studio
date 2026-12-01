@@ -16,6 +16,12 @@ public sealed record DesktopUpdateInfo(string CurrentVersion, string? PublishedT
 
 internal sealed record DesktopUpdateInstaller(Uri Uri, string FileName, long Length, string Sha256);
 
+internal sealed class UpdateInstallerConflictException(string installerPath, IOException? cause = null)
+    : IOException("An existing file is blocking this installer download.", cause)
+{
+    internal string InstallerPath { get; } = installerPath;
+}
+
 /// <summary>Checks the published Snip Studio release and downloads its verified installer on request.</summary>
 public static class DesktopUpdateService
 {
@@ -187,7 +193,7 @@ public static class DesktopUpdateService
                     !File.Exists(destination + ":Zone.Identifier") ||
                     !string.Equals(await File.ReadAllTextAsync(destination + ":Zone.Identifier", token).ConfigureAwait(false), internetMark, StringComparison.Ordinal) ||
                     !string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(existing, token).ConfigureAwait(false)), installer.Sha256, StringComparison.Ordinal))
-                    throw new IOException("An existing file could not be reused. Move it out of the Updates folder before trying again.");
+                    throw new UpdateInstallerConflictException(destination);
                 await Task.Run(() => verifySignature(destination), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 return destination;
@@ -230,7 +236,14 @@ public static class DesktopUpdateService
             // Retain Windows internet-origin handling when File Explorer opens the download.
             await File.WriteAllTextAsync(staged + ":Zone.Identifier", internetMark, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            File.Move(staged, destination, overwrite: false);
+            try
+            {
+                File.Move(staged, destination, overwrite: false);
+            }
+            catch (IOException failure) when (File.Exists(destination))
+            {
+                throw new UpdateInstallerConflictException(destination, failure);
+            }
             return destination;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
