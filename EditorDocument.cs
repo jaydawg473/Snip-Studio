@@ -95,10 +95,11 @@ namespace SnipStudio
         {
             ThrowIfDisposed();
             if (!HasImage) return null;
-            Bitmap bitmap = new Bitmap(ImageSize.Width, ImageSize.Height, PixelFormat.Format32bppArgb);
+            Bitmap bitmap = CopyImage(Current.Frame.Bitmap);
             try
             {
-                using (Graphics graphics = Graphics.FromImage(bitmap)) Draw(graphics);
+                if (Current.Annotations.Count != 0)
+                    using (Graphics graphics = Graphics.FromImage(bitmap)) DrawAnnotations(graphics, -1, PointF.Empty, -1);
                 return bitmap;
             }
             catch
@@ -123,6 +124,11 @@ namespace SnipStudio
             if (!HasImage) return;
             graphics.DrawImage(Current.Frame.Bitmap, new Rectangle(Point.Empty, ImageSize),
                 0, 0, ImageSize.Width, ImageSize.Height, GraphicsUnit.Pixel);
+            DrawAnnotations(graphics, movingIndex, delta, hiddenIndex);
+        }
+
+        private void DrawAnnotations(Graphics graphics, int movingIndex, PointF delta, int hiddenIndex)
+        {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             for (int i = 0; i < Current.Annotations.Count; i++)
                 if (i != hiddenIndex)
@@ -769,15 +775,9 @@ namespace SnipStudio
             if (clipped.Width < 2 || clipped.Height < 2)
                 throw new ArgumentException("Select an area at least 2 by 2 pixels.", "rectangle");
             if (clipped == new Rectangle(Point.Empty, ImageSize)) return;
-            Bitmap cropped = new Bitmap(clipped.Width, clipped.Height, PixelFormat.Format32bppArgb);
+            Bitmap cropped = CopyImageRegion(Current.Frame.Bitmap, clipped);
             try
             {
-                using (Graphics graphics = Graphics.FromImage(cropped))
-                {
-                    graphics.CompositingMode = CompositingMode.SourceCopy;
-                    graphics.DrawImage(Current.Frame.Bitmap, new Rectangle(0, 0, clipped.Width, clipped.Height),
-                        clipped, GraphicsUnit.Pixel);
-                }
                 List<Annotation> annotations = new List<Annotation>();
                 foreach (Annotation annotation in Current.Annotations)
                     annotations.Add(annotation.Translate(new PointF(-clipped.X, -clipped.Y)));
@@ -850,20 +850,49 @@ namespace SnipStudio
             return bytes;
         }
 
-        internal static Bitmap CopyImage(Bitmap image)
+        internal static Bitmap CopyImage(Bitmap image) =>
+            CopyImageRegion(image, new Rectangle(Point.Empty, image.Size));
+
+        private static Bitmap CopyImageRegion(Bitmap image, Rectangle region)
         {
-            Bitmap copy = new Bitmap(image.Width, image.Height, PixelFormat.Format32bppArgb);
+            Bitmap copy = new Bitmap(region.Width, region.Height, PixelFormat.Format32bppArgb);
             try
             {
-                using (Graphics graphics = Graphics.FromImage(copy))
+                if (image.PixelFormat == PixelFormat.Format32bppArgb)
+                    CopyArgbRows(image, region, copy);
+                else
                 {
-                    graphics.CompositingMode = CompositingMode.SourceCopy;
-                    graphics.DrawImage(image, new Rectangle(0, 0, image.Width, image.Height),
-                        0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
+                    using (Graphics graphics = Graphics.FromImage(copy))
+                    {
+                        graphics.CompositingMode = CompositingMode.SourceCopy;
+                        graphics.DrawImage(image, new Rectangle(0, 0, region.Width, region.Height), region, GraphicsUnit.Pixel);
+                    }
                 }
                 return copy;
             }
             catch { copy.Dispose(); throw; }
+        }
+
+        private static void CopyArgbRows(Bitmap image, Rectangle region, Bitmap copy)
+        {
+            // Drawing rounds the straight RGB channels through premultiplied
+            // alpha. Copy pixels directly into the normal metadata-free canvas.
+            byte[] row = new byte[checked(region.Width * 4)];
+            BitmapData input = image.LockBits(region, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                BitmapData output = copy.LockBits(new Rectangle(Point.Empty, region.Size), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    for (int y = 0; y < region.Height; y++)
+                    {
+                        Marshal.Copy(IntPtr.Add(input.Scan0, y * input.Stride), row, 0, row.Length);
+                        Marshal.Copy(row, 0, IntPtr.Add(output.Scan0, y * output.Stride), row.Length);
+                    }
+                }
+                finally { copy.UnlockBits(output); }
+            }
+            finally { image.UnlockBits(input); }
         }
 
         private void RequireImage()

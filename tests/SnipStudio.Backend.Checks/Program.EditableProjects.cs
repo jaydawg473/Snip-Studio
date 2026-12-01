@@ -104,6 +104,54 @@ internal static partial class Program
         await CheckEditableProjectShapeRotationAsync(output);
         await CheckEditableProjectOutlinePatternsAsync(output);
         await CheckEditableProjectPixelIntegrityAsync(output);
+        await CheckLowAlphaSourcePixelRoundTripAsync(output);
+    }
+
+    private static async Task CheckLowAlphaSourcePixelRoundTripAsync(string output)
+    {
+        using Bitmap pixels = new(8, 6, PixelFormat.Format32bppArgb);
+        Color original = Color.FromArgb(3, 103, 135, 181);
+        Color moderate = Color.FromArgb(127, 13, 97, 153);
+        pixels.SetPixel(3, 2, original);
+        pixels.SetPixel(4, 3, moderate);
+        using MemoryStream png = new();
+        pixels.Save(png, ImageFormat.Png);
+
+        using EditorSession session = new();
+        session.OpenImageBytes(png.ToArray());
+        string openedPath = Path.Combine(output, "alpha-import.snipstudio");
+        await session.SaveEditableProjectAsync(await session.PrepareEditableProjectSaveTargetAsync(openedPath));
+        int imported = ReadEditablePixel(openedPath, 3, 2);
+
+        Check(session.Crop(new(2, 1), new(7, 5)) && session.ImageWidth == 5 && session.ImageHeight == 4,
+            "The imported transparent PNG supports a visible crop with exact dimensions");
+        string croppedPath = Path.Combine(output, "alpha-crop.snipstudio");
+        await session.SaveEditableProjectAsync(await session.PrepareEditableProjectSaveTargetAsync(croppedPath));
+        int cropped = ReadEditablePixel(croppedPath, 1, 1);
+        await session.OpenEditableProjectAsync(croppedPath);
+
+        string exportPath = Path.Combine(output, "alpha-export.png");
+        await session.ExportPreparedAsync(await EditorSession.PrepareSaveTargetAsync(exportPath));
+        using Bitmap exported = new(exportPath);
+        int exportedArgb = exported.GetPixel(1, 1).ToArgb();
+        int expected = original.ToArgb();
+        Check(imported == expected && cropped == expected && exportedArgb == expected,
+            $"Import, crop, editable file and PNG export preserve the low-alpha source pixel {expected:X8}. " +
+            $"Observed import {imported:X8}, crop {cropped:X8}, export {exportedArgb:X8}");
+        Check(ReadEditablePixel(croppedPath, 2, 2) == moderate.ToArgb() && exported.GetPixel(2, 2).ToArgb() == moderate.ToArgb(),
+            "Cropping and flattening preserve the RGB channels of a moderately translucent source pixel");
+    }
+
+    private static int ReadEditablePixel(string path, int x, int y)
+    {
+        byte[] project = File.ReadAllBytes(path);
+        int width = BinaryPrimitives.ReadInt32LittleEndian(project.AsSpan(EditableMetadataOffset, 4));
+        int pixelOffset = EditableMetadataOffset + GetEditableMetadataLength(project) + 32;
+        using MemoryStream payload = new(project, pixelOffset, project.Length - pixelOffset, writable: false);
+        using DeflateStream decoded = new(payload, CompressionMode.Decompress);
+        byte[] throughPixel = new byte[(y * width + x + 1) * 4];
+        decoded.ReadExactly(throughPixel);
+        return BinaryPrimitives.ReadInt32LittleEndian(throughPixel.AsSpan(throughPixel.Length - 4));
     }
 
     private static async Task CheckEditableProjectPixelIntegrityAsync(string output)
