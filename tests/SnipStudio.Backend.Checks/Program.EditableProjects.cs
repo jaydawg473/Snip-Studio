@@ -1,6 +1,9 @@
 using System;
 using System.Buffers.Binary;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
@@ -100,6 +103,84 @@ internal static partial class Program
 
         await CheckEditableProjectShapeRotationAsync(output);
         await CheckEditableProjectOutlinePatternsAsync(output);
+        await CheckEditableProjectPixelIntegrityAsync(output);
+    }
+
+    private static async Task CheckEditableProjectPixelIntegrityAsync(string output)
+    {
+        using Bitmap originalPixels = new(40, 32, PixelFormat.Format32bppArgb);
+        originalPixels.SetPixel(6, 8, Color.FromArgb(128, 255, 0, 0));
+        originalPixels.SetPixel(11, 12, Color.FromArgb(255, 0, 32, 200));
+        originalPixels.SetPixel(1, 1, Color.Lime);
+        using MemoryStream sourcePng = new();
+        originalPixels.Save(sourcePng, ImageFormat.Png);
+
+        using EditorSession writer = new();
+        writer.OpenImageBytes(sourcePng.ToArray());
+        Check(writer.AddShape(AnnotationShape.Ellipse, new(9, 10), new(24, 24), 0xFF3322CC, 2,
+            outlinePattern: OutlinePattern.Dotted) && writer.RotateAnnotation(0, -37),
+            "The editable pixel fixture contains a rotated version 3 shape");
+        const string note = "00-AbC\n00-AbC";
+        string rtf = writer.CreateTextRtf(note, "Segoe UI", 9, TextFontStyle.Italic, 0xFF223344);
+        int noteIndex = writer.AddText(note, new(7, 5), 0xFF223344, 9, 20, rtf, minimumHeight: 19);
+        Check(noteIndex == 1 && writer.Crop(new(3, 4), new(35, 28)), "The editable pixel fixture contains a cropped rich note");
+
+        string path = Path.Combine(output, "editable-pixel-integrity.snipstudio");
+        await writer.SaveEditableProjectAsync(await writer.PrepareEditableProjectSaveTargetAsync(path));
+        byte[] project = File.ReadAllBytes(path);
+        Check(project.AsSpan(0, 8).SequenceEqual("SNIPEDIT"u8) && BinaryPrimitives.ReadInt32LittleEndian(project.AsSpan(8, 4)) == 3,
+            "An independent reader recognizes the editable project signature and version");
+
+        int metadataLength = GetEditableMetadataLength(project);
+        int pixelHashOffset = EditableMetadataOffset + metadataLength;
+        int payloadOffset = pixelHashOffset + 32;
+        Check(BinaryPrimitives.ReadInt32LittleEndian(project.AsSpan(EditableMetadataOffset, 4)) == 32 &&
+            BinaryPrimitives.ReadInt32LittleEndian(project.AsSpan(EditableMetadataOffset + 4, 4)) == 24,
+            "The saved container records cropped dimensions");
+        Check(SHA256.HashData(project.AsSpan(EditableMetadataOffset, metadataLength)).AsSpan().SequenceEqual(project.AsSpan(16, 32)),
+            "The stored object digest matches the complete metadata bytes");
+        byte[] rawPixels = new byte[32 * 24 * 4];
+        using (var compressed = new MemoryStream(project, payloadOffset, project.Length - payloadOffset, writable: false))
+        using (var decoded = new DeflateStream(compressed, CompressionMode.Decompress))
+        {
+            decoded.ReadExactly(rawPixels);
+            Check(decoded.ReadByte() == -1 && SHA256.HashData(rawPixels).AsSpan().SequenceEqual(project.AsSpan(pixelHashOffset, 32)),
+                "Independent decompression reads exactly the cropped BGRA rows and validates the stored pixel digest");
+        }
+        bool pixelsMatch = true;
+        for (int y = 0; y < 24; y++)
+        {
+            for (int x = 0; x < 32; x++)
+            {
+                Color expected = originalPixels.GetPixel(x + 3, y + 4);
+                int offset = (y * 32 + x) * 4;
+                int actual = BinaryPrimitives.ReadInt32LittleEndian(rawPixels.AsSpan(offset, 4));
+                pixelsMatch &= actual == expected.ToArgb() || (expected.A == 0 && (actual >>> 24) == 0);
+            }
+        }
+        Check(pixelsMatch, "Editable storage preserves each visible original color and alpha without burning in the annotations");
+
+        using EditorSession reader = new();
+        await reader.OpenEditableProjectAsync(path);
+        Check(reader.GetAnnotation(0)?.Shape is { RotationDegrees: -37, OutlinePattern: OutlinePattern.Dotted } &&
+            reader.GetAnnotation(noteIndex)?.Text is { } text && text.Text == note && text.Rtf == rtf,
+            "The cropped version 3 project restores the rotated style and duplicate rich-text lines");
+        Check(reader.UpdateText(noteIndex, "Unstored local edit", 0xFF223344, 9, 20),
+            "The already reopened file can contain unsaved work before a second open");
+        long revision = reader.Revision;
+        string preview = PixelHash((await reader.RenderPreviewAsync()).PngBytes);
+
+        project[pixelHashOffset] ^= 1;
+        string damaged = Path.Combine(output, "editable-invalid-pixel-digest.snipstudio");
+        File.WriteAllBytes(damaged, project);
+        await ExpectAsync<InvalidDataException>(() => reader.OpenEditableProjectAsync(damaged),
+            "Open rejects a wrong pixel digest even when metadata and compressed bytes are intact");
+        Check(reader.Revision == revision && reader.IsDirty && reader.CanUndo &&
+            PixelHash((await reader.RenderPreviewAsync()).PngBytes) == preview,
+            "Rejected pixel bytes preserve the current unsaved edit and Undo history");
+        reader.Undo();
+        Check(reader.GetAnnotation(noteIndex)?.Text?.Text == note && !reader.IsDirty,
+            "Undo restores the earlier valid project after the rejected replacement");
     }
 
     private static async Task CheckEditableProjectShapeRotationAsync(string output)
