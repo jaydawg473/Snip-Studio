@@ -887,6 +887,11 @@ namespace SnipStudio
                     for (int y = 0; y < region.Height; y++)
                     {
                         Marshal.Copy(IntPtr.Add(input.Scan0, y * input.Stride), row, 0, row.Length);
+                        // Keep the previous canvas behavior for entirely
+                        // invisible pixels, which can otherwise hide RGB data.
+                        for (int alpha = 3; alpha < row.Length; alpha += 4)
+                            if (row[alpha] == 0)
+                                row[alpha - 3] = row[alpha - 2] = row[alpha - 1] = 0;
                         Marshal.Copy(row, 0, IntPtr.Add(output.Scan0, y * output.Stride), row.Length);
                     }
                 }

@@ -114,6 +114,7 @@ internal static partial class Program
         Color moderate = Color.FromArgb(127, 13, 97, 153);
         pixels.SetPixel(3, 2, original);
         pixels.SetPixel(4, 3, moderate);
+        pixels.SetPixel(5, 4, Color.FromArgb(0, 197, 33, 241));
         using MemoryStream png = new();
         pixels.Save(png, ImageFormat.Png);
 
@@ -140,6 +141,9 @@ internal static partial class Program
             $"Observed import {imported:X8}, crop {cropped:X8}, export {exportedArgb:X8}");
         Check(ReadEditablePixel(croppedPath, 2, 2) == moderate.ToArgb() && exported.GetPixel(2, 2).ToArgb() == moderate.ToArgb(),
             "Cropping and flattening preserve the RGB channels of a moderately translucent source pixel");
+        Check(ReadEditablePixel(openedPath, 5, 4) == 0 && ReadEditablePixel(croppedPath, 3, 3) == 0 &&
+            exported.GetPixel(3, 3).ToArgb() == 0,
+            "Image copying keeps fully transparent source RGB out of editable and flattened files");
     }
 
     private static int ReadEditablePixel(string path, int x, int y)
