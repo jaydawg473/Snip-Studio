@@ -40,6 +40,8 @@ function Get-PolicyFailures([string]$Text) {
     $prepareRegistration = Get-InstallerBlock $Text 'Function PrepareStableRegistration' 'FunctionEnd'
     $writeRegistration = Get-InstallerBlock $Text 'Function WriteStableRegistration' 'FunctionEnd'
     $restoreValue = Get-InstallerBlock $Text 'Function RestoreStableRegistryValue' 'FunctionEnd'
+    $restoreAbsentKey = Get-InstallerBlock $Text 'Function RestoreAbsentStableRegistryKey' 'FunctionEnd'
+    $rollbackRegistration = Get-InstallerBlock $Text 'Function RollBackStableRegistration' 'FunctionEnd'
     $abortRegistration = Get-InstallerBlock $Text 'Function AbortStableRegistration' 'FunctionEnd'
 
     $checks = [ordered]@{
@@ -231,6 +233,18 @@ function Get-PolicyFailures([string]$Text) {
             'RegQueryValueExW', 'StrCmp $R4 $R3', 'StrCmp $R5 $R2',
             'RtlCompareMemory', 'StrCmp $R7 $R5 0 stable_restore_value_free', 'RegSetValueExW', 'RegDeleteValueW'
         ))
+        'Verify originally absent registration keys without deleting external data' = (
+            (Test-Order $restoreAbsentKey @('DeleteRegKey /ifempty HKCU "$0"',
+                'RegOpenKeyExW(p 0x80000001, w r0, i 0, i 0x0101, *p 0 r1) i.r2',
+                'StrCmp $2 2 stable_restore_key_absent', 'StrCmp $2 0 0 stable_restore_key_failed',
+                'RegCloseKey(p r1)', 'stable_restore_key_failed:', 'StrCpy $StableRegistrationRecovered 0',
+                'stable_restore_key_absent:')) -and
+            (Test-Order $rollbackRegistration @('!insertmacro StableRegistrationValues RestoreStableRegistrationValue',
+                'System::Call ''*$StableRegistryBackup(i .r0)''', '${If} $0 == 0',
+                'Push "${APP_KEY}"', 'Call RestoreAbsentStableRegistryKey', '${EndIf}',
+                'IntOp $0 $StableRegistryBackup + 16', 'System::Call ''*$0(i .r0)''', '${If} $0 == 0',
+                'Push "${ARP_KEY}"', 'Call RestoreAbsentStableRegistryKey', '${EndIf}'))
+        )
         'Require registration reversal before restoring the old launcher' = (
             (Test-Order $abortRegistration @('Call RollBackStableRegistration',
                 'StrCmp $StableRegistrationRecovered 1 stable_restore_original_files',
@@ -279,6 +293,8 @@ $mutations = @{
     'StrCmp $1 -1 0 stable_self_not_removed' = 'Goto stable_self_removed'
     'CopyFileW(w r1, w r0, i 1)' = 'CopyFileW(w r1, w r0, i 0)'
     'StrCmp $R7 $R5 0 stable_restore_value_free' = 'Goto stable_restore_value_write'
+    'DeleteRegKey /ifempty HKCU "$0"' = 'DeleteRegKey HKCU "$0"'
+    'StrCmp $2 2 stable_restore_key_absent' = 'Goto stable_restore_key_absent'
     'StrCmp $StableRegistrationRecovered 1 stable_restore_original_files' = 'Goto stable_restore_original_files'
 }
 foreach ($before in $mutations.Keys) {
@@ -288,4 +304,4 @@ foreach ($before in $mutations.Keys) {
     }
 }
 
-"PASS: 28 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: 29 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."

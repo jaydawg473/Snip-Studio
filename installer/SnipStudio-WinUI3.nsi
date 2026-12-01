@@ -1779,17 +1779,37 @@ stable_write_registration_failed:
   SetErrors
 FunctionEnd
 
+Function RestoreAbsentStableRegistryKey
+  System::Store "s"
+  Pop $0
+  DeleteRegKey /ifempty HKCU "$0"
+  ; NSIS reports the same error for an absent key and a failed removal.
+  System::Call '$SYSDIR\advapi32.dll::RegOpenKeyExW(p 0x80000001, w r0, i 0, i 0x0101, *p 0 r1) i.r2'
+  StrCmp $2 2 stable_restore_key_absent ; ERROR_FILE_NOT_FOUND
+  StrCmp $2 0 0 stable_restore_key_failed
+  System::Call '$SYSDIR\advapi32.dll::RegCloseKey(p r1) i'
+stable_restore_key_failed:
+  StrCpy $StableRegistrationRecovered 0
+  DetailPrint "Could not restore the prior absence of HKCU\$0."
+stable_restore_key_absent:
+  ClearErrors
+  System::Store "l"
+FunctionEnd
+
 Function RollBackStableRegistration
   StrCpy $StableRegistrationRecovered 1
   !insertmacro StableRegistrationValues RestoreStableRegistrationValue
-  ; If Setup created previously absent keys, remove them only if empty.
   System::Call '*$StableRegistryBackup(i .r0)'
-  StrCmp $0 0 0 +2
-    DeleteRegKey /ifempty HKCU "${APP_KEY}"
+  ${If} $0 == 0
+    Push "${APP_KEY}"
+    Call RestoreAbsentStableRegistryKey
+  ${EndIf}
   IntOp $0 $StableRegistryBackup + 16
   System::Call '*$0(i .r0)'
-  StrCmp $0 0 0 +2
-    DeleteRegKey /ifempty HKCU "${ARP_KEY}"
+  ${If} $0 == 0
+    Push "${ARP_KEY}"
+    Call RestoreAbsentStableRegistryKey
+  ${EndIf}
   ${If} $StableStartLinkCreated == 2
     Push "$SMPROGRAMS\Automation Forge\${APP_NAME}\${APP_NAME}.lnk"
     Push "$StableStartLinkSHA256"
