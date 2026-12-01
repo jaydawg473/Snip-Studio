@@ -75,6 +75,7 @@ internal static partial class Program
         await CheckRedactionAsync(output);
         await CheckEditableProjectsAsync(output);
         await CheckAtomicSaveConflictsAsync(output);
+        await CheckPdfCancellationAsync(output);
         CheckExecutableTrust(output);
         await CheckShapeTransformsAsync();
         await CheckShapePatternsAsync(output);

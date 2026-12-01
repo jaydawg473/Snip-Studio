@@ -25,63 +25,71 @@ internal static partial class Program
         primary.Lines.AddRange([second, first, fourth, intact, third, protectedLine]);
         primary.ProtectedGraphics.Add(new RectangleF(93, 64, 2, 13));
         TextLineRegion[] original = primary.Lines.ToArray();
-        int reads = 0;
+        int batches = 0;
 
-        Check(!await Run(crop => crop.Top == 4 ? Reply(crop) : null) && reads == 2 &&
+        Check(!await Run((firstCrop, _) => [Reply(firstCrop), null]) && batches == 1 &&
             primary.Lines.SequenceEqual(original) && primary.Text == "original" && primary.RecoveryRawText == "prior",
             "A failed late row reread leaves every original fragment and diagnostic untouched");
-
-        reads = 0;
-        Check(!await Run(crop => Reply(crop, disagreement: true)) && reads == 1 && primary.Lines.SequenceEqual(original),
-            "Competing close OCR readings are left unresolved");
-
-        reads = 0;
-        Check(!await Run(crop => Reply(crop, wrongDigit: true)) && reads == 1 && primary.Lines.SequenceEqual(original),
-            "The focused read cannot change the native digit sequence");
+        Check(!await Run((firstCrop, secondCrop) => [Reply(firstCrop, disagreement: true), Reply(secondCrop)]) &&
+            batches == 2 && primary.Lines.SequenceEqual(original), "Competing close OCR readings are left unresolved");
+        Check(!await Run((firstCrop, secondCrop) => [Reply(firstCrop, wrongDigit: true), Reply(secondCrop)]) &&
+            batches == 3 && primary.Lines.SequenceEqual(original), "The focused read cannot change the native digit sequence");
 
         PaintRows(74);
-        reads = 0;
-        Check(!await Run(crop => Reply(crop)) && reads == 0 && primary.Lines.SequenceEqual(original),
-            "A physical table gutter vetoes whole-row recovery");
-
+        Check(!await Run(ReplyInOrder) && batches == 3 && primary.Lines.SequenceEqual(original),
+            "A physical table gutter vetoes the batch before invoking the OCR worker");
         PaintRows(44);
-        reads = 0;
         primary.ProtectedGraphics.Add(new RectangleF(15, 7, 4, 13));
-        Check(!await Run(crop => Reply(crop)) && reads == 0 && primary.Lines.SequenceEqual(original),
+        Check(!await Run(ReplyInOrder) && batches == 3 && primary.Lines.SequenceEqual(original),
             "A protected graphic inside a suspected row stops rereading");
         primary.ProtectedGraphics.RemoveAt(1);
+
+        Check(!await Run((firstCrop, secondCrop) => [Reply(secondCrop), Reply(firstCrop)]) && batches == 4 &&
+            primary.Lines.SequenceEqual(original) && primary.Text == "original" && primary.RecoveryRawText == "prior",
+            "A reordered anchor batch cannot publish mismatched results for differently shaped source crops");
+        Check(!await Run((firstCrop, _) => [Reply(firstCrop)]) && batches == 5 &&
+            primary.Lines.SequenceEqual(original) && primary.RecoveryPasses == 0,
+            "An incomplete anchor batch leaves every source fragment and diagnostic intact");
 
         using var cancellation = new CancellationTokenSource();
         bool canceled = false;
         try
         {
-            await OfflineOcrEngine.RecoverFragmentedRowsAsync(primary, size, pixels, (crop, _, _) =>
+            await Run((firstCrop, secondCrop) =>
             {
-                if (crop.Top > 4) cancellation.Cancel();
-                return Task.FromResult<OfflineOcrEngine.Response?>(Reply(crop));
+                cancellation.Cancel();
+                return ReplyInOrder(firstCrop, secondCrop);
             }, cancellation.Token);
         }
         catch (OperationCanceledException) { canceled = true; }
-        Check(canceled && primary.Lines.SequenceEqual(original) && primary.Text == "original",
-            "Canceling the final focused read cannot expose a partially repaired result");
+        Check(canceled && batches == 6 && primary.Lines.SequenceEqual(original) && primary.Text == "original",
+            "Cancellation after the worker returns discards the full anchor batch");
 
-        Check(await Run(crop => Reply(crop)) && reads == 2 &&
+        Check(await Run(ReplyInOrder) && batches == 7 &&
             primary.Lines.Select(line => line.Text).SequenceEqual(["TEST-0007.pdf", "TEST-0007 .pdf", "REAL 00071", "QTY 0007"]) &&
             primary.Text == string.Join(Environment.NewLine, primary.Lines.Select(line => line.Text)) &&
             primary.Lines[0].Bounds == new RectangleF(12, 8, 83, 9) &&
             primary.Lines[1].RecognitionClipBounds == new RectangleF(9, 23, 109, 17) &&
             ReferenceEquals(primary.Lines[2], intact) && ReferenceEquals(primary.Lines[3], protectedLine) &&
             primary.ProtectedGraphics.Count == 1 && primary.RawText == "raw" && primary.RecoveryPasses == 2,
-            "Focused row consensus preserves order, literal spacing, leading zeroes, source geometry, and the protected caret");
+            "One focused batch preserves order, literal spacing, leading zeroes, source geometry, and the protected caret");
 
-        Task<bool> Run(Func<Rectangle, OfflineOcrEngine.Response?> read) =>
-            OfflineOcrEngine.RecoverFragmentedRowsAsync(primary, size, pixels, (crop, clipped, _) =>
+        static OfflineOcrEngine.Response?[] ReplyInOrder(Rectangle firstCrop, Rectangle secondCrop) =>
+            [Reply(firstCrop), Reply(secondCrop)];
+
+        Task<bool> Run(Func<Rectangle, Rectangle, OfflineOcrEngine.Response?[]> reply,
+            CancellationToken token = default) =>
+            OfflineOcrEngine.RecoverFragmentedRowsBatchAsync(primary, size, pixels, (crops, _) =>
             {
-                reads++;
-                Check(clipped.Length == crop.Width * crop.Height && clipped[4 * crop.Width + 3] == 20,
-                    "Focused OCR receives the original source row pixels");
-                return Task.FromResult(read(crop));
-            }, CancellationToken.None);
+                batches++;
+                Check(crops.Length == 2 && crops[0].Width == 93 && crops[1].Width == 109 &&
+                    crops.All(crop => crop.Height == 17 && crop.Gray.Length == crop.Width * crop.Height &&
+                        crop.Gray[4 * crop.Width + 3] == 20),
+                    "The batch receives exactly the two original source crops in raster order");
+                var firstCrop = new Rectangle(9, 4, crops[0].Width, crops[0].Height);
+                var secondCrop = new Rectangle(9, 23, crops[1].Width, crops[1].Height);
+                return Task.FromResult<OfflineOcrEngine.Response?[]?>(reply(firstCrop, secondCrop));
+            }, token);
 
         void PaintRows(int secondColumn)
         {

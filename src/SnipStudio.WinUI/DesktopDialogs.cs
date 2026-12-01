@@ -2,7 +2,10 @@ using System.Reflection;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using SnipStudio.WinUI.Backend;
+using Windows.Storage;
+using Windows.System;
 
 namespace SnipStudio.WinUI;
 
@@ -62,7 +65,7 @@ public static class DesktopDialogs
 
                 Check recognized identifiers, quantities, duplicate rows, and selected text against the source image.
 
-                Check for updates offers the official installer link when a newer stable release is available. The link opens in your browser. Verify the timestamped Automation Forge signature before running Setup.
+                Check for updates downloads and verifies the signed installer for a newer stable release. Open the download folder when you are ready to run Setup.
 
                 Third-party licenses and attribution are included in the release’s licenses folder.
                 """
@@ -76,33 +79,69 @@ public static class DesktopDialogs
         }, 520);
     }
 
-    /// <summary>Reviews release metadata and opens trusted download links only when selected.</summary>
-    public static async Task ShowUpdatesAsync(XamlRoot root, CancellationToken cancellationToken = default)
+    /// <summary>Reviews release metadata and downloads the signed installer only when selected.</summary>
+    public static async Task ShowUpdatesAsync(XamlRoot root, Action<string> setStatus, CancellationToken cancellationToken)
     {
         DesktopUpdateInfo info = await DesktopUpdateService.CheckAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        var panel = new StackPanel { Spacing = 12, MaxWidth = 560 };
-        panel.Children.Add(new TextBlock { Text = info.Message, TextWrapping = TextWrapping.Wrap });
-        if (info.SetupDownloadUri is Uri installer)
+        DesktopUpdateInstaller? installer = info.Installer;
+        Uri? browserInstaller = installer is null ? info.SetupDownloadUri : null;
+        string primary = installer is not null ? "Download installer"
+            : browserInstaller is not null ? "Download from GitHub" : string.Empty;
+        var body = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        body.Inlines.Add(new Run
         {
-            panel.Children.Add(new HyperlinkButton { Content = "Download official installer", NavigateUri = installer });
-            panel.Children.Add(new TextBlock
-            {
-                Text = "The download opens in your browser. Verify the Automation Forge signature before running Setup. Setup closes the installed app when it is ready to exit.",
-                TextWrapping = TextWrapping.Wrap
-            });
-        }
-        else if (info.NewerPublishedVersion)
-        {
-            panel.Children.Add(new TextBlock { Text = "This release did not list a matching Snip Studio installer.", TextWrapping = TextWrapping.Wrap });
-        }
-        panel.Children.Add(new HyperlinkButton { Content = "View Snip Studio release on GitHub", NavigateUri = info.ReleaseUri });
-        await ShowBoundedAsync(new ContentDialog
+            Text = info.NewerPublishedVersion
+                ? $"Available version {info.PublishedTag?.TrimStart('v')} · Installed {info.CurrentVersion}"
+                : info.Message
+        });
+        body.Inlines.Add(new LineBreak());
+        if (info.NewerPublishedVersion)
+            body.Inlines.Add(new Run { Text = installer is null ? "Opens in your browser.  " : "Downloads a verified installer.  " });
+        var releaseNotes = new Hyperlink { NavigateUri = info.ReleaseUri };
+        releaseNotes.Inlines.Add(new Run { Text = "Release notes" });
+        body.Inlines.Add(releaseNotes);
+        setStatus(info.NewerPublishedVersion ? "Snip Studio update available." : info.Message);
+        ContentDialogResult result = await ShowBoundedAsync(new ContentDialog
         {
             XamlRoot = root,
-            Title = "Snip Studio updates",
+            Title = info.NewerPublishedVersion ? "Snip Studio update available" : "Snip Studio updates",
+            PrimaryButtonText = primary,
             CloseButtonText = "Close",
-            Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            DefaultButton = primary.Length == 0 ? ContentDialogButton.Close : ContentDialogButton.Primary,
+            Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
         }, 520);
+        if (result != ContentDialogResult.Primary) return;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (installer is null)
+        {
+            if (browserInstaller is not null && !await Launcher.LaunchUriAsync(browserInstaller))
+                throw new InvalidOperationException("Windows could not open the installer download in your browser.");
+            return;
+        }
+
+        setStatus("Downloading the Snip Studio installer…");
+        var progress = new Progress<int>(percent => setStatus($"Downloading the Snip Studio installer… {percent}%"));
+        string path = await DesktopUpdateService.DownloadInstallerAsync(installer, progress, cancellationToken);
+        setStatus("Snip Studio installer saved and verified.");
+        cancellationToken.ThrowIfCancellationRequested();
+        result = await ShowBoundedAsync(new ContentDialog
+        {
+            XamlRoot = root,
+            Title = "Installer verified and saved",
+            PrimaryButtonText = "Open folder",
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Primary,
+            Content = new ScrollViewer
+            {
+                Content = new TextBlock { Text = Path.GetFileName(path), TextWrapping = TextWrapping.Wrap },
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            }
+        }, 520);
+        if (result != ContentDialogResult.Primary) return;
+        cancellationToken.ThrowIfCancellationRequested();
+        var folder = await StorageFolder.GetFolderFromPathAsync(Path.GetDirectoryName(path)!);
+        if (!await Launcher.LaunchFolderAsync(folder))
+            throw new InvalidOperationException("Windows could not open the Updates folder. The verified installer was saved at " + path);
     }
 }

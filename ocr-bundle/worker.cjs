@@ -24,7 +24,25 @@ async function readRequest() {
     if (bytes > maximumInputBytes) throw new Error("OCR input exceeds the request limit.");
     chunks.push(chunk);
   }
-  const { width, height, gray, sparseColumn, sparseRows, gapRow, gapAnchor } = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
+  const request = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
+  if (request && Object.hasOwn(request, "anchorBatch")) {
+    const { anchorBatch } = request;
+    if (Object.keys(request).length !== 1 || !Array.isArray(anchorBatch) ||
+        anchorBatch.length < 2 || anchorBatch.length > 6) {
+      throw new Error("Invalid focused OCR batch.");
+    }
+    return { anchorBatch: anchorBatch.map(row => {
+      if (!row || typeof row !== "object" ||
+          Object.keys(row).length !== 3 || !["width", "height", "gray"].every(key => Object.hasOwn(row, key))) {
+        throw new Error("Invalid focused OCR batch row.");
+      }
+      return readImage({ width: row.width, height: row.height, gray: row.gray, gapAnchor: true });
+    }) };
+  }
+  return readImage(request);
+}
+
+function readImage({ width, height, gray, sparseColumn, sparseRows, gapRow, gapAnchor }) {
   if (!Number.isInteger(width) || !Number.isInteger(height) ||
       width < 1 || height < 1 || width > 1800 || height > 900 || width * height > maximumPixelCount ||
       typeof gray !== "string" || gray.length !== Math.ceil(width * height / 3) * 4 ||
@@ -406,7 +424,19 @@ function describeWords(tokens, row, input, steps, image, panel, isInk = pixel =>
   return words;
 }
 
-async function recognizeFocusedRow(image) {
+async function openFocusedSession(gapRow) {
+  const ort = require("./ort/dist/ort.node.min.js");
+  ort.env.wasm.numThreads = 1;
+  const model = fs.readFileSync(gapRow ? gapModelPath : modelPath);
+  if (gapRow && createHash("sha256").update(model).digest("hex").toUpperCase() !== gapModelHash) {
+    throw new Error("Invalid focused OCR model.");
+  }
+  const characters = characterMap(model, gapRow);
+  const session = await ort.InferenceSession.create(model, { executionProviders: ["wasm"] });
+  return { ort, characters, session };
+}
+
+async function recognizeFocusedRow(image, sharedSession = null) {
   const { width, height, gapRow } = image;
   const panel = { left: 0, top: 0, right: width, bottom: height, dark: false };
   const response = { kind: gapRow ? "gap-row" : "gap-anchor", panel: { x: 0, y: 0, width, height }, rows: [] };
@@ -416,14 +446,7 @@ async function recognizeFocusedRow(image) {
   // Preserve two pixels of the source frame around the line, then reread
   // at the same paddings with and without local contrast enhancement.
   const band = { x: 2, y: 2, width: width - 4, height: height - 4 };
-  const ort = require("./ort/dist/ort.node.min.js");
-  ort.env.wasm.numThreads = 1;
-  const model = fs.readFileSync(gapRow ? gapModelPath : modelPath);
-  if (gapRow && createHash("sha256").update(model).digest("hex").toUpperCase() !== gapModelHash) {
-    throw new Error("Invalid focused OCR model.");
-  }
-  const characters = characterMap(model, gapRow);
-  const session = await ort.InferenceSession.create(model, { executionProviders: ["wasm"] });
+  const { ort, characters, session } = sharedSession ?? await openFocusedSession(gapRow);
   const candidates = new Map();
   try {
     for (const padding of gapRow ? [2, 3, 4] : [1, 2, 3, 4, 5]) {
@@ -455,7 +478,7 @@ async function recognizeFocusedRow(image) {
       }
     }
   } finally {
-    await session.release();
+    if (sharedSession === null) await session.release();
   }
   const accepted = [...candidates.values()].filter(candidate => gapRow
     ? candidate.agreement >= 4 && candidate.paddings.size >= 2
@@ -463,6 +486,19 @@ async function recognizeFocusedRow(image) {
   accepted.sort((a, b) => b.agreement - a.agreement || b.best.confidence - a.best.confidence);
   response.rows = accepted.slice(0, gapRow ? 1 : 4).map(({ best, agreement }) => ({ ...best, agreement }));
   return response;
+}
+
+async function recognizeAnchorBatch(images) {
+  const context = await openFocusedSession(false);
+  try {
+    const results = [];
+    for (const image of images) {
+      results.push(await recognizeFocusedRow(image, context));
+    }
+    return { kind: "gap-anchor-batch", results };
+  } finally {
+    await context.session.release();
+  }
 }
 
 async function recognize(image) {
@@ -526,7 +562,8 @@ async function recognize(image) {
 }
 
 async function main() {
-  const result = await recognize(await readRequest());
+  const request = await readRequest();
+  const result = request.anchorBatch ? await recognizeAnchorBatch(request.anchorBatch) : await recognize(request);
   process.stdout.write(JSON.stringify(result));
 }
 

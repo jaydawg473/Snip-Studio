@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using NativeLine = SnipStudio.TextLineRegion;
@@ -13,16 +14,29 @@ namespace SnipStudio.WinUI.Backend;
 internal static partial class OfflineOcrEngine
 {
     internal sealed record FragmentedRow(Rectangle Ink, Rectangle Crop, List<NativeLine> Fragments);
+    internal sealed record AnchorCrop(int Width, int Height, byte[] Gray);
+    private sealed record AnchorBatchResponse(string Kind, Response?[]? Results);
 
     private static Task<bool> TryRecoverFragmentedRowsAsync(NativeResult primary, Size size, byte[] gray,
-        string root, string host, CancellationToken token) => RecoverFragmentedRowsAsync(primary, size, gray,
-            (crop, pixels, cancel) => ReadLocalAsync(crop.Size, pixels, root, host, null, null, cancel, ReadMode.LineAnchor), token);
+        string root, string host, CancellationToken token) => RecoverFragmentedRowsBatchAsync(primary, size, gray,
+            async (crops, cancel) =>
+            {
+                byte[] request = JsonSerializer.SerializeToUtf8Bytes(new { anchorBatch = crops }, Json);
+                AnchorBatchResponse? result = await ReadLocalResponseAsync<AnchorBatchResponse>(
+                    root, host, request, cancel).ConfigureAwait(false);
+                return result is { Kind: "gap-anchor-batch" } ? result.Results : null;
+            }, token);
 
-    internal static async Task<bool> RecoverFragmentedRowsAsync(NativeResult primary, Size size, byte[] gray,
-        Func<Rectangle, byte[], CancellationToken, Task<Response?>> readRow, CancellationToken token)
+    internal static async Task<bool> RecoverFragmentedRowsBatchAsync(NativeResult primary, Size size, byte[] gray,
+        Func<AnchorCrop[], CancellationToken, Task<Response?[]?>> readBatch, CancellationToken token)
     {
         List<FragmentedRow>? rows = FindFragmentedRows(primary, size, gray, token);
         if (rows is null) return false;
+        AnchorCrop[] crops = rows.Where(row => row.Fragments.Count > 1).Select(row =>
+            new AnchorCrop(row.Crop.Width, row.Crop.Height, CopyFragmentedCrop(row.Crop, size, gray, token))).ToArray();
+        Response?[]? responses = await readBatch(crops, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (responses is null || responses.Length != crops.Length) return false;
 
         var planned = new List<NativeLine>(rows.Count);
         var recovered = new List<Row>();
@@ -35,12 +49,7 @@ internal static partial class OfflineOcrEngine
                 continue;
             }
 
-            Rectangle crop = row.Crop;
-            var pixels = new byte[crop.Width * crop.Height];
-            for (int y = 0; y < crop.Height; y++)
-                Buffer.BlockCopy(gray, (crop.Top + y) * size.Width + crop.Left, pixels, y * crop.Width, crop.Width);
-
-            Response? response = await readRow(crop, pixels, token).ConfigureAwait(false);
+            Response? response = responses[recovered.Count];
             if (ReadFragmentedRow(row, response, size, gray, token) is not NativeLine line) return false;
             planned.Add(line);
             recovered.Add(response!.Rows[0]);
@@ -52,6 +61,17 @@ internal static partial class OfflineOcrEngine
         RecordRecovery(primary, new Response("fragmented-rows", null, recovered.ToArray()));
         primary.RecoveryPasses += recovered.Count - 1;
         return true;
+    }
+
+    private static byte[] CopyFragmentedCrop(Rectangle crop, Size size, byte[] gray, CancellationToken token)
+    {
+        var pixels = new byte[crop.Width * crop.Height];
+        for (int y = 0; y < crop.Height; y++)
+        {
+            token.ThrowIfCancellationRequested();
+            Buffer.BlockCopy(gray, (crop.Top + y) * size.Width + crop.Left, pixels, y * crop.Width, crop.Width);
+        }
+        return pixels;
     }
 
     internal static List<FragmentedRow>? FindFragmentedRows(NativeResult primary, Size size, byte[] gray,

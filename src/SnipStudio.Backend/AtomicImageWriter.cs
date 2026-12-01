@@ -105,17 +105,8 @@ internal static class AtomicImageWriter
         cancellationToken.ThrowIfCancellationRequested();
         ImageFormat? format = FormatFor(target.Path);
         if (format == null)
-        {
-            string temporary = StagingPath(target, ".pdf");
-            try
-            {
-                global::SnipStudio.PdfExportService.Save(image, temporary);
-                ImageSaveTarget published = Publish(temporary, target, cancellationToken);
-                temporary = "";
-                return published;
-            }
-            finally { if (temporary.Length != 0) RemoveStagedFile(temporary); }
-        }
+            return WriteStaged(target,
+                output => global::SnipStudio.PdfExportService.Write(image, output, cancellationToken), cancellationToken);
 
         return WriteStaged(target, output =>
         {

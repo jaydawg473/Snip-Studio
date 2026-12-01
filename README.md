@@ -6,7 +6,7 @@ Snip Studio brings capture, image editing, text extraction, recording and video 
 
 ## Current release source
 
-The source version is **0.7.1** (file version **0.7.1.0**). **Check for updates** offers releases from the original Snip Studio update channel. Use the validation and release notes alongside a signed package to identify its verified source and test results.
+The source version is **0.7.2** (file version **0.7.2.0**). **Check for updates** offers releases from the original Snip Studio update channel. Use the validation and release notes alongside a signed package to identify its verified source and test results.
 
 ## Preview.4 reference
 
@@ -25,7 +25,7 @@ The layout reference preserves the product's existing controls and workflows. Co
 | View | Fit, zoom presets, pan, full screen and toolbar overflow. Resize to snip is enabled by default with a Settings choice. Source sizing preserves manual window sizing and clamps automatic sizing/minimums to the work area. |
 | Recording and video | Camera and video modes share New/Ctrl+N. In video mode, choose a rectangle or window, adjust the area and audio, then select Start. The recording bar keeps Stop available and positions the controls outside the recorded area when space permits. Stop and save opens the MP4 for review, trimming or export. Open video is also available from the file menu. |
 | Files and Windows | Flattened PNG/JPEG/BMP/PDF Save As, image/text clipboard actions, Windows Share, printing, recent snips/recordings, external-editor working copies, keyboard shortcuts and Help. Settings offer tray, startup and global-shortcut choices. |
-| Recovery and release information | Cancellation and failure feedback, dirty-document prompts, atomic image/video-copy writes and recoverable preferences. Update checks read the original repository and offer the verified release URL for a browser download. |
+| Recovery and release information | Cancellation and failure feedback, dirty-document prompts, atomic image/video-copy writes and recoverable preferences. Update checks use the original release channel. Snip Studio can download and verify the installer locally, with a GitHub link for releases without checksum metadata. |
 
 The main editor, recording/video review and settings use WinUI controls. Temporary capture selectors, scrolling controls and recording boundaries still use dedicated WinForms STA overlays. The renderer retains Windows GDI+/RichEdit dependencies. This is a Windows migration with an explicit hybrid boundary; it is not an all-WinUI rewrite.
 
@@ -44,7 +44,7 @@ The signed local package includes `VALIDATION.md` for the exact tests, hardware 
 ## Source and development
 
 - [Migration design and remaining work](MIGRATION.md)
-- [Snip Studio 0.7.1 release notes](release-notes-0.7.1.md)
+- [Snip Studio 0.7.2 candidate notes](release-notes-0.7.2.md) and [0.7.1 release notes](release-notes-0.7.1.md)
 - [Snip Studio 0.7.0 release notes](release-notes-0.7.0.md)
 - [Preview.4 release notes](release-notes-0.7.0-preview.4.md)
 - [Native WinUI frontend](src/SnipStudio.WinUI)

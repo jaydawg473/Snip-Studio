@@ -27,6 +27,8 @@ internal static partial class Program
         if (args.Length == 4 && args[0] == "--translation-smoke" && args[2] == "--output") return RunTranslationSmoke(args[1], args[3]);
         if (args.Length == 4 && args[0] == "--video-smoke" && args[2] == "--output") return RunVideoSmoke(args[1], args[3]);
         if (args.Length == 4 && args[0] == "--ocr-fixtures" && args[2] == "--output") return RunOcrFixtures(args[1], args[3]);
+        if (args.Length == 4 && args[0] == "--update-installer-smoke" && args[2] == "--output")
+            return RunUpdateInstallerSmokeAsync(args[1], args[3]).GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--settings-worker") return RunSettingsWorker(args[1]);
         if (args.Length == 2 && args[0] == "--verify-settings-workers") return VerifySettingsWorkers(args[1]);
         if (args.Length != 2 || args[0] != "--output")
@@ -172,6 +174,8 @@ internal static partial class Program
         CheckLegacySettingsImport(output);
         completedGroups.Add("Settings stale per-field merges, parallel recent writes, recovery and unknown JSON preservation");
         CheckDesktopShellContracts();
+        await CheckInstallerTransferAsync(output);
+        completedGroups.Add("Verified in-app installer download, release integrity, publisher trust, and safe file publication");
         completedGroups.Add("Taskbar capture arguments and exact repository installer links");
         PrepareSettingsWorkerFixture(output);
         await MeasureLargeImageWorkAsync(output);

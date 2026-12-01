@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace SnipStudio
 {
@@ -24,35 +25,44 @@ namespace SnipStudio
                 throw new ArgumentException("Choose a .pdf filename.", "destination");
 
             string temporary = Path.Combine(Path.GetDirectoryName(path), ".snip-pdf-" + Guid.NewGuid().ToString("N") + ".tmp");
+            bool ownsTemporary = false;
             try
             {
-                using (Bitmap flattened = new Bitmap(image.Width, image.Height, PixelFormat.Format24bppRgb))
+                using (FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    using (Graphics graphics = Graphics.FromImage(flattened))
-                    {
-                        graphics.Clear(Color.White);
-                        graphics.DrawImageUnscaled(image, 0, 0);
-                    }
-                    using (FileStream output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    {
-                        WritePdf(output, flattened);
-                        output.Flush(true);
-                    }
+                    ownsTemporary = true;
+                    Write(image, output, CancellationToken.None);
+                    output.Flush(true);
                 }
                 // Publish only after the complete PDF has been flushed and closed.
                 // If a destination is locked or replacement fails, retain it intact.
                 if (File.Exists(path)) File.Replace(temporary, path, null);
                 else File.Move(temporary, path);
-                temporary = null;
+                ownsTemporary = false;
             }
             finally
             {
-                if (temporary != null && File.Exists(temporary))
+                if (ownsTemporary)
                     try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }
 
-        private static void WritePdf(FileStream output, Bitmap image)
+        internal static void Write(Bitmap image, Stream output, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using (Bitmap flattened = new Bitmap(image.Width, image.Height, PixelFormat.Format24bppRgb))
+            {
+                using (Graphics graphics = Graphics.FromImage(flattened))
+                {
+                    graphics.Clear(Color.White);
+                    graphics.DrawImageUnscaled(image, 0, 0);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                WritePdf(output, flattened, cancellationToken);
+            }
+        }
+
+        private static void WritePdf(Stream output, Bitmap image, CancellationToken cancellationToken)
         {
             // Screenshots use a predictable 96-DPI physical page size instead of
             // trusting imported image metadata. Large images retain every pixel;
@@ -75,7 +85,7 @@ namespace SnipStudio
             BeginObject(output, offsets, 4);
             WriteAscii(output, "<< /Type /XObject /Subtype /Image /Width " + image.Width.ToString(Invariant) + " /Height " + image.Height.ToString(Invariant) + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length 6 0 R >>\nstream\n");
             long imageStart = output.Position;
-            WriteImageData(output, image);
+            WriteImageData(output, image, cancellationToken);
             long imageLength = output.Position - imageStart;
             WriteAscii(output, "\nendstream\nendobj\n");
 
@@ -95,7 +105,7 @@ namespace SnipStudio
             WriteAscii(output, "trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R >>\nstartxref\n" + xref.ToString(Invariant) + "\n%%EOF\n");
         }
 
-        private static void WriteImageData(Stream output, Bitmap image)
+        private static void WriteImageData(Stream output, Bitmap image, CancellationToken cancellationToken)
         {
             // .NET Framework DeflateStream emits raw RFC1951 data. PDF FlateDecode
             // expects the RFC1950 zlib wrapper: a header, deflate, and Adler-32.
@@ -112,6 +122,7 @@ namespace SnipStudio
                 {
                     for (int y = 0; y < image.Height; y++)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         Marshal.Copy(IntPtr.Add(data.Scan0, checked(y * data.Stride)), bgr, 0, rowBytes);
                         for (int x = 0; x < rowBytes; x += 3)
                         {

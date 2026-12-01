@@ -36,7 +36,7 @@ public sealed partial class MainWindow
 
     private Task OpenUpdatesAsync() => RunActionAsync("Checking release information…", async () =>
     {
-        await DesktopDialogs.ShowUpdatesAsync(Root.XamlRoot, ActionToken);
+        await DesktopDialogs.ShowUpdatesAsync(Root.XamlRoot, SetStatus, ActionToken);
         return true;
     }, commitDraft: false);
 

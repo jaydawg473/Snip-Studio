@@ -29,7 +29,7 @@ internal static partial class Program
         Check(DesktopUpdateService.LatestReleaseEndpoint == "https://api.github.com/repos/jaydawg473/Snip-Studio/releases/latest",
             "The in-app update check uses the original Snip Studio stable API");
         var accepted = DesktopUpdateService.ParseLatestRelease("0.6.24", Latest());
-        Check(accepted.NewerPublishedVersion && accepted.PublishedTag == tag && accepted.ReleaseUri.AbsoluteUri == releaseUrl &&
+        Check(accepted.NewerPublishedVersion && accepted.PublishedTag == tag && accepted.ReleaseUri.AbsoluteUri == releaseUrl && accepted.Installer is null &&
             accepted.SetupDownloadUri?.AbsoluteUri == setupUrl && accepted.PublishedUtc == new DateTimeOffset(2026, 11, 24, 17, 30, 0, TimeSpan.Zero),
             "A stable release upgrades the original version through the exact official tag and Setup asset");
         foreach (string current in new[] { "0.7.0", "0.7.1" })
@@ -46,6 +46,20 @@ internal static partial class Program
             assets: [Asset(patchSetup, patchDownload)]));
         Check(patch.NewerPublishedVersion && patch.PublishedTag == patchTag && patch.SetupDownloadUri?.AbsoluteUri == patchDownload,
             "Snip Studio 0.7.0 recognizes the exact Windows 0.7.1 Setup asset");
+        const string digest = "12539c2929f5485f1999fb33f3f54015754d6457c6dfb0680a3ed026d8332b14";
+        var installable = DesktopUpdateService.ParseLatestRelease("0.7.0", Latest(releaseTag: patchTag, address: patchPage,
+            assets: [Asset(patchSetup, patchDownload, size: 250006560, digest: "sha256:" + digest)]));
+        Check(installable.Installer is { Length: 250006560 } package && package.FileName == patchSetup &&
+            package.Uri.AbsoluteUri == patchDownload && package.Sha256 == digest.ToUpperInvariant(),
+            "The built-in update binds the official installer to its published size and SHA256");
+        foreach ((long size, string invalidDigest) in new[] { (0L, "sha256:" + digest), (1073741825L, "sha256:" + digest),
+            (250006560L, "sha512:" + digest), (250006560L, "sha256:" + digest[..63] + "z") })
+        {
+            var fallback = DesktopUpdateService.ParseLatestRelease("0.7.0", Latest(releaseTag: patchTag, address: patchPage,
+                assets: [Asset(patchSetup, patchDownload, size: size, digest: invalidDigest)]));
+            Check(fallback is { NewerPublishedVersion: true, Installer: null } && fallback.ReleaseUri.AbsoluteUri == patchPage,
+                "Unverified package metadata preserves release notes without offering an in-app download");
+        }
         const string predecessorTag = "v0.6.21";
         const string predecessorSetup = "SnipStudio-0.6.21-Setup.exe";
         const string predecessorReleaseUrl = releasePage + "/tag/" + predecessorTag;
@@ -96,7 +110,7 @@ internal static partial class Program
                 assets = assets ?? [Asset()]
             });
 
-        static object Asset(string name = file, string address = setupUrl, string state = "uploaded") =>
-            new { name, state, browser_download_url = address };
+        static object Asset(string name = file, string address = setupUrl, string state = "uploaded",
+            long? size = null, string? digest = null) => new { name, state, browser_download_url = address, size, digest };
     }
 }

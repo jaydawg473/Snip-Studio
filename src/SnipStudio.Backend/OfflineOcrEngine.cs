@@ -121,13 +121,21 @@ internal static partial class OfflineOcrEngine
     private static async Task<Response?> ReadLocalAsync(Size size, byte[] gray, string root, string host,
         NativeRecovery.SparseColumnRecovery? sparse, Box[]? slots, CancellationToken token, ReadMode mode = ReadMode.Standard)
     {
-        using IDisposable lease = mode == ReadMode.InterruptedLine
-            ? TranslationRuntimeTrust.VerifyAndLockInterruptedLineOcr(root, host, token)
-            : TranslationRuntimeTrust.VerifyAndLockOcr(root, host, token);
+        token.ThrowIfCancellationRequested();
         byte[] request = JsonSerializer.SerializeToUtf8Bytes(
             new { width = size.Width, height = size.Height, gray,
                 sparseColumn = sparse is null ? null : ToBox(sparse.Column), sparseRows = sparse is null ? null : slots,
                 gapRow = mode == ReadMode.InterruptedLine, gapAnchor = mode == ReadMode.LineAnchor }, Json);
+        return await ReadLocalResponseAsync<Response>(root, host, request, token, mode == ReadMode.InterruptedLine)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<T?> ReadLocalResponseAsync<T>(string root, string host, byte[] request,
+        CancellationToken token, bool interruptedLine = false) where T : class
+    {
+        using IDisposable lease = interruptedLine
+            ? TranslationRuntimeTrust.VerifyAndLockInterruptedLineOcr(root, host, token)
+            : TranslationRuntimeTrust.VerifyAndLockOcr(root, host, token);
         var start = new ProcessStartInfo(host)
         {
             UseShellExecute = false,
@@ -149,7 +157,7 @@ internal static partial class OfflineOcrEngine
             await process.WaitForExitAsync(token).ConfigureAwait(false);
             await error.ConfigureAwait(false);
             if (process.ExitCode != 0) throw new IOException("The local OCR worker did not return a result.");
-            return JsonSerializer.Deserialize<Response>(await result.ConfigureAwait(false), Json);
+            return JsonSerializer.Deserialize<T>(await result.ConfigureAwait(false), Json);
         }
         finally
         {

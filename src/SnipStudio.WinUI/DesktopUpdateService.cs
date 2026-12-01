@@ -2,19 +2,27 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
+using SnipStudio.WinUI.Backend;
 
 namespace SnipStudio.WinUI;
 
 public sealed record DesktopUpdateInfo(string CurrentVersion, string? PublishedTag, DateTimeOffset? PublishedUtc,
-    Uri ReleaseUri, string Message, bool NewerPublishedVersion = false, Uri? SetupDownloadUri = null);
+    Uri ReleaseUri, string Message, bool NewerPublishedVersion = false, Uri? SetupDownloadUri = null)
+{
+    internal DesktopUpdateInstaller? Installer { get; init; }
+}
 
-/// <summary>Checks the published Snip Studio release and offers its official browser links.</summary>
+internal sealed record DesktopUpdateInstaller(Uri Uri, string FileName, long Length, string Sha256);
+
+/// <summary>Checks the published Snip Studio release and downloads its verified installer on request.</summary>
 public static class DesktopUpdateService
 {
     internal const string LatestReleaseEndpoint = "https://api.github.com/repos/jaydawg473/Snip-Studio/releases/latest";
     private const string ReleasePage = "https://github.com/jaydawg473/Snip-Studio/releases";
     private const int MaximumResponseBytes = 256 * 1024;
+    private const long MaximumInstallerBytes = 1024L * 1024 * 1024;
     private static readonly HttpClient client = CreateClient();
     private static readonly SemaphoreSlim gate = new(1, 1);
     private static readonly SemaphoreSlim automaticGate = new(1, 1);
@@ -53,6 +61,11 @@ public static class DesktopUpdateService
     {
         string current = typeof(DesktopUpdateService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
             ?? typeof(DesktopUpdateService).Assembly.GetName().Version?.ToString(3) ?? "unknown";
+        return await CheckAsync(current, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<DesktopUpdateInfo> CheckAsync(string current, CancellationToken cancellationToken)
+    {
         if (!await gate.WaitAsync(0, cancellationToken))
             return new(current, null, null, new Uri(ReleasePage), "An update check is already running. Try again when it finishes.");
         try
@@ -96,7 +109,7 @@ public static class DesktopUpdateService
             return new(current, null, null, new Uri(ReleasePage), $"Current version: {current}. The published Snip Studio release could not be verified.");
 
         string releaseLink = $"{ReleasePage}/tag/{tag}";
-        if (!HasString(release, "html_url", releaseLink) || FindSetupDownload(release, tag) is not Uri setup)
+        if (!HasString(release, "html_url", releaseLink) || !TryFindSetupDownload(release, tag, out Uri? setup, out DesktopUpdateInstaller? installer))
             return new(current, null, null, new Uri(ReleasePage), $"Current version: {current}. The published Snip Studio release or its installer link could not be verified.");
 
         DateTimeOffset? published = release.TryGetProperty("published_at", out JsonElement date) &&
@@ -104,24 +117,168 @@ public static class DesktopUpdateService
         string message = $"Current version: {current}. Latest published Snip Studio release: {tag}" +
             (published is DateTimeOffset dateTime ? $", published {dateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)}." : ".");
         bool newer = ParseStableTag("v" + current) is Version installed && latest > installed;
-        return new(current, tag, published, new Uri(releaseLink), message, newer, newer ? setup : null);
+        return new(current, tag, published, new Uri(releaseLink), message, newer, newer ? setup : null)
+        {
+            Installer = newer ? installer : null
+        };
     }
 
-    private static Uri? FindSetupDownload(JsonElement release, string tag)
+    private static bool TryFindSetupDownload(JsonElement release, string tag, out Uri? setup, out DesktopUpdateInstaller? installer)
     {
+        setup = null;
+        installer = null;
         if (!release.TryGetProperty("assets", out JsonElement assets) ||
-            assets.ValueKind != JsonValueKind.Array || assets.GetArrayLength() is 0 or > 64) return null;
+            assets.ValueKind != JsonValueKind.Array || assets.GetArrayLength() is 0 or > 64) return false;
         string setupName = $"SnipStudio-{tag[1..]}-Setup.exe";
         string expected = $"{ReleasePage}/download/{tag}/{setupName}";
-        bool found = false;
         foreach (JsonElement asset in assets.EnumerateArray())
         {
-            if (asset.ValueKind != JsonValueKind.Object) return null;
+            if (asset.ValueKind != JsonValueKind.Object) return false;
             if (!HasString(asset, "name", setupName)) continue;
-            if (found || !HasString(asset, "state", "uploaded") || !HasString(asset, "browser_download_url", expected)) return null;
-            found = true;
+            if (setup is not null || !HasString(asset, "state", "uploaded") || !HasString(asset, "browser_download_url", expected)) return false;
+            setup = new Uri(expected);
+            if (asset.TryGetProperty("size", out JsonElement size) && size.ValueKind == JsonValueKind.Number &&
+                size.TryGetInt64(out long length) && length is > 0 and <= MaximumInstallerBytes &&
+                asset.TryGetProperty("digest", out JsonElement hash) && hash.ValueKind == JsonValueKind.String &&
+                hash.GetString() is string digest && digest.StartsWith("sha256:", StringComparison.Ordinal) &&
+                digest.Length == 71 && digest[7..].All(char.IsAsciiHexDigit))
+                installer = new(setup, setupName, length, digest[7..].ToUpperInvariant());
         }
-        return found ? new Uri(expected) : null;
+        return setup is not null;
+    }
+
+    internal static Task<string> DownloadInstallerAsync(DesktopUpdateInstaller installer, IProgress<int> progress, CancellationToken cancellationToken)
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!Path.IsPathFullyQualified(local))
+            throw new IOException("Windows did not provide a local folder for the installer download.");
+        return DownloadInstallerAsync(installer, Path.Combine(local, "SnipStudio", "Updates"), progress, cancellationToken);
+    }
+
+    internal static Task<string> DownloadInstallerAsync(DesktopUpdateInstaller installer, string directory, IProgress<int>? progress,
+        CancellationToken cancellationToken) =>
+        DownloadInstallerAsync(installer, client, directory,
+            path => DesktopExecutableTrust.VerifySignedTimestampedExecutable(path, requireAutomationForge: true), progress, cancellationToken);
+
+    internal static async Task<string> DownloadInstallerAsync(DesktopUpdateInstaller installer, HttpClient transport,
+        string directory, Action<string> verifySignature, IProgress<int>? progress, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMinutes(10));
+        CancellationToken token = timeout.Token;
+        token.ThrowIfCancellationRequested();
+        string dataDirectory = Path.GetDirectoryName(directory) ?? throw new ArgumentException("An update data folder is required.", nameof(directory));
+        EnsurePlainDirectory(dataDirectory);
+        EnsurePlainDirectory(directory);
+        string destination = Path.Combine(directory, installer.FileName);
+        string stagingDirectory = Path.Combine(directory, ".staging-" + Guid.NewGuid().ToString("N"));
+        string partial = Path.Combine(stagingDirectory, "download.part");
+        string staged = Path.Combine(stagingDirectory, installer.FileName);
+        bool stagingOwned = false;
+        string internetMark = $"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={installer.Uri.AbsoluteUri}\r\n";
+        try
+        {
+            if (File.Exists(destination))
+            {
+                if ((File.GetAttributes(destination) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The existing installer path is redirected.");
+                await using var existing = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true);
+                if (existing.Length != installer.Length ||
+                    !File.Exists(destination + ":Zone.Identifier") ||
+                    !string.Equals(await File.ReadAllTextAsync(destination + ":Zone.Identifier", token).ConfigureAwait(false), internetMark, StringComparison.Ordinal) ||
+                    !string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(existing, token).ConfigureAwait(false)), installer.Sha256, StringComparison.Ordinal))
+                    throw new IOException("An existing file could not be reused. Move it out of the Updates folder before trying again.");
+                await Task.Run(() => verifySignature(destination), token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return destination;
+            }
+
+            EnsurePlainDirectory(stagingDirectory);
+            stagingOwned = true;
+            using HttpResponseMessage response = await GetInstallerResponseAsync(transport, installer.Uri, token).ConfigureAwait(false);
+            if (response.Content.Headers.ContentLength is long length && length != installer.Length)
+                throw new IOException("The download response does not match the published installer size.");
+            await using Stream content = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                byte[] buffer = new byte[65536];
+                long written = 0;
+                int reported = 0;
+                int count;
+                while ((count = await content.ReadAsync(buffer, token).ConfigureAwait(false)) > 0)
+                {
+                    written += count;
+                    if (written > installer.Length)
+                        throw new IOException("The installer download is larger than expected.");
+                    hash.AppendData(buffer, 0, count);
+                    await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                    int percent = (int)(written * 100 / installer.Length);
+                    if (percent >= reported + 5 && percent < 100)
+                    {
+                        progress?.Report(percent);
+                        reported = percent;
+                    }
+                }
+                if (written != installer.Length || !string.Equals(Convert.ToHexString(hash.GetHashAndReset()), installer.Sha256, StringComparison.Ordinal))
+                    throw new IOException("The download did not match the published installer checksum.");
+            }
+
+            token.ThrowIfCancellationRequested();
+            File.Move(partial, staged, overwrite: false);
+            await Task.Run(() => verifySignature(staged), token).ConfigureAwait(false);
+            // Retain Windows internet-origin handling when File Explorer opens the download.
+            await File.WriteAllTextAsync(staged + ":Zone.Identifier", internetMark, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            File.Move(staged, destination, overwrite: false);
+            return destination;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("The installer download did not finish within 10 minutes.");
+        }
+        finally
+        {
+            try
+            {
+                if (stagingOwned && Directory.Exists(stagingDirectory) &&
+                    (File.GetAttributes(stagingDirectory) & FileAttributes.ReparsePoint) == 0)
+                {
+                    File.Delete(partial);
+                    File.Delete(staged);
+                    Directory.Delete(stagingDirectory);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task<HttpResponseMessage> GetInstallerResponseAsync(HttpClient transport, Uri url, CancellationToken token)
+    {
+        for (int redirect = 0; redirect <= 2; redirect++)
+        {
+            HttpResponseMessage response = await transport.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.OK)
+                return response;
+            using (response)
+            {
+                if (response.StatusCode is not (HttpStatusCode.Found or HttpStatusCode.TemporaryRedirect) ||
+                    response.Headers.Location is not { IsAbsoluteUri: true } next ||
+                    next.Scheme != Uri.UriSchemeHttps || !next.IsDefaultPort || next.UserInfo.Length != 0 ||
+                    !string.Equals(next.IdnHost, "release-assets.githubusercontent.com", StringComparison.Ordinal))
+                    throw new HttpRequestException("GitHub could not provide the official installer download.", null, response.StatusCode);
+                url = next;
+            }
+        }
+        throw new HttpRequestException("The installer download exceeded GitHub's expected redirects.");
+    }
+
+    private static void EnsurePlainDirectory(string path)
+    {
+        Directory.CreateDirectory(path);
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("The installer download folder is redirected.");
     }
 
     private static bool HasString(JsonElement item, string key, string expected) =>

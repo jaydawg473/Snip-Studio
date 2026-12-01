@@ -10,7 +10,7 @@ namespace SnipStudio.WinUI.Backend;
 internal static partial class TranslationRuntimeTrust
 {
     // The two offline workers use the same original publisher-signed host.
-    private const string OcrBundleManifestSha256 = "B4A72B85DCD5DF0C98E9A5B8B4D78A942E20F8BF3364EB1D3F268C18A4CEC10D";
+    private const string OcrBundleManifestSha256 = "7C5081BD172889B1DB1A88D2E59D1DDBA12D4B5B1B5E7CB015D58F087AA5D16A";
     internal const string InterruptedLineModel = "models/PP-OCRv6_rec_small.onnx";
 
     internal static IDisposable VerifyAndLockOcr(string root, string runtime, CancellationToken token) =>
