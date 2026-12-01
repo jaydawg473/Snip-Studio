@@ -2313,14 +2313,30 @@ FunctionEnd
 Function un.VerifyStableUninstallOwnership
   Push "${APP_KEY}"
   Call un.PreviewRegistrationOwner
-  Pop $0
-  StrCmp $0 "ours" stable_uninstall_check_arp
-  StrCmp $0 "absent" 0 stable_uninstall_wrong_release
+  Pop $2
+  StrCmp $2 "ours" stable_uninstall_check_arp
+  StrCmp $2 "absent" 0 stable_uninstall_wrong_release
 stable_uninstall_check_arp:
   Push "${ARP_KEY}"
   Call un.PreviewRegistrationOwner
   Pop $0
-  StrCmp $0 "ours" 0 stable_uninstall_wrong_release
+  StrCmp $0 "ours" stable_uninstall_registered
+  StrCmp $0 "absent" 0 stable_uninstall_wrong_release
+  StrCmp $2 "absent" 0 stable_uninstall_wrong_release
+  ; Both registrations were removed before a locked uninstaller could be
+  ; deleted. No ordinary cleanup is authorized without the registration.
+  StrCpy $0 "$INSTDIR\${APP_EXE}"
+  Push "$0"
+  Call un.IsSafePreviewPath
+  Pop $1
+  StrCmp $1 1 0 stable_uninstall_wrong_release
+  System::Call '$SYSDIR\kernel32.dll::GetFileAttributesW(w r0) i.r1 ?e'
+  Pop $3
+  StrCmp $1 -1 0 stable_uninstall_wrong_release
+  StrCmp $3 2 0 stable_uninstall_wrong_release ; ERROR_FILE_NOT_FOUND
+  Push "self-only"
+  Return
+stable_uninstall_registered:
   Push "${ARP_KEY}"
   Push "DisplayVersion"
   Call un.ReadCheckedPreviewString
@@ -2351,6 +2367,7 @@ stable_uninstall_wrong_release:
   Push "The registered Snip Studio release does not match this uninstaller. No files were removed."
   Call un.AbortPreviewCleanup
 stable_uninstall_owned:
+  Push "registered"
 FunctionEnd
 
 Function un.RemoveStablePayloadFile
@@ -2409,6 +2426,36 @@ stable_remove_done:
   System::Store "l"
 FunctionEnd
 
+Function un.RemoveStableUninstaller
+  ; NSIS normally runs an exact temporary copy. A separate signed copy
+  ; invoked with _?= also works because the running image is read-only here.
+  StrCpy $0 "$EXEPATH"
+  System::Call '$SYSDIR\kernel32.dll::CreateFileW(w r0, i 0x80000000, i 1, p 0, i 3, i 0x00200000, p 0) p.r1'
+  StrCmp $1 -1 stable_self_not_removed
+  StrCmp $1 0 stable_self_not_removed
+  StrCmp $1 "error" stable_self_not_removed
+  Push "$1"
+  Call un.ReadPreviewRetiredSHA256
+  Pop $2
+  System::Call '$SYSDIR\kernel32.dll::CloseHandle(p r1) i'
+  StrCmp $2 "" stable_self_not_removed
+  ; The installed copy must match the running image on the same locked
+  ; file handle later used for removal. Other files are left alone.
+  Push "Uninstall.exe"
+  Push "$2"
+  Call un.RemoveStablePayloadFile
+  StrCpy $0 "$INSTDIR\Uninstall.exe"
+  System::Call '$SYSDIR\kernel32.dll::GetFileAttributesW(w r0) i.r1 ?e'
+  Pop $2
+  StrCmp $1 -1 0 stable_self_not_removed
+  StrCmp $2 2 stable_self_removed ; ERROR_FILE_NOT_FOUND
+  StrCmp $2 3 stable_self_removed ; ERROR_PATH_NOT_FOUND
+stable_self_not_removed:
+  Push "$INSTDIR\Uninstall.exe"
+  Call un.AbortPreviewCleanup
+stable_self_removed:
+FunctionEnd
+
 Function un.RemoveOwnedLegacyImageRegistration
   Push "Software\Classes\AutomationForge.SnipStudio.Image\shell\open\command"
   Push ""
@@ -2439,6 +2486,12 @@ Section "Uninstall"
   SetRegView 64
   !ifdef SNIP_STUDIO_STABLE
     Call un.VerifyStableUninstallOwnership
+    Pop $0
+    ${If} $0 == "self-only"
+      Call un.RemoveStableUninstaller
+      SetErrorLevel 0
+      Return
+    ${EndIf}
   !endif
   Call un.CheckInstalledPreviewFiles
   !include "${PAYLOAD_UNINSTALL_INCLUDE}"
@@ -2488,8 +2541,12 @@ shortcuts_done:
   Push "${ARP_KEY}"
   Call un.RemoveOwnedPreviewRegistration
   ; Retain the installed uninstaller until the known cleanup is complete.
-  Push "$INSTDIR\Uninstall.exe"
-  Call un.RemoveCheckedPreviewFile
+  !ifdef SNIP_STUDIO_STABLE
+    Call un.RemoveStableUninstaller
+  !else
+    Push "$INSTDIR\Uninstall.exe"
+    Call un.RemoveCheckedPreviewFile
+  !endif
   ; Generated directory removal is nonrecursive and removes empty folders only.
   RMDir "$INSTDIR"
   SetErrorLevel 0

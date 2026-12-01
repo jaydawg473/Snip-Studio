@@ -35,6 +35,7 @@ function Get-PolicyFailures([string]$Text) {
     $restore = Get-InstallerBlock $Text 'Function RestorePreviewOriginalFile' 'FunctionEnd'
     $owned = Get-InstallerBlock $Text 'Function un.VerifyStableUninstallOwnership' 'FunctionEnd'
     $remove = Get-InstallerBlock $Text 'Function un.RemoveStablePayloadFile' 'FunctionEnd'
+    $removeSelf = Get-InstallerBlock $Text 'Function un.RemoveStableUninstaller' 'FunctionEnd'
     $openWith = Get-InstallerBlock $Text 'Function un.RemoveOwnedLegacyImageRegistration' 'FunctionEnd'
     $prepareRegistration = Get-InstallerBlock $Text 'Function PrepareStableRegistration' 'FunctionEnd'
     $writeRegistration = Get-InstallerBlock $Text 'Function WriteStableRegistration' 'FunctionEnd'
@@ -176,6 +177,30 @@ function Get-PolicyFailures([string]$Text) {
             'CompareStringOrdinal', 'Call un.ReadPreviewRetiredSHA256', 'StrCmp $5 "$R0" 0 stable_remove_free',
             'SetFileInformationByHandle(p r3, i 4, p r4, i 1)', 'stable_remove_kept:'
         ))
+        'Allow a self-removal retry only when both keys and the launcher are missing' = (Test-Order $owned @(
+            'Push "${APP_KEY}"', 'Call un.PreviewRegistrationOwner', 'Pop $2',
+            'Push "${ARP_KEY}"', 'Call un.PreviewRegistrationOwner', 'StrCmp $0 "ours" stable_uninstall_registered',
+            'StrCmp $0 "absent" 0 stable_uninstall_wrong_release', 'StrCmp $2 "absent" 0 stable_uninstall_wrong_release',
+            'StrCpy $0 "$INSTDIR\${APP_EXE}"', 'Call un.IsSafePreviewPath', 'StrCmp $1 1 0 stable_uninstall_wrong_release',
+            'GetFileAttributesW', 'StrCmp $1 -1 0 stable_uninstall_wrong_release',
+            'StrCmp $3 2 0 stable_uninstall_wrong_release', 'Push "self-only"', 'Return', 'stable_uninstall_registered:'
+        ))
+        'Retry removes only the uninstaller and leaves the installation directory and other files alone' = (
+            $uninstall -match '(?m)^    \$\{If\} \$0 == "self-only"\r?\n      Call un\.RemoveStableUninstaller\r?\n      SetErrorLevel 0\r?\n      Return\r?\n    \$\{EndIf\}$' -and
+            (Test-Order $uninstall @('Call un.VerifyStableUninstallOwnership', '${If} $0 == "self-only"',
+                'Call un.RemoveStableUninstaller', 'Return', 'Call un.CheckInstalledPreviewFiles'))
+        )
+        'Remove only matching uninstaller bytes and confirm the installed copy disappeared' = (Test-Order $removeSelf @(
+            'StrCpy $0 "$EXEPATH"', 'CreateFileW(w r0, i 0x80000000, i 1', 'Call un.ReadPreviewRetiredSHA256',
+            'StrCmp $2 "" stable_self_not_removed', 'Push "Uninstall.exe"', 'Push "$2"', 'Call un.RemoveStablePayloadFile',
+            'StrCpy $0 "$INSTDIR\Uninstall.exe"', 'GetFileAttributesW', 'StrCmp $1 -1 0 stable_self_not_removed',
+            'StrCmp $2 2 stable_self_removed', 'StrCmp $2 3 stable_self_removed', 'Call un.AbortPreviewCleanup'
+        ))
+        'Use verified terminal self-removal after ordinary registration cleanup' = (Test-Order $uninstall @(
+            'shortcuts_done:', 'Push "${APP_KEY}"', 'Call un.RemoveOwnedPreviewRegistration',
+            'Push "${ARP_KEY}"', 'Call un.RemoveOwnedPreviewRegistration', '!ifdef SNIP_STUDIO_STABLE',
+            'Call un.RemoveStableUninstaller', '!else', 'Call un.RemoveCheckedPreviewFile', 'RMDir "$INSTDIR"'
+        ))
         'Only remove legacy Open With entries owned by this installation' = (Test-Order $openWith @(
             'Call un.ReadCheckedPreviewString', 'StrCmp $1 ''$\"$INSTDIR\${APP_EXE}$\" $\"%1$\"'' 0 stable_image_registration_done',
             'DeleteRegValue HKCU "Software\Classes\.png\OpenWithProgids" "AutomationForge.SnipStudio.Image"'
@@ -245,6 +270,13 @@ $mutations = @{
     'StrCpy $3 "$3|C8FE331DFFB6DD76C58FE3AD020D1AF8F2982C1630B1DFE81D54FA1DF4071DF3|39DB8FA39AB40FF9D267A1E31A646C87A731D7703352D71317BD09B309C20ED8"' = 'StrCpy $3 "$3|*"'
     'StrCmp $4 $5 retirement_backup_file' = 'Goto retirement_backup_file'
     'StrCmp $5 "$R0" 0 stable_remove_free' = 'StrCmp $5 "$R0" 0 stable_remove_kept'
+    'StrCmp $0 "absent" 0 stable_uninstall_wrong_release' = 'Goto stable_uninstall_registered'
+    'StrCmp $2 "absent" 0 stable_uninstall_wrong_release' = 'StrCpy $2 "absent"'
+    'StrCmp $3 2 0 stable_uninstall_wrong_release' = 'StrCpy $3 2'
+    '      SetErrorLevel 0' = '      RMDir "$INSTDIR"'
+    'StrCpy $0 "$EXEPATH"' = 'StrCpy $0 "$INSTDIR\Uninstall.exe"'
+    'StrCmp $2 "" stable_self_not_removed' = 'StrCpy $2 ""'
+    'StrCmp $1 -1 0 stable_self_not_removed' = 'Goto stable_self_removed'
     'CopyFileW(w r1, w r0, i 1)' = 'CopyFileW(w r1, w r0, i 0)'
     'StrCmp $R7 $R5 0 stable_restore_value_free' = 'Goto stable_restore_value_write'
     'StrCmp $StableRegistrationRecovered 1 stable_restore_original_files' = 'Goto stable_restore_original_files'
@@ -256,4 +288,4 @@ foreach ($before in $mutations.Keys) {
     }
 }
 
-"PASS: 24 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: 28 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
