@@ -22,6 +22,8 @@ function Find-InstallPolicyFailures([string]$Text) {
     $install = Get-Body $Text 'Section "${APP_NAME} (required)" MainApplication' 'SectionEnd'
     $activate = Get-Body $Text 'Function PublishPreviewStagedFile' 'FunctionEnd'
     $restore = Get-Body $Text 'Function RestorePreviewOriginalFile' 'FunctionEnd'
+    $restoreRetired = Get-Body $Text 'Function RestorePreviewRetiredFile' 'FunctionEnd'
+    $rollbackProbe = Get-Body $Text 'Function ReadPreviewRollbackFileState' 'FunctionEnd'
     $rollback = Get-Body $Text 'Function RollBackPreviewDeployment' 'FunctionEnd'
     $prepareStage = Get-Body $Text 'Function PreparePreviewStage' 'FunctionEnd'
     $stageFailure = Get-Body $Text 'Function AbortPreviewStaging' 'FunctionEnd'
@@ -191,11 +193,38 @@ function Find-InstallPolicyFailures([string]$Text) {
             )
         )
         'Rollback retains recovery artifacts if any original cannot be restored' = (
-            (Test-LineOrder $restore @('IfFileExists "$2" restore_backup', 'Rename "$1" "$2"', 'Rename "$3" "$1"')) -and
+            (Test-LineOrder $restore @(
+                'Push "$3"', 'Call ReadPreviewRollbackFileState', 'Pop $6', 'StrCmp $6 "unsafe" restore_file_failed',
+                'Push "$2"', 'Call ReadPreviewRollbackFileState', 'StrCmp $4 "file" restore_backup',
+                'StrCmp $4 "absent" 0 restore_file_failed', 'Push "$1"', 'Call ReadPreviewRollbackFileState',
+                'StrCmp $4 "absent" restore_backup', 'StrCmp $4 "file" 0 restore_file_failed',
+                '!ifdef SNIP_STUDIO_STABLE', 'Push "$PreviewBackupRoot"', 'StrCpy $PreviewBackupRoot "$PreviewStageRoot"',
+                'Push "$0"', 'Push "$5"', 'Call RetirePreviewInstalledFile', 'Pop $PreviewBackupRoot',
+                'StrCmp $StableOriginalMoved 1 0 restore_file_failed', '!else', 'Rename "$1" "$2"',
+                'restore_backup:', 'Push "$3"', 'Call ReadPreviewRollbackFileState', 'StrCmp $4 "$6" 0 restore_file_failed',
+                'StrCmp $4 "absent" restore_file_done',
+                'StrCmp $4 "file" 0 restore_file_failed', 'Push "$1"', 'Call ReadPreviewRollbackFileState',
+                'StrCmp $4 "absent" 0 restore_file_failed', 'Rename "$3" "$1"', 'restore_file_failed:', 'StrCpy $PreviewRollbackFailed 1'
+            )) -and
             (Test-LineOrder $rollback @(
                 'Call RestorePreviewOriginalFile', 'StrCmp $PreviewRollbackFailed 0 0 rollback_files_kept',
                 'Push "${APP_EXE}"', 'Call RestorePreviewOriginalFile',
                 'StrCmp $PreviewRollbackFailed 0 0 rollback_files_kept', 'Call DiscardPreviewStage', 'rollback_files_kept:'
+            ))
+        )
+        'Rollback probes distinguish file paths, known absence and unreadable or non-file paths' = (
+            (Test-LineOrder $rollbackProbe @(
+                'Call IsSafePreviewPath', 'StrCmp $1 1 0 rollback_probe_unsafe', 'GetFileAttributesW',
+                'StrCmp $1 "error" rollback_probe_unsafe', 'StrCmp $1 -1 rollback_probe_missing',
+                'IntOp $1 $1 & 0x410', 'StrCmp $1 0 0 rollback_probe_unsafe', 'Push "file"',
+                'rollback_probe_missing:', 'StrCmp $2 2 rollback_probe_absent', 'StrCmp $2 3 0 rollback_probe_unsafe',
+                'Push "absent"', 'rollback_probe_unsafe:', 'Push "unsafe"'
+            )) -and
+            (Test-LineOrder $restoreRetired @(
+                'Push "$1"', 'Call ReadPreviewRollbackFileState', 'StrCmp $3 "absent" restore_retired_done',
+                'StrCmp $3 "file" 0 restore_retired_failed', 'Push "$2"', 'Call ReadPreviewRollbackFileState',
+                'StrCmp $3 "absent" 0 restore_retired_failed', 'Rename "$1" "$2"',
+                'restore_retired_failed:', 'StrCpy $PreviewRollbackFailed 1'
             ))
         )
         'Staging failure cannot change installed content' = (
@@ -214,9 +243,10 @@ function Find-InstallPolicyFailures([string]$Text) {
             Test-LineOrder $safePath @(
                 '::GetFileAttributesW(w r0) i.r1 ?e', 'StrCmp $1 "error" preview_path_unsafe',
                 'StrCmp $1 -1 preview_path_missing', 'IntOp $2 $1 & 0x400',
-                'StrCmp $2 0 preview_path_parent preview_path_unsafe', 'preview_path_missing:',
+                'StrCmp $2 0 0 preview_path_unsafe', 'StrCmp $4 0 preview_path_parent', 'IntOp $2 $1 & 0x10',
+                'StrCmp $2 0 preview_path_unsafe preview_path_parent', 'preview_path_missing:',
                 'StrCmp $2 2 preview_path_parent', 'StrCmp $2 3 0 preview_path_unsafe',
-                'preview_path_parent:', '${GetParent} "$0" $3', 'StrCpy $0 $3',
+                'preview_path_parent:', 'StrCpy $4 1', '${GetParent} "$0" $3', 'StrCpy $0 $3',
                 'StrCmp $1 2 0 preview_path_component', 'StrCpy $0 "$0\"',
                 '::GetFileAttributesW(w r0) i.r1', 'StrCmp $1 -1 preview_path_unsafe',
                 'IntOp $2 $1 & 0x400', 'StrCmp $2 0 preview_path_safe preview_path_unsafe'
@@ -275,6 +305,13 @@ $mutations = @(
     @{ Before = 'Call CheckInstalledPreviewFiles'; After = '; omitted final preflight' }
     @{ Before = 'Call PreparePreviewStage'; After = "Call CheckInstalledPreviewFiles`n  Call PreparePreviewStage" }
     @{ Before = 'StrCmp $PreviewRollbackFailed 0 0 rollback_files_kept'; After = '; always discards the backups' }
+    @{ Before = 'StrCmp $4 "absent" restore_file_done'; After = 'Goto restore_file_done' }
+    @{ Before = 'StrCmp $6 "unsafe" restore_file_failed'; After = '; move installed bytes before checking the backup' }
+    @{ Before = 'StrCmp $StableOriginalMoved 1 0 restore_file_failed'; After = '; continue after failing to retire the stable replacement' }
+    @{ Before = 'StrCmp $4 "$6" 0 restore_file_failed'; After = '; ignore changes to the observed backup state' }
+    @{ Before = 'StrCmp $3 "file" 0 restore_retired_failed'; After = '; attempt to move a non-file backup' }
+    @{ Before = 'IntOp $1 $1 & 0x410 ; FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT'; After = 'IntOp $1 $1 & 0x400' }
+    @{ Before = 'StrCmp $2 3 0 rollback_probe_unsafe'; After = 'Goto rollback_probe_absent' }
     @{ Before = 'RMDir "$PreviewTransactionRoot"'; After = 'RMDir /r "$PreviewTransactionRoot"' }
     @{ Before = 'IfFileExists "$0" 0 stage_delete_done'; After = '; checks every absent file' }
     @{ Before = '  DetailPrint "Registering the preview with Windows..."'; After = '  Call DiscardPreviewStage' + [char]10 + '  DetailPrint "Registering the preview with Windows..."' }
@@ -291,7 +328,8 @@ $mutations = @(
     @{ Before = 'IntCmpU $2 ${NSIS_MAX_STRLEN} preview_destination_path_invalid preview_destination_path_done preview_destination_path_invalid'; After = 'Goto preview_destination_path_done' }
     @{ Before = 'StrCmp $1 ":\" 0 destination_unsafe'; After = '; allow a non-drive destination' }
     @{ Before = 'StrCmp $0 1 destination_recovery_check'; After = 'Goto destination_recovery_check' }
-    @{ Before = 'StrCmp $2 0 preview_path_parent preview_path_unsafe'; After = 'Goto preview_path_parent' }
+    @{ Before = 'StrCmp $2 0 0 preview_path_unsafe'; After = 'Goto preview_path_parent' }
+    @{ Before = 'StrCmp $2 0 preview_path_unsafe preview_path_parent'; After = 'Goto preview_path_parent' }
     @{ Before = 'StrCmp $3 2 0 destination_state_free'; After = '; any initial enumeration failure counts as empty' }
     @{ Before = 'StrCmp $3 18 0 destination_state_close'; After = '; any followup enumeration failure counts as complete' }
     @{ Before = 'Call ReadPreviewDestinationState'; After = 'IfFileExists "$INSTDIR\${APP_EXE}" destination_ok' }
@@ -311,4 +349,4 @@ foreach ($mutation in $mutations) {
         throw ('Source policy failed to detect mutation: ' + $mutation.After)
     }
 }
-"PASS: 25 WinUI installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: 26 WinUI installer source-policy checks and $($mutations.Count) negative mutations. No native execution."

@@ -202,6 +202,8 @@ Function ${Prefix}IsSafePreviewPath
   Push $1
   Push $2
   Push $3
+  Push $4
+  StrCpy $4 0
   ; Check each existing component before creating, moving or deleting files.
 preview_path_component:
   System::Call '$SYSDIR\kernel32.dll::GetFileAttributesW(w r0) i.r1 ?e'
@@ -209,11 +211,15 @@ preview_path_component:
   StrCmp $1 "error" preview_path_unsafe
   StrCmp $1 -1 preview_path_missing
   IntOp $2 $1 & 0x400 ; FILE_ATTRIBUTE_REPARSE_POINT
-  StrCmp $2 0 preview_path_parent preview_path_unsafe
+  StrCmp $2 0 0 preview_path_unsafe
+  StrCmp $4 0 preview_path_parent
+  IntOp $2 $1 & 0x10 ; FILE_ATTRIBUTE_DIRECTORY
+  StrCmp $2 0 preview_path_unsafe preview_path_parent
 preview_path_missing:
   StrCmp $2 2 preview_path_parent ; ERROR_FILE_NOT_FOUND
   StrCmp $2 3 0 preview_path_unsafe ; ERROR_PATH_NOT_FOUND
 preview_path_parent:
+  StrCpy $4 1
   !if "${Prefix}" == ""
     ${GetParent} "$0" $3
   !else
@@ -238,6 +244,7 @@ preview_path_unsafe:
 preview_path_safe:
   StrCpy $0 1
 preview_path_return:
+  Pop $4
   Pop $3
   Pop $2
   Pop $1
@@ -1298,6 +1305,35 @@ retirement_file_done:
   System::Store "l"
 FunctionEnd
 
+; FindFirstFile (NSIS IfFileExists) does not distinguish denied parent
+; enumeration from a missing file. Only use explicit absence during rollback.
+Function ReadPreviewRollbackFileState
+  System::Store "s"
+  Pop $0
+  Push "$0"
+  Call IsSafePreviewPath
+  Pop $1
+  StrCmp $1 1 0 rollback_probe_unsafe
+  System::Call '$SYSDIR\kernel32.dll::GetFileAttributesW(w r0) i.r1 ?e'
+  Pop $2
+  StrCmp $1 "error" rollback_probe_unsafe
+  StrCmp $1 -1 rollback_probe_missing
+  IntOp $1 $1 & 0x410 ; FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT
+  StrCmp $1 0 0 rollback_probe_unsafe
+  Push "file"
+  Goto rollback_probe_done
+rollback_probe_missing:
+  StrCmp $2 2 rollback_probe_absent ; ERROR_FILE_NOT_FOUND
+  StrCmp $2 3 0 rollback_probe_unsafe ; ERROR_PATH_NOT_FOUND
+rollback_probe_absent:
+  Push "absent"
+  Goto rollback_probe_done
+rollback_probe_unsafe:
+  Push "unsafe"
+rollback_probe_done:
+  System::Store "l"
+FunctionEnd
+
 Function RestorePreviewRetiredFile
   System::Store "s"
   Pop $0
@@ -1307,18 +1343,17 @@ Function RestorePreviewRetiredFile
   Pop $1
   StrCmp $1 1 0 restore_retired_done
   StrCpy $1 "$PreviewBackupRoot\$0"
-  IfFileExists "$1" 0 restore_retired_done
   StrCpy $2 "$PreviewInstallRoot\$0"
   Push "$1"
-  Call IsSafePreviewPath
+  Call ReadPreviewRollbackFileState
   Pop $3
-  StrCmp $3 1 0 restore_retired_failed
-  Push "$2"
-  Call IsSafePreviewPath
-  Pop $3
-  StrCmp $3 1 0 restore_retired_failed
+  StrCmp $3 "absent" restore_retired_done
+  StrCmp $3 "file" 0 restore_retired_failed
   ; A new file might have appeared at this path. Never overwrite it.
-  IfFileExists "$2" restore_retired_failed
+  Push "$2"
+  Call ReadPreviewRollbackFileState
+  Pop $3
+  StrCmp $3 "absent" 0 restore_retired_failed
   ClearErrors
   Rename "$1" "$2"
   IfErrors restore_retired_failed restore_retired_done
@@ -1947,21 +1982,27 @@ Function RestorePreviewOriginalFile
   Push $2
   Push $3
   Push $4
+  Push $6
   StrCpy $1 "$INSTDIR\$0"
   StrCpy $2 "$PreviewStageRoot\$0"
   StrCpy $3 "$PreviewBackupRoot\$0"
+  ; Verify the backup state before moving a replacement out of the install.
+  Push "$3"
+  Call ReadPreviewRollbackFileState
+  Pop $6
+  StrCmp $6 "unsafe" restore_file_failed
   ; A staged file still present was never activated. A backup can exist if
   ; the old file moved but activation of the new one subsequently failed.
-  IfFileExists "$2" restore_backup
-  IfFileExists "$1" 0 restore_backup
-  Push "$1"
-  Call IsSafePreviewPath
-  Pop $4
-  StrCmp $4 1 0 restore_file_failed
   Push "$2"
-  Call IsSafePreviewPath
+  Call ReadPreviewRollbackFileState
   Pop $4
-  StrCmp $4 1 0 restore_file_failed
+  StrCmp $4 "file" restore_backup
+  StrCmp $4 "absent" 0 restore_file_failed
+  Push "$1"
+  Call ReadPreviewRollbackFileState
+  Pop $4
+  StrCmp $4 "absent" restore_backup
+  StrCmp $4 "file" 0 restore_file_failed
   !ifdef SNIP_STUDIO_STABLE
     ; Missing staging bytes alone do not prove we own the destination. Keep
     ; a competing file and any old backup intact if exact ownership fails.
@@ -1978,15 +2019,16 @@ Function RestorePreviewOriginalFile
     IfErrors restore_file_failed
   !endif
 restore_backup:
-  IfFileExists "$3" 0 restore_file_done
-  Push "$1"
-  Call IsSafePreviewPath
-  Pop $4
-  StrCmp $4 1 0 restore_file_failed
   Push "$3"
-  Call IsSafePreviewPath
+  Call ReadPreviewRollbackFileState
   Pop $4
-  StrCmp $4 1 0 restore_file_failed
+  StrCmp $4 "$6" 0 restore_file_failed
+  StrCmp $4 "absent" restore_file_done
+  StrCmp $4 "file" 0 restore_file_failed
+  Push "$1"
+  Call ReadPreviewRollbackFileState
+  Pop $4
+  StrCmp $4 "absent" 0 restore_file_failed
   ClearErrors
   Rename "$3" "$1"
   IfErrors restore_file_failed
@@ -1995,6 +2037,7 @@ restore_file_failed:
   StrCpy $PreviewRollbackFailed 1
   DetailPrint "The previous file could not be restored: $1"
 restore_file_done:
+  Pop $6
   Pop $4
   Pop $3
   Pop $2
