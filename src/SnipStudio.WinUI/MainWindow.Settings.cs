@@ -7,6 +7,7 @@ namespace SnipStudio.WinUI;
 public sealed partial class MainWindow
 {
     private static DesktopSettingsView? settingsWindow;
+    private static Task<(DesktopPreferencesStore Store, DesktopPreferences Baseline)>? pendingSettingsLoad;
 
     private void OnSettingsClicked(object sender, RoutedEventArgs args)
     {
@@ -27,9 +28,10 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, OpenSettingsWindow);
     }
 
-    private void OpenSettingsWindow()
+    private async void OpenSettingsWindow()
     {
         if (closed || applicationExitPending) return;
+        Task<(DesktopPreferencesStore Store, DesktopPreferences Baseline)>? load = null;
         try
         {
             if (settingsWindow is { } existing)
@@ -38,8 +40,21 @@ public sealed partial class MainWindow
                 return;
             }
 
-            var store = new DesktopPreferencesStore();
-            DesktopPreferences baseline = store.Load();
+            // A fresh read can wait for the cross-process settings writer.
+            // Share one read while leaving the window dispatcher available.
+            load = pendingSettingsLoad ??= Task.Run(static () =>
+            {
+                var settingsStore = new DesktopPreferencesStore();
+                return (settingsStore, settingsStore.Load());
+            });
+            var (store, baseline) = await load;
+            if (closed || applicationExitPending) return;
+            if (settingsWindow is { } opened)
+            {
+                opened.Show(AppWindow.Id);
+                return;
+            }
+
             DesktopPreferences initial = baseline.Clone();
             if (!baseline.RememberCaptureDelay) initial.CaptureDelaySeconds = sessionCaptureDelaySeconds;
             var settings = new DesktopSettingsView(AppWindow.Id, initial, draft =>
@@ -53,9 +68,14 @@ public sealed partial class MainWindow
         }
         catch (Exception failure) when (failure is not OutOfMemoryException and not AccessViolationException)
         {
+            if (closed || applicationExitPending) return;
             ReportUnexpectedFailure(failure);
             ErrorNotice.Title = "Settings could not open";
             SetStatus("Settings could not open. Review the message above.");
+        }
+        finally
+        {
+            if (load is not null && ReferenceEquals(pendingSettingsLoad, load)) pendingSettingsLoad = null;
         }
     }
 
