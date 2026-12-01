@@ -113,6 +113,7 @@ internal static partial class OfflineOcrEngine
                 // A second read can supply a new word split. Verify its separator
                 // against the same source pixels before exposing the final text.
                 NativeRecovery.RecoverSpacedFilenameExtensions(primary, snapshot, token);
+                global::SnipStudio.OcrPunctuationRecovery.Recover(primary, snapshot, token);
                 return primary;
             }
         });

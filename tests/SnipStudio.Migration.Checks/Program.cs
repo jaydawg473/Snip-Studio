@@ -125,6 +125,7 @@ internal static partial class Program
         completedGroups.Add("OCR table geometry, exact cells, and safe clipboard formats");
         CheckOfflineOcrRecovery();
         CheckOcrFilenameSpacing();
+        CheckOcrPunctuationRecovery();
         await CheckColoredCaretRecoveryAsync();
         CheckOcrExtensionFootprint();
         CheckTerminalOcrRecovery();
