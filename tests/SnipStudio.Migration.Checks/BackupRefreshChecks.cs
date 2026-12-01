@@ -66,6 +66,38 @@ internal static partial class Program
             Check(recovered.Theme == "Light" && recovered.StrokeWidth == 9 && recovered.CaptureDelaySeconds == 7,
                 "Unlocking the latest backup permits recovery with the retained user draft: " + label);
         }
+
+        CheckColdSettingsLoadAfterLock(folder);
+    }
+
+    private static void CheckColdSettingsLoadAfterLock(string folder)
+    {
+        foreach (bool lockBackup in new[] { false, true })
+        {
+            string lockedFile = lockBackup ? "backup" : "primary";
+            string path = Path.Combine(folder, "cold-locked-" + lockedFile + ".json");
+            string recent = Path.Combine(folder, "cold-backup-0007_Aa.pdf");
+            byte[] primary = Encoding.UTF8.GetBytes(lockBackup ? "{broken-primary}" :
+                """{"Preferences":{"Theme":"Dark","StrokeWidth":5},"RecentPaths":[]}""");
+            byte[] backup = NewerBackupBytes(recent);
+            File.WriteAllBytes(path, primary);
+            File.WriteAllBytes(path + ".bak", backup);
+
+            var store = new DesktopPreferencesStore(path);
+            using (FileStream held = new(lockBackup ? path + ".bak" : path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Expect<IOException>(() => store.Load(), "A cold settings read reports an unavailable " + lockedFile);
+                Check(store.LoadWarning is null, "A sharing error does not report completed recovery from the " + lockedFile);
+            }
+
+            DesktopPreferences recovered = store.Load();
+            Check(recovered.Theme == (lockBackup ? "Light" : "Dark") && recovered.StrokeWidth == (lockBackup ? 9 : 5) &&
+                (store.LoadWarning is not null) == lockBackup,
+                "The same store loads the correct settings after unlocking the " + lockedFile);
+            Check(store.RecentPaths.SequenceEqual(lockBackup ? new[] { recent } : Array.Empty<string>()) &&
+                File.ReadAllBytes(path).SequenceEqual(primary) && File.ReadAllBytes(path + ".bak").SequenceEqual(backup),
+                "Retry preserves the exact settings files and recognized recent paths: " + lockedFile);
+        }
     }
 
     private static byte[] NewerBackupBytes(string recent) => JsonSerializer.SerializeToUtf8Bytes(new
@@ -98,7 +130,7 @@ internal static partial class Program
             clock.Stop();
             string json = JsonSerializer.Serialize(new { CheckedUtc = DateTimeOffset.UtcNow, Passed = passed, Assertions = assertions,
                 ElapsedMilliseconds = clock.Elapsed.TotalMilliseconds,
-                Scope = "Isolated newest-backup merge, exact data preservation, unavailable-backup failure and draft retry; overlaps the same default-suite group and must not be added again to its assertion total.", Failure = failure },
+                Scope = "Isolated newest-backup merge, exact data preservation, unavailable-file failures and retries; overlaps the same default-suite group and must not be added again to its assertion total.", Failure = failure },
                 new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(Path.Combine(output, "settings-recovery-checks.json"), json, new UTF8Encoding(false));
             Console.WriteLine(json);

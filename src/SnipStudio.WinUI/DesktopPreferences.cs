@@ -147,13 +147,14 @@ public sealed class DesktopPreferencesStore
     private void EnsureLoaded()
     {
         if (loaded) return;
-        loaded = true;
+        // A sharing or access error must leave this store retryable. Only
+        // missing or invalid data is eligible for recovery or defaults.
         primaryReadable = TryLoad(path, out current);
         if (!primaryReadable)
         {
-            bool hasPrimary = File.Exists(path);
+            bool hasPrimary = !IsAbsent(path);
             bool backupRecovered = TryLoad(path + ".bak", out current);
-            if (hasPrimary || backupRecovered || File.Exists(path + ".bak"))
+            if (hasPrimary || backupRecovered || !IsAbsent(path + ".bak"))
                 LoadWarning = backupRecovered ? "Settings were recovered from the last saved backup. Review them before saving." : "Saved settings could not be read. Defaults are active; the existing file has been kept.";
             else if (legacyPath is not null)
                 ImportPreviousSettings(legacyPath);
@@ -161,6 +162,7 @@ public sealed class DesktopPreferencesStore
         current.Preferences.Normalize();
         current.RecentPaths = NormalizeRecent(current.RecentPaths);
         baselinePreferences = current.Preferences.Clone();
+        loaded = true;
     }
 
     private void ImportPreviousSettings(string sourcePath)
@@ -332,8 +334,8 @@ public sealed class DesktopPreferencesStore
         // An unavailable reader is not corrupt data and cannot justify writing
         // an older in-memory envelope over a newer file. Save must surface that
         // error while keeping the draft; only missing/invalid JSON uses recovery.
-        primaryReadable = TryLoad(path, out Envelope latest, failIfUnavailable: true);
-        if (!primaryReadable && !TryLoad(path + ".bak", out latest, failIfUnavailable: true)) return current;
+        primaryReadable = TryLoad(path, out Envelope latest);
+        if (!primaryReadable && !TryLoad(path + ".bak", out latest)) return current;
         // Re-read the recoverable backup under the writer mutex as well. A
         // missing primary is not evidence that a newer backup can be ignored,
         // and an unreadable backup must not be replaced by stale defaults.
@@ -427,7 +429,7 @@ public sealed class DesktopPreferencesStore
         unchecked((int)0x80070021) or // ERROR_LOCK_VIOLATION
         unchecked((int)0x80070497);   // ERROR_UNABLE_TO_REMOVE_REPLACED (1175)
 
-    private static bool TryLoad(string candidate, out Envelope value, bool failIfUnavailable = false)
+    private static bool TryLoad(string candidate, out Envelope value)
     {
         value = new();
         try
@@ -442,8 +444,7 @@ public sealed class DesktopPreferencesStore
             value = decoded;
             return true;
         }
-        catch (IOException error) when (!failIfUnavailable || error is FileNotFoundException or DirectoryNotFoundException) { return false; }
-        catch (UnauthorizedAccessException) when (!failIfUnavailable) { return false; }
+        catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
         catch (Exception error) when (error is JsonException or NotSupportedException) { return false; }
     }
 
