@@ -44,6 +44,19 @@ internal static partial class Program
             Check(interrupted.Text == recognized && interrupted.Lines[0].Words[3].Text == "\"Supply\"",
                 "Canceled punctuation recovery leaves the recognition result unchanged");
         }
+
+        Rectangle aperture = new(0, 0, 3, 3);
+        double[] opening = [.8, 0, 0, .4, .5, 0, 0, .9, .45];
+        double[] closing = [0, .9, .45, .4, .5, 0, .8, 0, 0];
+        double[] vertical = [0, .9, 0, 0, .9, 0, 0, .9, 0];
+        double[] uncertain = [0, .9, 0, 0, .9, 0, 0, .50, 0];
+        Check(OcrPunctuationRecovery.ClassifySmallQuote(opening, 3, 3, aperture, true) == '\u201c' &&
+            OcrPunctuationRecovery.ClassifySmallQuote(closing, 3, 3, aperture, true) == '\u201d',
+            "Small quote orientation comes from the individual stroke shape");
+        Check(OcrPunctuationRecovery.ClassifySmallQuote(closing, 3, 3, aperture, false) == '\u2019' &&
+            OcrPunctuationRecovery.ClassifySmallQuote(vertical, 3, 3, aperture, false) == '\u0027' &&
+            OcrPunctuationRecovery.ClassifySmallQuote(uncertain, 3, 3, aperture, false) == '\0',
+            "Small apostrophes preserve straight strokes and abstain on uncertain shapes");
     }
 
     private static Bitmap RenderPunctuationFixture(string[] words, Font font, TextRenderingHint hint, out RectangleF[] bounds)

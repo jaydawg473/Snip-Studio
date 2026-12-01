@@ -11,7 +11,7 @@ using System.Threading;
 
 namespace SnipStudio;
 
-internal static class OcrPunctuationRecovery
+internal static partial class OcrPunctuationRecovery
 {
     private const double MatchTolerance = .009;
     private const double SignificantInk = .20;
@@ -46,7 +46,7 @@ internal static class OcrPunctuationRecovery
             (uint)x < (uint)Width && (uint)y < (uint)Height ? Pixels[y * Width + x] : 0;
     }
 
-    private sealed record Anchor(string Text, Ink Ink);
+    private sealed record Anchor(string Text, Ink Ink, Rectangle Crop);
     private sealed record Model(string Family, int PixelSize, FontStyle Style, TextRenderingHint Rendering);
     private sealed record Template(string Text, Ink Ink, int OffsetX, int OffsetY, double BodyError, double NextBodyError)
     {
@@ -83,23 +83,34 @@ internal static class OcrPunctuationRecovery
                 foreach (TextWordRegion neighbor in line.Words.Where(word => IsAnchor(word.Text))
                     .OrderByDescending(word => word.Bounds.Width).Take(3))
                 {
-                    Ink? ink = ReadWord(source, result, line, neighbor, frame, token);
-                    if (ink != null) anchors.Add(new Anchor(neighbor.Text, ink));
+                    Ink? ink = ReadWord(source, result, line, neighbor, frame, token, out Rectangle crop);
+                    if (ink != null) anchors.Add(new Anchor(neighbor.Text, ink, crop));
                 }
                 if (anchors.Count < 2) continue;
                 if (++reviewedRows > MaximumRows) break;
 
                 GlyphCanvas canvas = reusableCanvas ??= new GlyphCanvas();
                 List<Model> models = FitAnchorModels(anchors, canvas, token);
-                if (models.Count == 0) continue;
+                bool? smallTextAnchored = null;
                 var edits = new List<WordEdit>();
                 var text = new StringBuilder(line.Text);
                 foreach (TextWordRegion target in targets)
                 {
                     token.ThrowIfCancellationRequested();
-                    Ink? ink = ReadWord(source, result, line, target, frame, token);
+                    Ink? ink = ReadWord(source, result, line, target, frame, token, out Rectangle crop);
                     if (ink == null) continue;
-                    string? match = ReadPunctuation(ink, target.Text, models, canvas, token);
+                    string? match = models.Count == 0 ? null : ReadPunctuation(ink, target.Text, models, canvas, token);
+                    if (match == null && ink.Bounds.Height is >= 7 and <= 14 &&
+                        ReadSmallTextColorInk(source, crop, token) is ColorInk observed)
+                    {
+                        string? candidate = ReadSmallTextPunctuation(observed.ToGray(), target.Text);
+                        if (candidate != null)
+                        {
+                            smallTextAnchored ??= TryAnchorSmallSegoeText(source, anchors, canvas, token);
+                            if (smallTextAnchored.Value && HasSupportedSmallTextBody(observed, target.Text, canvas, token))
+                                match = candidate;
+                        }
+                    }
                     if (match == null || String.Equals(match, target.Text, StringComparison.Ordinal)) continue;
                     int wordIndex = line.Words.IndexOf(target);
                     text.Remove(offsets[wordIndex], target.Text.Length).Insert(offsets[wordIndex], match);
@@ -153,18 +164,20 @@ internal static class OcrPunctuationRecovery
     private static bool IsMark(char value) => value is '\u0022' or '\u0027' or '\u2018' or '\u2019' or '\u201c' or '\u201d';
 
     private static Ink? ReadWord(Bitmap source, TextRecognitionResult result, TextLineRegion line, TextWordRegion word,
-        Rectangle frame, CancellationToken token)
+        Rectangle frame, CancellationToken token, out Rectangle crop)
     {
+        crop = Rectangle.Empty;
         RectangleF bounds = word.Bounds;
         if (!(bounds.Width is >= 3 and <= 280 && bounds.Height is >= 5 and <= 48 &&
             ((RectangleF)frame).Contains(bounds) && RectangleF.Inflate(line.Bounds, 2, 2).Contains(bounds))) return null;
-        Rectangle crop = Rectangle.Intersect(frame, Rectangle.FromLTRB(
+        Rectangle region = Rectangle.Intersect(frame, Rectangle.FromLTRB(
             (int)Math.Floor(bounds.Left) - 1, (int)Math.Floor(bounds.Top) - 1,
             (int)Math.Ceiling(bounds.Right) + 1, (int)Math.Ceiling(bounds.Bottom) + 1));
-        if (crop.Width * crop.Height > 10_000 ||
-            (!line.RecognitionClipBounds.IsEmpty && !line.RecognitionClipBounds.Contains(crop)) ||
-            (!line.ExcludedGraphicBounds.IsEmpty && line.ExcludedGraphicBounds.IntersectsWith(crop)) ||
-            result.ProtectedGraphics.Exists(graphic => graphic.IntersectsWith(crop))) return null;
+        if (region.Width * region.Height > 10_000 ||
+            (!line.RecognitionClipBounds.IsEmpty && !line.RecognitionClipBounds.Contains(region)) ||
+            (!line.ExcludedGraphicBounds.IsEmpty && line.ExcludedGraphicBounds.IntersectsWith(region)) ||
+            result.ProtectedGraphics.Exists(graphic => graphic.IntersectsWith(region))) return null;
+        crop = region;
         return ReadRaster(source, crop, true, token);
     }
 
@@ -425,6 +438,19 @@ internal static class OcrPunctuationRecovery
             int width = Math.Min(bitmap.Width, (int)Math.Ceiling(MeasureWidth(text, font)) + 12);
             int height = Math.Min(bitmap.Height, (int)Math.Ceiling(font.GetHeight(graphics)) + 11);
             return ReadRaster(bitmap, new Rectangle(0, 0, width, height), false, token);
+        }
+
+        internal ColorInk? DrawSmallTextAnchor(string text, Font font, CancellationToken token)
+        {
+            const System.Windows.Forms.TextFormatFlags flags = System.Windows.Forms.TextFormatFlags.NoPadding |
+                System.Windows.Forms.TextFormatFlags.NoPrefix | System.Windows.Forms.TextFormatFlags.SingleLine;
+            graphics.Clear(Color.White);
+            graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            System.Windows.Forms.TextRenderer.DrawText(graphics, text, font, new Point(4, 3), Color.Black, Color.White, flags);
+            graphics.Flush();
+            Size measured = System.Windows.Forms.TextRenderer.MeasureText(graphics, text, font, Size.Empty, flags);
+            return ReadSmallTextColorInk(bitmap, new Rectangle(0, 0, Math.Min(bitmap.Width, measured.Width + 10),
+                Math.Min(bitmap.Height, measured.Height + 8)), token);
         }
 
         public void Dispose()
