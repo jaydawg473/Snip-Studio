@@ -66,6 +66,9 @@ Var PreviewHoldExecutable
 Var PreviewRetireReleaseFiles
 Var PreviewDestinationOwned
 !ifdef SNIP_STUDIO_STABLE
+!define STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS 6000
+!define STABLE_UNINSTALL_PREFLIGHT_POLL_MS 200
+Var StableUninstallPreflightStarted
 Var StableLegacyUpgrade
 Var StablePayloadUpgrade
 Var StableLegacyBrokerCaption
@@ -870,12 +873,38 @@ preview_target_invalid:
   StrCpy $4 0
 FunctionEnd
 
+!ifdef SNIP_STUDIO_STABLE
+; Share one retry budget across every open before uninstall changes any files.
+Function un.WaitForStablePreflightSharingRetry
+  System::Store "s"
+  StrCpy $1 0
+  System::Call '$SYSDIR\kernel32.dll::GetTickCount() i.r0'
+  IntOp $0 $0 - $StableUninstallPreflightStarted
+  IntCmpU $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} sharing_retry_done 0 sharing_retry_done
+  IntOp $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} - $0
+  IntCmpU $0 ${STABLE_UNINSTALL_PREFLIGHT_POLL_MS} sharing_retry_wait sharing_retry_wait 0
+  StrCpy $0 ${STABLE_UNINSTALL_PREFLIGHT_POLL_MS}
+sharing_retry_wait:
+  Sleep $0
+  System::Call '$SYSDIR\kernel32.dll::GetTickCount() i.r0'
+  IntOp $0 $0 - $StableUninstallPreflightStarted
+  IntCmpU $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} sharing_retry_done 0 sharing_retry_done
+  StrCpy $1 1
+sharing_retry_done:
+  Push $1
+  System::Store "l"
+FunctionEnd
+!endif
+
 ; File probes remain authoritative before any installed bytes change. A lock
 ; from a process outside this installation never triggers a close request.
-!macro DefinePreviewFileCheck Prefix
+!macro DefinePreviewFileCheck Prefix RetrySharing
 Function ${Prefix}CheckInstalledFileAvailable
   Exch $0
   Push $1
+  !if "${RetrySharing}" == "1"
+    Push $2
+  !endif
   StrCpy $0 "$INSTDIR\$0"
 retry_available:
   Push "$0"
@@ -883,17 +912,35 @@ retry_available:
   Pop $1
   StrCmp $1 1 0 unsafe_file
   IfFileExists "$0" 0 available
-  System::Call '$SYSDIR\kernel32.dll::CreateFileW(w r0, i 0x40010000, i 7, p 0, i 3, i 0x80, p 0) p.r1'
+  !if "${RetrySharing}" == "1"
+    System::Call '$SYSDIR\kernel32.dll::CreateFileW(w r0, i 0x40010000, i 7, p 0, i 3, i 0x80, p 0) p.r1 ?e'
+    Pop $2
+  !else
+    System::Call '$SYSDIR\kernel32.dll::CreateFileW(w r0, i 0x40010000, i 7, p 0, i 3, i 0x80, p 0) p.r1'
+  !endif
   ${If} $1 == -1
   ${OrIf} $1 == 0
   ${OrIf} $1 == "error"
-    DetailPrint "File cannot be updated: $0"
+    !if "${RetrySharing}" == "1"
+      StrCmp $1 -1 0 preflight_probe_failed
+      StrCmp $2 32 0 preflight_probe_failed ; ERROR_SHARING_VIOLATION
+      Call un.WaitForStablePreflightSharingRetry
+      Pop $1
+      StrCmp $1 1 retry_available
+preflight_probe_failed:
+      DetailPrint "Uninstall preflight could not open $0 (Windows error $2)."
+    !else
+      DetailPrint "File cannot be updated: $0"
+    !endif
     IfSilent blocked_file
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "An application file is in use or cannot be changed.$\r$\n$\r$\nClose ${APP_NAME}, check folder permissions, and retry.$\r$\n$\r$\n$0" /SD IDCANCEL IDRETRY retry_available
     Goto blocked_file
   ${EndIf}
   System::Call '$SYSDIR\kernel32.dll::CloseHandle(p r1) i'
 available:
+  !if "${RetrySharing}" == "1"
+    Pop $2
+  !endif
   Pop $1
   Pop $0
   Return
@@ -902,6 +949,9 @@ unsafe_file:
   IfSilent blocked_file
   MessageBox MB_OK|MB_ICONEXCLAMATION "The installation path is inaccessible or contains a link. Choose a local folder without links.$\r$\n$\r$\n$0"
 blocked_file:
+  !if "${RetrySharing}" == "1"
+    Pop $2
+  !endif
   Pop $1
   Pop $0
   !if "${Prefix}" == ""
@@ -911,8 +961,12 @@ blocked_file:
   Abort
 FunctionEnd
 !macroend
-!insertmacro DefinePreviewFileCheck ""
-!insertmacro DefinePreviewFileCheck "un."
+!insertmacro DefinePreviewFileCheck "" "0"
+!ifdef SNIP_STUDIO_STABLE
+  !insertmacro DefinePreviewFileCheck "un." "1"
+!else
+  !insertmacro DefinePreviewFileCheck "un." "0"
+!endif
 
 ; Generated includes invoke these macros with validated, escaped literals.
 !macro PreviewCheckFile RelativePath
@@ -2374,6 +2428,7 @@ FunctionEnd
 
 !ifdef SNIP_STUDIO_STABLE
 Function un.VerifyStableUninstallOwnership
+stable_uninstall_verify_owner:
   Push "${APP_KEY}"
   Call un.PreviewRegistrationOwner
   Pop $2
@@ -2426,6 +2481,14 @@ stable_uninstall_launcher_missing:
   ; A previous removal can have already removed the launcher while the
   ; exact version remains registered. Every remaining file still needs proof.
   StrCmp $3 2 stable_uninstall_owned
+  StrCmp $3 32 0 stable_uninstall_launcher_open_failed ; ERROR_SHARING_VIOLATION
+  Call un.WaitForStablePreflightSharingRetry
+  Pop $1
+  StrCmp $1 1 stable_uninstall_verify_owner
+  Push "The installed Snip Studio launcher is in use. No files were removed."
+  Call un.AbortPreviewCleanup
+stable_uninstall_launcher_open_failed:
+  DetailPrint "Could not open the installed launcher during uninstall preflight (Windows error $3)."
 stable_uninstall_wrong_release:
   Push "The registered Snip Studio release does not match this uninstaller. No files were removed."
   Call un.AbortPreviewCleanup
@@ -2548,6 +2611,8 @@ Section "Uninstall"
   SetShellVarContext current
   SetRegView 64
   !ifdef SNIP_STUDIO_STABLE
+    System::Call '$SYSDIR\kernel32.dll::GetTickCount() i.r0'
+    StrCpy $StableUninstallPreflightStarted $0
     Call un.VerifyStableUninstallOwnership
     Pop $0
     ${If} $0 == "self-only"
