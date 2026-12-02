@@ -15,16 +15,16 @@ public sealed partial class MainWindow
 
     private void UpdateShapeToolIcon(PreviewTool tool)
     {
-        (ToggleMenuFlyoutItem? item, string? glyph) = tool switch
+        (ToggleMenuFlyoutItem? item, string? iconKey) = tool switch
         {
-            PreviewTool.Rectangle => (RectangleButton, "\u25AD"),
-            PreviewTool.Ellipse => (EllipseButton, "\u2B2D"),
-            PreviewTool.Line => (LineButton, "\u2571"),
-            PreviewTool.Arrow => (ArrowButton, "\u2197"),
+            PreviewTool.Rectangle => (RectangleButton, "ShapeRectangleIcon"),
+            PreviewTool.Ellipse => (EllipseButton, "ShapeEllipseIcon"),
+            PreviewTool.Line => (LineButton, "ShapeLineIcon"),
+            PreviewTool.Arrow => (ArrowButton, "ShapeArrowIcon"),
             _ => (null, null)
         };
         ShapesButton.IsChecked = item is not null;
-        if (glyph is not null) ShapesModeIcon.Glyph = glyph;
+        if (iconKey is not null) ShapesModeIcon.IconSource = (IconSource)Root.Resources[iconKey];
         string label = item is null ? "Shapes" : $"Shapes, {item.Text} selected";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShapesButton, label);
         SetWorkspaceToolTip(ShapesButton, label);

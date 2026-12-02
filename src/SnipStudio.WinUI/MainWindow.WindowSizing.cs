@@ -158,7 +158,10 @@ public sealed partial class MainWindow
             // Leave room for the compact options strip so choosing Text or a
             // drawing tool does not immediately reduce a newly fitted image.
             if (ContextRow.Visibility == Visibility.Collapsed)
-                chromeHeight += (int)Math.Ceiling(40 * raster);
+            {
+                double optionsHeight = (double)InkContextBar.Resources["AppBarThemeCompactHeight"];
+                chromeHeight += (int)Math.Ceiling((optionsHeight + ContextRow.Padding.Top + ContextRow.Padding.Bottom) * raster);
+            }
             // Prefer native image pixels with the current viewport's DPI-scaled
             // fit padding (48 physical pixels at 100% DPI). The legacy 780 Ui
             // width floor is a preferred 780-DIP toolbar shell here.

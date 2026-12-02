@@ -513,6 +513,7 @@ public sealed partial class MainWindow : Window
         changingColor = false;
         RestoreToolStrokeWidth();
         SyncInkStrokeControls();
+        RefreshStrokeInkChip(color);
         RefreshInkToolIcons();
         RefreshTextInkChip();
         if (session.HasImage) SetStatus(ToolInstruction());
@@ -534,7 +535,7 @@ public sealed partial class MainWindow : Window
         ObjectContextBar.Visibility = objectControls ? Visibility.Visible : Visibility.Collapsed;
         CropContextBar.Visibility = crop ? Visibility.Visible : Visibility.Collapsed;
         InkContextBar.Visibility = ink || eraser ? Visibility.Visible : Visibility.Collapsed;
-        ColorButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
+        InkColorContainer.Visibility = StrokeEyedropperButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         StrokeWidthContainer.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         DrawLinePatternContainer.Visibility = drawShape ? Visibility.Visible : Visibility.Collapsed;
         ShowLinePattern(DrawLinePatternButton, drawingLinePattern);

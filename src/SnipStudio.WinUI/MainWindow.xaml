@@ -43,6 +43,11 @@
                 <x:Double x:Key="AppBarThemeCompactHeight">34</x:Double>
                 <x:Double x:Key="AppBarThemeMinHeight">34</x:Double>
                 <x:Double x:Key="AppBarButtonContentHeight">20</x:Double>
+                <PathIconSource x:Key="ShapesDefaultIcon" Data="M2,3 H13 V6 H11 V5 H4 V13 H7 V15 H2Z M13,8 A5,5 0 1 1 13,18 A5,5 0 1 1 13,8Z M13,9.5 A3.5,3.5 0 1 0 13,16.5 A3.5,3.5 0 1 0 13,9.5Z" />
+                <PathIconSource x:Key="ShapeRectangleIcon" Data="M2,4 H18 V16 H2Z M3.5,5.5 V14.5 H16.5 V5.5Z" />
+                <PathIconSource x:Key="ShapeEllipseIcon" Data="M18,10 A8,6 0 1 1 2,10 A8,6 0 1 1 18,10Z M16.5,10 A6.5,4.5 0 1 0 3.5,10 A6.5,4.5 0 1 0 16.5,10Z" />
+                <PathIconSource x:Key="ShapeLineIcon" Data="M3,16 L16,3 L17,4 L4,17Z" />
+                <PathIconSource x:Key="ShapeArrowIcon" Data="M11,3 H17 V9 H15.5 V5.56 L4.06,17 L3,15.94 L14.44,4.5 H11Z" />
                 <Style x:Key="StudioCaptureActionStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="Height" Value="34"/><Setter Property="MinHeight" Value="34"/><Setter Property="MinWidth" Value="0"/><Setter Property="Padding" Value="8,0"/><Setter Property="CornerRadius" Value="6"/><Setter Property="FontSize" Value="12"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="AllowFocusOnInteraction" Value="False"/>
                 </Style>
@@ -180,9 +185,8 @@
                 <AppBarToggleButton x:Name="HighlighterButton" Icon="Highlight" Label="Highlight" LabelPosition="Collapsed" Click="OnHighlighterClicked" ToolTipService.ToolTip="Highlight text; hold Shift for freehand" />
                 <AppBarToggleButton x:Name="ShapesButton" Label="Shapes" LabelPosition="Collapsed" Click="OnShapesClicked" ToolTipService.ToolTip="Shapes: rectangle, ellipse, line and arrow">
                     <AppBarToggleButton.Icon>
-                        <FontIcon x:Name="ShapesModeIcon" FontFamily="Segoe UI Symbol" Glyph="&#x2750;" RenderTransformOrigin="0.5,0.5">
-                            <FontIcon.RenderTransform><ScaleTransform ScaleX="1.35" ScaleY="1.35" /></FontIcon.RenderTransform>
-                        </FontIcon>
+                        <IconSourceElement x:Name="ShapesModeIcon" Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           IconSource="{StaticResource ShapesDefaultIcon}" />
                     </AppBarToggleButton.Icon>
                     <FlyoutBase.AttachedFlyout><MenuFlyout Closed="OnShapeFlyoutClosed">
                         <ToggleMenuFlyoutItem x:Name="RectangleButton" Text="Rectangle" Click="OnShapeChoiceClicked" />
@@ -216,38 +220,49 @@
                 </CommandBar.SecondaryCommands>
             </CommandBar>
         </Border>
-        <Grid x:Name="ContextRow" Grid.Row="2" Grid.ColumnSpan="3" Visibility="Collapsed" Background="{ThemeResource StudioOptionsBrush}" Padding="8,3,6,3" ColumnSpacing="6">
+        <Grid x:Name="ContextRow" Grid.Row="2" Grid.ColumnSpan="3" Visibility="Collapsed" Background="{ThemeResource StudioOptionsBrush}" Padding="8,0,6,0" ColumnSpacing="6">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <CommandBar x:Name="InkContextBar" Visibility="Collapsed" DefaultLabelPosition="Right" ClosedDisplayMode="Compact" IsOpen="False" IsDynamicOverflowEnabled="True" OverflowButtonVisibility="Auto" HorizontalAlignment="Left" Background="Transparent" Padding="0">
                 <CommandBar.Resources><ResourceDictionary><x:Double x:Key="AppBarThemeCompactHeight">34</x:Double><x:Double x:Key="AppBarThemeMinHeight">34</x:Double></ResourceDictionary></CommandBar.Resources>
-                    <AppBarButton x:Name="ColorButton" Label="Color" LabelPosition="Collapsed" AutomationProperties.Name="Ink color" ToolTipService.ToolTip="Ink color">
-                        <AppBarButton.Icon><FontIcon Glyph="" /></AppBarButton.Icon>
-                        <AppBarButton.Flyout>
-                            <Flyout Opening="OnInkFlyoutOpening" Closed="OnInkFlyoutClosed">
-                                <StackPanel Spacing="8">
-                                    <ColorPicker x:Name="InkColorPicker" Color="#FFE24046" ColorChanged="OnInkColorChanged" IsAlphaEnabled="False" IsAlphaSliderVisible="False" IsAlphaTextInputVisible="False" IsColorChannelTextInputVisible="True" AutomationProperties.Name="Ink color" />
-                                    <StackPanel x:Name="InkStrokeControls" Visibility="Collapsed" Spacing="6">
-                                        <Grid ColumnSpacing="8">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                            <local:StudioNumberStepper x:Name="PickerStrokeWidth" Header="Width (px)" Minimum="1" Maximum="100" Value="3" SmallChange="1" MinWidth="152" ValueChanged="OnPickerStrokeWidthChanged" />
-                                            <local:StudioNumberStepper x:Name="PickerStrokeOpacity" Grid.Column="1" Header="Opacity (%)" Minimum="1" Maximum="100" Value="100" SmallChange="1" LargeChange="10" MinWidth="152" ValueChanged="OnPickerOpacityChanged" />
-                                        </Grid>
-                                        <Grid x:Name="InkSampleBackground" Height="32" CornerRadius="4" AutomationProperties.Name="Live stroke preview">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                            <Border Background="#FFFFFFFF" />
-                                            <Border Grid.Column="1" Background="#FFD8DDE6" />
-                                            <Line x:Name="InkSampleLine" Grid.ColumnSpan="2" X1="0" X2="150" Y1="0" Y2="0" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                        </Grid>
+                    <AppBarElementContainer x:Name="InkColorContainer">
+                        <Button x:Name="ColorButton" Style="{StaticResource StudioCaptureActionStyle}" Padding="6,0"
+                                AutomationProperties.Name="Stroke color" ToolTipService.ToolTip="Stroke color">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Border x:Name="StrokeInkChip" Width="18" Height="18" Background="#FFE24046"
+                                        BorderThickness="1" BorderBrush="{ThemeResource StudioFrameBrush}" />
+                                <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <Flyout Opening="OnInkFlyoutOpening" Closed="OnInkFlyoutClosed">
+                                    <StackPanel Spacing="8">
+                                        <ColorPicker x:Name="InkColorPicker" Color="#FFE24046" ColorChanged="OnInkColorChanged" IsAlphaEnabled="False" IsAlphaSliderVisible="False" IsAlphaTextInputVisible="False" IsColorChannelTextInputVisible="True" AutomationProperties.Name="Ink color" />
+                                        <StackPanel x:Name="InkStrokeControls" Visibility="Collapsed" Spacing="6">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <local:StudioNumberStepper x:Name="PickerStrokeWidth" Header="Width (px)" Minimum="1" Maximum="100" Value="3" SmallChange="1" MinWidth="152" ValueChanged="OnPickerStrokeWidthChanged" />
+                                                <local:StudioNumberStepper x:Name="PickerStrokeOpacity" Grid.Column="1" Header="Opacity (%)" Minimum="1" Maximum="100" Value="100" SmallChange="1" LargeChange="10" MinWidth="152" ValueChanged="OnPickerOpacityChanged" />
+                                            </Grid>
+                                            <Grid x:Name="InkSampleBackground" Height="32" CornerRadius="4" AutomationProperties.Name="Live stroke preview">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <Border Background="#FFFFFFFF" />
+                                                <Border Grid.Column="1" Background="#FFD8DDE6" />
+                                                <Line x:Name="InkSampleLine" Grid.ColumnSpan="2" X1="0" X2="150" Y1="0" Y2="0" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Grid>
+                                        </StackPanel>
+                                        <StackPanel x:Name="RecentInkPanel" Spacing="4" Visibility="Collapsed">
+                                            <TextBlock Text="Recent colors" />
+                                            <StackPanel x:Name="RecentInkSwatches" Orientation="Horizontal" Spacing="4" />
+                                        </StackPanel>
+                                        <Button x:Name="ApplyTextInkButton" Content="Apply text color" Click="OnApplyTextInkClicked" Visibility="Collapsed" />
                                     </StackPanel>
-                                    <StackPanel x:Name="RecentInkPanel" Spacing="4" Visibility="Collapsed">
-                                        <TextBlock Text="Recent colors" />
-                                        <StackPanel x:Name="RecentInkSwatches" Orientation="Horizontal" Spacing="4" />
-                                    </StackPanel>
-                                    <Button x:Name="PickerEyedropperButton" Content="Eyedropper" Click="OnInkEyedropperClicked" ToolTipService.ToolTip="Pick a color anywhere on the desktop" />
-                                    <Button x:Name="ApplyTextInkButton" Content="Apply text color" Click="OnApplyTextInkClicked" Visibility="Collapsed" />
-                                </StackPanel>
-                            </Flyout>
-                        </AppBarButton.Flyout>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </AppBarElementContainer>
+                    <AppBarButton x:Name="StrokeEyedropperButton" Label="Stroke eyedropper" LabelPosition="Collapsed"
+                                  Click="OnInkEyedropperClicked" AllowFocusOnInteraction="False"
+                                  ToolTipService.ToolTip="Pick the stroke color anywhere on the screen">
+                        <AppBarButton.Icon><PathIcon Data="M 15.8,1.1 C 16.9,0 18.7,0 19.8,1.1 C 20.9,2.2 20.9,4 19.8,5.1 L 16.6,8.3 L 17.9,9.6 L 16.5,11 L 14.6,9.1 L 6.3,17.4 L 1,19 L 2.6,13.7 L 10.9,5.4 L 9,3.5 L 10.4,2.1 L 11.7,3.4 Z M 12,6.5 L 4.3,14.2 L 3.6,16.4 L 5.8,15.7 L 13.5,8 Z" /></AppBarButton.Icon>
                     </AppBarButton>
                     <AppBarElementContainer x:Name="StrokeWidthContainer">
                         <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" Margin="4,0,6,0">

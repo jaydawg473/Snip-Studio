@@ -24,7 +24,6 @@ public sealed partial class MainWindow
         textInkFlyout = selectedTool == PreviewTool.Text;
         textInkFlyoutSelection = textInkFlyout ? Viewport.CaptureInlineSelection() : null;
         ApplyTextInkButton.Visibility = textInkFlyout ? Visibility.Visible : Visibility.Collapsed;
-        PickerEyedropperButton.Visibility = textInkFlyout ? Visibility.Collapsed : Visibility.Visible;
         if (textInkFlyout)
         {
             changingColor = true;
@@ -95,7 +94,7 @@ public sealed partial class MainWindow
 
     private async void OnInkEyedropperClicked(object sender, RoutedEventArgs args)
     {
-        if (busy || closed) return;
+        if (busy || closed || (!HasStrokeWidth && selectedTool != PreviewTool.Text)) return;
         if (allRecordingWindows.Any(window => window.IsRecording))
         {
             SetStatus("Stop the recording before sampling a color.");
@@ -132,8 +131,27 @@ public sealed partial class MainWindow
         Viewport.InkArgb = EffectiveInk(argb, selectedTool);
         if (selectedTool == PreviewTool.Text) Viewport.FormatText(null, null, argb, null);
         RefreshTextInkChip();
+        RefreshStrokeInkChip(argb);
         UpdateInkStrokePreview();
         RefreshInkToolIcons();
+    }
+
+    private void RefreshStrokeInkChip(uint argb)
+    {
+        if (!HasStrokeWidth) return;
+        var brush = new SolidColorBrush(InkFromArgb(argb));
+        StrokeInkChip.Background = brush;
+        string target = selectedTool switch
+        {
+            PreviewTool.Pen => "Pen",
+            PreviewTool.Highlighter => "Highlighter",
+            _ => "Shape outline"
+        };
+        string label = $"{target} color #{argb & 0xFFFFFF:X6}";
+        AutomationProperties.SetName(ColorButton, label);
+        SetWorkspaceToolTip(ColorButton, label);
+        StrokeEyedropperButton.Label = $"{target} eyedropper";
+        SetWorkspaceToolTip(StrokeEyedropperButton, $"Pick the {target.ToLowerInvariant()} color anywhere on the screen");
     }
 
     private void RefreshTextInkChip()
