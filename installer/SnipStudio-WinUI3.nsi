@@ -2192,6 +2192,13 @@ Section "${APP_NAME} (required)" MainApplication
     ${If} $StablePayloadUpgrade == 1
       !include "${LEGACY_OVERLAP_INCLUDE}"
     ${EndIf}
+    !ifdef STABLE_REFRESH_OVERLAP_INCLUDE
+      ; A published refresh can share its launcher with the installed release.
+      ; Retire only exact predecessor hashes at their original payload paths.
+      ${If} $PreviewRetireReleaseFiles == 1
+        !include "${STABLE_REFRESH_OVERLAP_INCLUDE}"
+      ${EndIf}
+    !endif
   !endif
   ${If} $PreviewRetireReleaseFiles == 1
     !define PREVIEW_RETIRE_EXISTING
