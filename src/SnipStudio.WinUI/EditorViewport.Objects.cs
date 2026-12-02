@@ -136,6 +136,8 @@ public sealed partial class EditorViewport
             ImagePoint endpoint = TranslatePoint(item.Shape!.Endpoints[index], delta);
             drag.Endpoints![index] = new(Math.Clamp(endpoint.X, 0, view.ImageWidth), Math.Clamp(endpoint.Y, 0, view.ImageHeight));
         }
+        else if (item.Text is not null && ObjectTransformGeometry.IsTextWidthGrip(drag.Grip))
+            drag.Frame = ObjectTransformGeometry.ResizeTextWidth(frame, drag.Grip, delta.X, 0, view.ImageWidth);
         else
         {
             drag.Frame = ObjectTransformGeometry.Resize(frame, drag.Grip, delta, ObjectAngle(item),
@@ -150,6 +152,7 @@ public sealed partial class EditorViewport
             ObjectGrip.Move => "Release to move. Esc cancels.",
             ObjectGrip.Rotate => $"Rotation {drag.Angle:0.#}°. Hold Shift to snap. Esc cancels.",
             ObjectGrip.Tail or ObjectGrip.Head => "Release to apply the new endpoint. Esc cancels.",
+            ObjectGrip.Left or ObjectGrip.Right when item.Text is not null => $"Text width {drag.Frame.Width:0.#} px. Esc cancels.",
             _ => $"Size {drag.Frame.Width:0.#} × {drag.Frame.Height:0.#} px. Esc cancels."
         };
         GestureFeedback?.Invoke(this, feedback);
@@ -189,7 +192,8 @@ public sealed partial class EditorViewport
                     result = new(drag.Item, drag.Frame, endpoints, null);
             }
             else if (drag.Grip is >= ObjectGrip.TopLeft and <= ObjectGrip.Left && drag.Frame != ObjectFrame(drag.Item))
-                result = new(drag.Item, drag.Frame, null, null);
+                result = new(drag.Item, drag.Frame, null, null,
+                    TextWidthOnly: drag.Item.Text is not null && ObjectTransformGeometry.IsTextWidthGrip(drag.Grip));
         }
         if (result is not null && SelectionTransformCommitted is not null) pendingObjectTransform = objectDrag;
         CancelGesture();
@@ -206,12 +210,20 @@ public sealed partial class EditorViewport
     }
 
     private bool ShowsObjectHandles => tool == PreviewTool.Select ||
+        (tool == PreviewTool.Text && !IsTextEditing && selectedObject?.Text is not null) ||
         (tool.IsShapeTool() && (selectedObject is { Shape: not null } or { Emoji: not null }));
 
     private IEnumerable<ObjectHandle> ObjectHandlesAt(AnnotationSnapshot item, ImageRectangle frame, float angle,
         IReadOnlyList<ImagePoint>? endpoints)
     {
         ImagePoint center = ObjectTransformGeometry.Center(frame);
+        if (tool == PreviewTool.Text && item.Text is not null)
+        {
+            var handles = ObjectTransformGeometry.TextWidthHandles(frame);
+            yield return new(ObjectGrip.Left, DisplayPoint(handles.Left));
+            yield return new(ObjectGrip.Right, DisplayPoint(handles.Right));
+            yield break;
+        }
         if (tool == PreviewTool.Select && endpoints is { Count: 2 })
         {
             CanvasPoint tail = DisplayPoint(endpoints[0]), head = DisplayPoint(endpoints[1]);
@@ -332,7 +344,12 @@ public sealed partial class EditorViewport
                 DrawLine(ObjectHandles, connector.Stem, connector.Handle, 1, dashed: false);
             }
             double size = rotation ? 16 : 9;
-            var dot = new Ellipse { Width = size, Height = size, Fill = gripBackground, Stroke = objectAccent, StrokeThickness = 1.5 };
+            bool textWidth = item.Text is not null && ObjectTransformGeometry.IsTextWidthGrip(handle.Grip);
+            var dot = textWidth ? new Ellipse { Style = (Style)Resources["TextWidthDotStyle"] } :
+                new Ellipse { Width = size, Height = size, Fill = gripBackground, Stroke = objectAccent, StrokeThickness = 1.5 };
+            if (textWidth)
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dot,
+                    handle.Grip == ObjectGrip.Left ? "Left selected text width handle" : "Right selected text width handle");
             CenterElementOn(ObjectHandles, dot, handle.Position, size);
             if (rotation)
             {
@@ -420,7 +437,11 @@ public sealed partial class EditorViewport
         }
         if (tool == PreviewTool.Text)
         {
-            SetObjectCursor(UpdateTextNavigationHover(pointer) ? InputSystemCursorShape.IBeam : null);
+            bool resize = HitTextWidthGrip(pointer) != ObjectGrip.None ||
+                ObjectTransformGeometry.IsTextWidthGrip(objectDrag?.Grip ?? HitObjectGrip(pointer));
+            if (resize) ClearTextNavigationHover();
+            SetObjectCursor(resize ? InputSystemCursorShape.SizeWestEast :
+                UpdateTextNavigationHover(pointer) ? InputSystemCursorShape.IBeam : null);
             return;
         }
         ObjectGrip grip = objectDrag?.Grip ?? HitObjectGrip(pointer);

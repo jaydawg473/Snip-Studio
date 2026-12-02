@@ -27,7 +27,8 @@ internal sealed record TextEditDraft(int AnnotationIndex, string Text, string Rt
 }
 
 internal sealed record SelectionTransformEventArgs(AnnotationSnapshot Selection, ImageRectangle Frame,
-    IReadOnlyList<ImagePoint>? Endpoints, float? RotationDegrees, ImagePoint? MoveDelta = null);
+    IReadOnlyList<ImagePoint>? Endpoints, float? RotationDegrees, ImagePoint? MoveDelta = null,
+    bool TextWidthOnly = false);
 
 internal sealed class DrawGestureEventArgs(PreviewTool tool, IReadOnlyList<ImagePoint> points,
     uint argb, float width, bool reachedPointLimit = false, bool freehand = false, bool isDrag = false,
@@ -64,6 +65,7 @@ public sealed partial class EditorViewport : UserControl
     private IReadOnlyList<OcrBounds> recognizedBands = [];
     private IReadOnlyList<OcrBounds>? dragRecognizedBands;
     private OcrBounds? recognizedDraftMask;
+    private OcrBounds? recognizedDraftWidthLimits;
     private uint? textSourceBackground;
     private uint? activeTextArgb;
     private bool? activeTextBold;
@@ -161,11 +163,15 @@ public sealed partial class EditorViewport : UserControl
         UpdateRecognizedBands();
     }
 
-    internal void BeginTextEdit(TextEditDraft draft, OcrLineEditSnapshot? sourceLine = null, OcrLineSnapshot? sourceGeometry = null)
+    internal void BeginTextEdit(TextEditDraft draft, OcrLineEditSnapshot? sourceLine, OcrLineSnapshot? sourceGeometry,
+        AnnotationSnapshot? existingNote, Func<AnnotationSnapshot, CancellationToken, Task<TextNoteEditBackdrop?>> prepareBackdrop)
     {
         CancelGesture();
+        ClearTextNoteBackdrop();
+        if (sourceLine is { InitialEditorWidth: > 0 }) draft = draft with { LayoutWidth = sourceLine.InitialEditorWidth };
         textDraft = initialTextDraft = draft;
         recognizedDraftMask = sourceLine?.Mask;
+        recognizedDraftWidthLimits = sourceLine?.EditorWidthLimits;
         textSourceBackground = sourceLine?.BackgroundArgb;
         ConfigureSourceTextSelection(sourceGeometry, draft.Text);
         if (sourceLine is not null)
@@ -185,6 +191,7 @@ public sealed partial class EditorViewport : UserControl
             TextEditorFrame.Width = InlineEditor.Width + 2;
             InlineEditor.Height = draft.MinimumHeight > 0 ? draft.MinimumHeight : double.NaN;
             InlineEditor.MinHeight = draft.MinimumHeight > 0 ? 0 : draft.FontSize * 1.5;
+            if (existingNote is not null) BeginTextNoteBackdrop(existingNote, prepareBackdrop);
             TextLayer.Visibility = Visibility.Visible;
             UpdateScene();
         }
@@ -200,6 +207,7 @@ public sealed partial class EditorViewport : UserControl
         InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out string rtf);
         if (MatchesInitialText(plain, rtf)) return initialTextDraft with
         {
+            Location = textDraft.Location,
             LayoutWidth = textDraft.LayoutWidth,
             ReplacementBackground = textDraft.ReplacementBackground
         };
@@ -255,12 +263,16 @@ public sealed partial class EditorViewport : UserControl
 
     internal void EndTextEdit()
     {
+        if (textWidthDrag is not null) CancelGesture();
+        ClearTextNoteBackdrop();
         textDraft = initialTextDraft = null;
         textSourceBackground = null;
         initialNativeText = initialNativeRtf = "";
         recognizedDraftMask = null;
+        recognizedDraftWidthLimits = null;
         ClearSourceTextSelection();
         RecognizedDraftMask.Visibility = Visibility.Collapsed;
+        TextEditOutline.Visibility = TextLeftWidthGrip.Visibility = TextRightWidthGrip.Visibility = Visibility.Collapsed;
         TextLayer.Visibility = Visibility.Collapsed;
         InlineEditor.Document.SetText(TextSetOptions.None, "");
         TextDraftWithinLimit = true;
@@ -314,7 +326,8 @@ public sealed partial class EditorViewport : UserControl
         if (recognizedDraftMask is not null)
         {
             InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out string rtf);
-            ShowOriginalSourceText(MatchesInitialText(text, rtf) && textDraft.LayoutWidth == initialTextDraft?.LayoutWidth &&
+            ShowOriginalSourceText(MatchesInitialText(text, rtf) && textDraft.Location == initialTextDraft?.Location &&
+                textDraft.LayoutWidth == initialTextDraft?.LayoutWidth &&
                 textDraft.ReplacementBackground == initialTextDraft?.ReplacementBackground);
         }
         DraftChanged?.Invoke(this, EventArgs.Empty);
@@ -337,7 +350,16 @@ public sealed partial class EditorViewport : UserControl
 
     private void OnInlineKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key == VirtualKey.Escape) { args.Handled = true; TextCancelRequested?.Invoke(this, EventArgs.Empty); }
+        if (args.Key == VirtualKey.Escape)
+        {
+            args.Handled = true;
+            if (textWidthDrag is not null)
+            {
+                CancelGesture();
+                GestureFeedback?.Invoke(this, "Text width restored.");
+            }
+            else TextCancelRequested?.Invoke(this, EventArgs.Empty);
+        }
         else if (args.Key == VirtualKey.Enter && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
         { args.Handled = true; TextApplyRequested?.Invoke(this, EventArgs.Empty); }
     }
@@ -397,6 +419,7 @@ public sealed partial class EditorViewport : UserControl
 
     internal void CancelGesture()
     {
+        RestoreTextWidthBeforeDrag();
         bool transformed = objectDrag is not null;
         bool cropReverted = RevertCropDrag();
         bool hadRecognizedPreview = dragRecognizedBands is not null;
@@ -445,6 +468,7 @@ public sealed partial class EditorViewport : UserControl
     {
         pendingObjectTransform = null;
         CancelGesture();
+        ClearTextNoteBackdrop();
         EndTextActionsGlow();
         SetObjectCursor(null);
         if (observedRoot is not null) observedRoot.Changed -= OnXamlRootChanged;
@@ -497,6 +521,7 @@ public sealed partial class EditorViewport : UserControl
             Picture.Width = view.DisplayWidth;
             Picture.Height = view.DisplayHeight;
             PositionAnnotationDragPreview();
+            PositionTextNoteBackdrop();
             DrawObjectSelection();
             DrawCropFrame();
             PositionRecognizedTextHighlights();
@@ -510,6 +535,7 @@ public sealed partial class EditorViewport : UserControl
                 Canvas.SetTop(TextEditorFrame, location.Y - view.Scale);
                 TextEditorFrame.RenderTransform = new ScaleTransform { ScaleX = view.Scale, ScaleY = view.Scale };
             }
+            PositionTextWidthGrip();
         }
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -556,6 +582,8 @@ public sealed partial class EditorViewport : UserControl
         CanvasPoint position = new(current.Position.X, current.Position.Y);
         if (!middle && IsTextEditing)
         {
+            if (textNoteBackdropPending) { args.Handled = true; return; }
+            if (TryBeginTextWidthDrag(position, args)) return;
             if (TryBeginSourceSelection(position, args)) return;
             if (!view.Contains(position))
             {
@@ -686,6 +714,8 @@ public sealed partial class EditorViewport : UserControl
             previousPan = position;
             UpdateScene();
         }
+        else if (textWidthDrag is not null)
+            AdvanceTextWidthDrag(position);
         else if (objectDrag is not null || tool == PreviewTool.Select)
             AdvanceObjectDrag(position, (args.KeyModifiers & VirtualKeyModifiers.Shift) != 0);
         else if (tool == PreviewTool.Crop)
@@ -825,6 +855,19 @@ public sealed partial class EditorViewport : UserControl
             return;
         }
         if (!gestureActive || args.Pointer.PointerId != pointerId) return;
+        if (textWidthDrag is not null)
+        {
+            Point point = args.GetCurrentPoint(Host).Position;
+            var position = new CanvasPoint(point.X, point.Y);
+            AdvanceTextWidthDrag(position);
+            bool resized = gestureDragged;
+            textWidthDrag = null;
+            CancelGesture();
+            UpdateObjectCursor(position);
+            if (resized) GestureFeedback?.Invoke(this, "Choose Done to keep the text width.");
+            args.Handled = true;
+            return;
+        }
         if (!panning && tool == PreviewTool.Crop)
         {
             var point = args.GetCurrentPoint(Host);

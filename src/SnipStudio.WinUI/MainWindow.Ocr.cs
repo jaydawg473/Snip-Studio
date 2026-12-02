@@ -7,6 +7,7 @@ namespace SnipStudio.WinUI;
 public sealed partial class MainWindow
 {
     private OcrSnapshot? ocrSnapshot;
+    private OcrSnapshot? ocrRowNavigationSnapshot;
     private OcrSelectionSnapshot? ocrSelection;
     private OcrLineEditSnapshot? ocrLineDraft;
     private bool ocrTextNavigation;
@@ -65,7 +66,11 @@ public sealed partial class MainWindow
             if (current is not null) return current;
             ClearOcrSelection();
             OcrSnapshot result = await session.RecognizeTextAsync(ActionToken);
-            if (result.Available && session.IsOcrSnapshotCurrent(result)) ocrSnapshot = result;
+            if (result.Available && session.IsOcrSnapshotCurrent(result))
+            {
+                ocrSnapshot = result;
+                ocrRowNavigationSnapshot = null;
+            }
             if (!result.Available || string.IsNullOrWhiteSpace(result.Text))
                 throw new InvalidOperationException(result.Message.Length == 0 ? "No text was detected. Try a closer, sharper snip." : result.Message);
             UpdateOcrCommands();
@@ -146,7 +151,7 @@ public sealed partial class MainWindow
             edit.Argb, edit.FontSize, edit.LayoutWidth, 0), edit, source.Lines[lineIndex]);
         if (caretPoint is not ImagePoint point || !Viewport.PlaceSourceTextCaret(point))
             Viewport.SelectInlineText(selectionStart, selectionLength);
-        SetStatus("Edit this line. Choose Done or press Ctrl+Enter to keep it. Escape cancels.");
+        SetStatus("Drag either side handle to resize. Choose Done or press Ctrl+Enter to keep the edit. Escape cancels.");
         return true;
     }
 
@@ -245,8 +250,11 @@ public sealed partial class MainWindow
 
     private async Task<bool> TryNavigateRecognizedTextAsync(ImagePoint point)
     {
-        if (FindTextNavigationLine(point, Viewport.TextNavigationTolerance) is not { } line) return false;
-        OcrSnapshot? source = CurrentRecognition();
+        if (!ocrTextNavigation) return false;
+        OcrSnapshot? source = CurrentNavigationRecognition();
+        if ((source ?? ocrSnapshot) is not { } navigation ||
+            session.FindRecognizedLineForNavigation(navigation, point, Viewport.TextNavigationTolerance) is not { } line)
+            return false;
         if (source is null)
         {
             SetStatus("Refreshing recognized text…");
@@ -265,8 +273,12 @@ public sealed partial class MainWindow
         return true;
     }
 
+    private OcrSnapshot? CurrentNavigationRecognition() => CurrentRecognition() ??
+        (ocrRowNavigationSnapshot is { } navigation && session.IsOcrSnapshotCurrent(navigation) ? navigation : null);
+
     private OcrLineSnapshot? FindTextNavigationLine(ImagePoint point, double padding) =>
-        ocrTextNavigation && ocrSnapshot is { } snapshot ? session.FindRecognizedLineForNavigation(snapshot, point, padding) : null;
+        ocrTextNavigation && (CurrentNavigationRecognition() ?? ocrSnapshot) is { } snapshot
+            ? session.FindRecognizedLineForNavigation(snapshot, point, padding) : null;
 
     private OcrBounds? ProbeTextNavigation(ImagePoint point, double padding)
     {

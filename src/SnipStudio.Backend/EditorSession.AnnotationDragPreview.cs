@@ -13,8 +13,48 @@ namespace SnipStudio.WinUI.Backend
     public sealed record AnnotationDragPreview(byte[] BelowPng, byte[] ObjectPng, byte[]? AbovePng,
         ImageRectangle ObjectFrame);
 
+    /// <summary>The original text-note area with every layer except that note rendered in its existing order.</summary>
+    public sealed record TextNoteEditBackdrop(byte[] PngBytes, ImageRectangle Region, long Revision);
+
     public sealed partial class EditorSession
     {
+        public Task<TextNoteEditBackdrop?> RenderTextNoteEditBackdropAsync(AnnotationSnapshot selection, CancellationToken cancellationToken)
+        {
+            VerifyAccess();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsAnnotationCurrent(selection) || selection.Text is not { } note) return Task.FromResult<TextNoteEditBackdrop?>(null);
+
+            ImageRectangle ink = note.InkBounds;
+            int left = (int)Math.Clamp(Math.Floor(ink.Left) - 2, 0, ImageWidth);
+            int top = (int)Math.Clamp(Math.Floor(ink.Top) - 2, 0, ImageHeight);
+            int right = (int)Math.Clamp(Math.Ceiling(ink.Right) + 2, left, ImageWidth);
+            int bottom = (int)Math.Clamp(Math.Ceiling(ink.Bottom) + 2, top, ImageHeight);
+            var region = new ImageRectangle(left, top, right - left, bottom - top);
+            if (ink.IsEmpty || region.IsEmpty)
+                return Task.FromResult<TextNoteEditBackdrop?>(new([], default, selection.Revision));
+
+            Bitmap backdrop = document.RenderTextNoteEditBackdrop(selection.Index, Rectangle.FromLTRB(left, top, right, bottom));
+            try
+            {
+                return Task.Run<TextNoteEditBackdrop?>(() =>
+                {
+                    using (backdrop)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        using var stream = new MemoryStream();
+                        backdrop.Save(stream, ImageFormat.Png);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return new TextNoteEditBackdrop(stream.ToArray(), region, selection.Revision);
+                    }
+                });
+            }
+            catch
+            {
+                backdrop.Dispose();
+                throw;
+            }
+        }
+
         public Task<AnnotationDragPreview?> RenderAnnotationDragPreviewAsync(AnnotationSnapshot selection,
             CancellationToken cancellationToken)
         {
@@ -60,6 +100,23 @@ namespace SnipStudio
     {
         private const int DragLayerPixelLimit = 1920 * 1080;
         private const int DragLayerDimensionLimit = 4096;
+
+        internal Bitmap RenderTextNoteEditBackdrop(int index, Rectangle area)
+        {
+            Bitmap backdrop = CopyBaseRegion(area);
+            try
+            {
+                using var graphics = Graphics.FromImage(backdrop);
+                graphics.TranslateTransform(-area.X, -area.Y);
+                DrawAnnotations(graphics, -1, PointF.Empty, index);
+                return backdrop;
+            }
+            catch
+            {
+                backdrop.Dispose();
+                throw;
+            }
+        }
 
         internal sealed record AnnotationDragLayers(Bitmap Below, Bitmap Selected, Bitmap? Above,
             WinUI.Backend.ImageRectangle Frame) : IDisposable

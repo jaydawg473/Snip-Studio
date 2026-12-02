@@ -146,6 +146,6 @@ public sealed partial class EditorViewport
         if (annotationDragLayer is null) return;
         annotationDragLayer.Visibility = Visibility.Collapsed;
         annotationDragBelow!.Source = annotationDragItem!.Source = annotationDragAbove!.Source = null;
-        Picture.Opacity = 1;
+        Picture.Opacity = HasTextNoteBackdrop ? 0 : 1;
     }
 }

@@ -134,6 +134,8 @@ internal static partial class Program
         CheckTerminalOcrPromptRecovery();
         CheckTerminalOcrSideLabels();
         CheckSparseOcrColumnRecovery();
+        await CheckOcrTextResizeAsync();
+        await CheckOcrNavigationAfterLineEditAsync();
         CheckCorroboratedInteriorOcrRecovery();
         CheckGraphicAdjacentOcrRecovery();
         await CheckCorroboratedOcrTimestampRecoveryAsync();

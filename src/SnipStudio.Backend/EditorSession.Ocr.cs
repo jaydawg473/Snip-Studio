@@ -337,8 +337,9 @@ public sealed partial class EditorSession
         try
         {
             NativeFamily? family = await EstimateOcrFamilyAsync(source, token);
-            var (foreground, background, style, layout) = await MatchOcrLineStyleAsync(source, lineIndex, mask, family, token);
-            float width = Math.Min(MaximumImageDimension, layout.Width);
+            var (foreground, background, style, layout) = await MatchOcrLineStyleAsync(source, lineIndex, mask, family, token,
+                allowLeftExtension: true);
+            float width = Math.Min(MaximumImageDimension, layout.Right - mask.Left);
             var fitted = PrepareOcrReplacement(line.Text, line.Bounds, mask, layout, foreground, background, style, false, token);
             float fontSize = fitted?.FontSize ?? Math.Clamp(style.FontSizePixels, 1, 1024);
             string rtf = fitted?.Rtf ??
@@ -359,8 +360,14 @@ public sealed partial class EditorSession
                 anchor = new PointF(RoundSourcePixel(line.Bounds.Left), RoundSourcePixel(line.Bounds.Top));
                 location = new PointF(anchor.X - ink.Left, anchor.Y - ink.Top);
             }
+            float initialWidth = Math.Min(width, MathF.Max(1, layout.Right - location.X));
+            float naturalWidth = MathF.Min(initialWidth, MathF.Ceiling(line.Bounds.Right - location.X) + 6);
+            if (naturalWidth > 0 && naturalWidth < initialWidth &&
+                TryAlignOcrInk(anchor, layout, global::SnipStudio.RichTextLayout.Measure(rtf, naturalWidth).InkBounds, out PointF compact) &&
+                compact == location)
+                initialWidth = naturalWidth;
             return new OcrLineEditSnapshot(source, -1, line.Text, rtf, style.FontFamily, (TextFontStyle)style.Style,
-                location, foreground, fontSize, width, 0, new RectangleF(anchor, line.Bounds.Size), mask, layout, background);
+                location, foreground, fontSize, width, 0, new RectangleF(anchor, line.Bounds.Size), mask, layout, background, initialWidth);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -375,31 +382,42 @@ public sealed partial class EditorSession
 
     /// <summary>Commits a source draft with an optional protected width and replacement fill.</summary>
     public int ApplyRecognizedLineEdit(OcrLineEditSnapshot draft, string text, string rtf, uint argb,
-        float fontSize, float? layoutWidth, uint? replacementBackground)
+        float fontSize, float? layoutWidth, uint? replacementBackground) =>
+        ApplyRecognizedLineEdit(draft, text, rtf, argb, fontSize, layoutWidth, replacementBackground, null);
+
+    /// <summary>Applies horizontal editor geometry within the blank space verified around the source line.</summary>
+    public int ApplyRecognizedLineEdit(OcrLineEditSnapshot draft, string text, string rtf, uint argb,
+        float fontSize, float? layoutWidth, uint? replacementBackground, ImagePoint? editorLocation)
     {
         VerifyCanMutate();
         ArgumentNullException.ThrowIfNull(draft);
         RequireCurrentOcr(draft.Source);
         float width = layoutWidth ?? draft.LayoutWidth;
+        ImagePoint position = editorLocation ?? draft.Location;
         uint background = replacementBackground ?? draft.BackgroundArgb;
         ValidateText(text, fontSize, width, draft.MinimumHeight, rtf);
         if (string.IsNullOrWhiteSpace(text))
             throw new ArgumentException("Enter text to keep this edit. To remove source words, cancel and use Delete selection.", nameof(text));
         if (replacementBackground.HasValue && (draft.ExistingAnnotationIndex >= 0 || (background >> 24) != 255))
             throw new ArgumentException("Choose an opaque replacement fill for a source image line.", nameof(replacementBackground));
-        if (draft.ExistingAnnotationIndex < 0 && (width <= 0 || width > draft.LayoutWidth))
+        RectangleF layout = draft.ProtectedLayout;
+        if (draft.ExistingAnnotationIndex < 0 && (width <= 0 || width > (editorLocation.HasValue ? layout.Width : draft.LayoutWidth) ||
+            (editorLocation.HasValue && (!double.IsFinite(position.X) || position.Y != draft.Location.Y ||
+            position.X < Math.Min(layout.Left, draft.Location.X) ||
+            position.X + width > Math.Max(layout.Right, draft.Location.X + draft.InitialEditorWidth) + .001))))
             throw new ArgumentOutOfRangeException(nameof(layoutWidth), "Keep the text box within the protected source line.");
         if (string.Equals(text, draft.Text, StringComparison.Ordinal) && string.Equals(rtf, draft.Rtf, StringComparison.Ordinal) &&
-            argb == draft.Argb && fontSize == draft.FontSize && width == draft.LayoutWidth && background == draft.BackgroundArgb)
+            argb == draft.Argb && fontSize == draft.FontSize && position == draft.Location &&
+            width == (editorLocation.HasValue ? draft.InitialEditorWidth : draft.LayoutWidth) && background == draft.BackgroundArgb)
             return -1;
         if (draft.ExistingAnnotationIndex >= 0)
-            return UpdateText(draft.ExistingAnnotationIndex, text, argb, fontSize, width, rtf, draft.MinimumHeight)
+            return UpdateText(draft.ExistingAnnotationIndex, text, argb, fontSize, width, rtf, draft.MinimumHeight, editorLocation)
                 ? draft.ExistingAnnotationIndex : -1;
 
         ArgumentException.ThrowIfNullOrWhiteSpace(rtf);
         RectangleF ink = global::SnipStudio.RichTextLayout.Measure(rtf, width).InkBounds;
-        RectangleF layout = draft.ProtectedLayout;
-        if (!TryAlignOcrInk(draft.SourceInk.Location, layout, ink, out PointF location))
+        PointF anchor = new((float)(draft.SourceInk.X + position.X - draft.Location.X), draft.SourceInk.Y);
+        if (!TryAlignOcrInk(anchor, layout, ink, out PointF location))
             throw new InvalidOperationException("The edit needs more room than this source line has. Shorten the text or reduce its font size.");
         var replacement = new global::SnipStudio.RecognizedTextReplacement(draft.SourceMask, location, text, rtf,
             FromArgb(argb), FromArgb(background), fontSize, width, layout, ink);
@@ -600,7 +618,7 @@ public sealed partial class EditorSession
 
     private async Task<(Color Foreground, Color Background, NativeStyle Style, RectangleF Layout)> MatchOcrLineStyleAsync(
         OcrSnapshot snapshot, int index, Rectangle mask, NativeFamily? family, CancellationToken token,
-        OcrReviewLine? segment = null, OcrSelectionSnapshot? selection = null)
+        OcrReviewLine? segment = null, OcrSelectionSnapshot? selection = null, bool allowLeftExtension = false)
     {
         token.ThrowIfCancellationRequested();
         RequireCurrentOcr(snapshot);
@@ -615,9 +633,10 @@ public sealed partial class EditorSession
             source, local, sourceText, foreground, background, token, family), CancellationToken.None);
         token.ThrowIfCancellationRequested();
         RequireCurrentOcr(snapshot);
-        // RichEdit refinement stays on the editor's STA after the background match.
-        style = global::SnipStudio.SourceTextMatcher.RefineSizeOnUi(source, local, sourceText, foreground, background, style, token);
-        RectangleF layout = VerifiedOcrLayout(snapshot, index, mask, background, token, selection);
+        style = await RefineSourceStyleAsync(source, local, sourceText, foreground, background, style, token);
+        token.ThrowIfCancellationRequested();
+        RequireCurrentOcr(snapshot);
+        RectangleF layout = VerifiedOcrLayout(snapshot, index, mask, background, token, selection, allowLeftExtension);
         return (foreground, background, style, layout);
     }
 
@@ -926,30 +945,59 @@ public sealed partial class EditorSession
     }
 
     private RectangleF VerifiedOcrLayout(OcrSnapshot snapshot, int sourceIndex, Rectangle mask, Color background, CancellationToken token,
-        OcrSelectionSnapshot? selection = null)
+        OcrSelectionSnapshot? selection = null, bool allowLeftExtension = false)
     {
         // Extra horizontal room is allowed only where the original pixels are
         // exactly the sampled background. This prevents a long filename from
         // painting over the neighboring date/type column or an annotation.
-        int right = Math.Min(document.ImageSize.Width, mask.Right + (2 * 1024 * 1024) / mask.Height);
+        int maximumColumns = (2 * 1024 * 1024) / mask.Height;
+        int left = allowLeftExtension ? Math.Max(0, mask.Left - maximumColumns) : mask.Left;
+        int right = Math.Min(document.ImageSize.Width, mask.Right + maximumColumns);
         NativeLine line = snapshot.NativeResult.Lines[sourceIndex];
         foreach (RectangleF graphic in snapshot.NativeResult.ProtectedGraphics)
-            right = LimitOcrRight(graphic, mask, right);
+            LimitExtension(graphic);
         foreach (NativeLine other in snapshot.NativeResult.Lines)
         {
             if (ReferenceEquals(other, line)) continue;
-            right = LimitOcrRight(other.Bounds, mask, right);
-            right = LimitOcrRight(other.ExcludedGraphicBounds, mask, right);
+            LimitExtension(other.Bounds);
+            LimitExtension(other.ExcludedGraphicBounds);
         }
         if (selection != null)
             for (int wordIndex = 0; wordIndex < line.Words.Count; wordIndex++)
                 if (!selection.IncludesWord(sourceIndex, wordIndex) && ValidOcrBounds(line.Words[wordIndex].Bounds))
-                    right = LimitOcrRight(line.Words[wordIndex].Bounds, mask, right);
+                    LimitExtension(line.Words[wordIndex].Bounds);
         for (int index = 0; index < document.AnnotationCount; index++)
-            right = LimitOcrRight(document.GetAnnotationBounds(index), mask, right);
-        if (!line.RecognitionClipBounds.IsEmpty) right = Math.Min(right, (int)Math.Floor(line.RecognitionClipBounds.Right));
-        if (right <= mask.Right) return mask;
-        Rectangle scan = Rectangle.FromLTRB(mask.Right, mask.Top, right, mask.Bottom);
+            LimitExtension(document.GetAnnotationBounds(index));
+        if (!line.RecognitionClipBounds.IsEmpty)
+        {
+            left = Math.Min(mask.Left, Math.Max(left, (int)Math.Ceiling(line.RecognitionClipBounds.Left)));
+            right = Math.Max(mask.Right, Math.Min(right, (int)Math.Floor(line.RecognitionClipBounds.Right)));
+        }
+        if (left < mask.Left)
+        {
+            var scan = Rectangle.FromLTRB(left, mask.Top, mask.Left, mask.Bottom);
+            int blank = CountBlankOcrColumns(scan, background, fromRight: true, token);
+            left = Math.Min(mask.Left, mask.Left - blank + (blank < scan.Width || left > 0 ? 1 : 0));
+        }
+        if (right > mask.Right)
+        {
+            var scan = Rectangle.FromLTRB(mask.Right, mask.Top, right, mask.Bottom);
+            int blank = CountBlankOcrColumns(scan, background, fromRight: false, token);
+            right = Math.Max(mask.Right, mask.Right + blank - (blank < scan.Width || right < document.ImageSize.Width ? 1 : 0));
+        }
+        return RectangleF.FromLTRB(left, mask.Top, right, mask.Bottom);
+
+        void LimitExtension(RectangleF obstacle)
+        {
+            right = LimitOcrRight(obstacle, mask, right);
+            if (allowLeftExtension && !obstacle.IsEmpty && obstacle.Bottom > mask.Top && obstacle.Top < mask.Bottom &&
+                obstacle.Left < mask.Left && obstacle.Right > left)
+                left = Math.Max(left, Math.Min(mask.Left, (int)Math.Ceiling(obstacle.Right) + 2));
+        }
+    }
+
+    private int CountBlankOcrColumns(Rectangle scan, Color background, bool fromRight, CancellationToken token)
+    {
         using Bitmap pixels = document.CopyBaseRegion(scan);
         BitmapData data = pixels.LockBits(new Rectangle(Point.Empty, pixels.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
@@ -961,17 +1009,17 @@ public sealed partial class EditorSession
                 rows[y] = new byte[checked(pixels.Width * 4)];
                 Marshal.Copy(IntPtr.Add(data.Scan0, checked(y * data.Stride)), rows[y], 0, rows[y].Length);
             }
-            for (int x = 0; x < pixels.Width; x++)
+            for (int offset = 0; offset < pixels.Width; offset++)
             {
-                if ((x & 31) == 0) token.ThrowIfCancellationRequested();
-                int at = x * 4;
+                if ((offset & 31) == 0) token.ThrowIfCancellationRequested();
+                int at = (fromRight ? pixels.Width - 1 - offset : offset) * 4;
                 foreach (byte[] row in rows)
                     if (row[at] != background.B || row[at + 1] != background.G || row[at + 2] != background.R || row[at + 3] != 255)
-                        return RectangleF.FromLTRB(mask.Left, mask.Top, Math.Max(mask.Right, mask.Right + x - 1), mask.Bottom);
+                        return offset;
             }
         }
         finally { pixels.UnlockBits(data); }
-        return RectangleF.FromLTRB(mask.Left, mask.Top, Math.Max(mask.Right, right < document.ImageSize.Width ? right - 1 : right), mask.Bottom);
+        return scan.Width;
     }
 
     private static int LimitOcrRight(RectangleF obstacle, Rectangle mask, int right)

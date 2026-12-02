@@ -281,6 +281,9 @@ public sealed partial class MainWindow
                 else if (args.Endpoints is { Count: 2 } endpoints)
                     changed = session.UpdateShapeEndpoints(args.Selection, endpoints[0], endpoints[1]);
                 else if (args.RotationDegrees is float angle) changed = session.RotateAnnotation(args.Selection, angle);
+                else if (args.TextWidthOnly && args.Selection.Text is { } text)
+                    changed = session.UpdateText(args.Selection.Index, text.Text, text.Argb, text.FontSize,
+                        (float)args.Frame.Width, text.Rtf, text.MinimumHeight, new ImagePoint(args.Frame.X, args.Frame.Y));
                 else changed = session.UpdateAnnotationProperties(args.Selection, args.Frame);
                 if (!changed) return false;
                 selectedAnnotationIndex = args.Selection.Index;
@@ -297,7 +300,7 @@ public sealed partial class MainWindow
             if (!closed)
             {
                 Viewport.ClearObjectTransformPreview();
-                if (canvasHadFocus && (selectedTool == PreviewTool.Select || selectedTool.IsShapeTool()) && !busy)
+                if (canvasHadFocus && (selectedTool is PreviewTool.Select or PreviewTool.Text || selectedTool.IsShapeTool()) && !busy)
                     Viewport.Focus(FocusState.Programmatic);
             }
         }
@@ -309,7 +312,7 @@ public sealed partial class MainWindow
         ClearOcrSelection();
         SetTool(PreviewTool.Text, whileBusy: true);
         BeginTextDraft(text.Location, text.Location, annotation);
-        SetStatus("Editing the existing text. Choose Done or press Ctrl+Enter to keep it.");
+        SetStatus("Drag either side handle to change text width. Choose Done or press Ctrl+Enter to keep it.");
         return true;
     }
 
@@ -366,7 +369,8 @@ public sealed partial class MainWindow
         }
         finally { changingTextFormat = false; }
         Viewport.SetSelection(null);
-        Viewport.BeginTextEdit(draft, recognizedLine, sourceGeometry);
+        AnnotationSnapshot? existingNote = draft.AnnotationIndex >= 0 ? session.GetAnnotation(draft.AnnotationIndex) : null;
+        Viewport.BeginTextEdit(draft, recognizedLine, sourceGeometry, existingNote, session.RenderTextNoteEditBackdropAsync);
         contextDismissed = false;
         UpdateToolContext();
         UpdateTextDraftCommands();
@@ -399,10 +403,11 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("Text is longer than 16,000 native characters. Your draft is kept. Shorten it or split it into text objects before applying.");
         if (ocrLineDraft is OcrLineEditSnapshot recognizedLine)
             selectedAnnotationIndex = session.ApplyRecognizedLineEdit(recognizedLine, draft.Text, draft.Rtf, draft.Argb,
-                draft.FontSize, draft.LayoutWidth, draft.ReplacementBackground);
+                draft.FontSize, draft.LayoutWidth, draft.ReplacementBackground, draft.Location);
         else if (draft.AnnotationIndex >= 0)
         {
-            session.UpdateText(draft.AnnotationIndex, draft.Text, draft.Argb, draft.FontSize, draft.LayoutWidth, draft.Rtf, draft.MinimumHeight);
+            session.UpdateText(draft.AnnotationIndex, draft.Text, draft.Argb, draft.FontSize, draft.LayoutWidth,
+                draft.Rtf, draft.MinimumHeight, draft.Location);
             if (draft.Text.Length == 0) selectedAnnotationIndex = -1;
         }
         else if (draft.Text.Length > 0)

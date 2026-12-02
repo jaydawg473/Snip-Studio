@@ -23,6 +23,7 @@ Unicode true
   !define APP_STARTUP_VALUE "Snip Studio - Automation Forge"
   !define STABLE_PREVIOUS_WINUI_APP_SHA256 "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"
   !define STABLE_PREVIOUS_WINUI_071_APP_SHA256 "546DD80132EB0D291813DA96AD2C78B205334DC41C9FE9B7BBE156620446DC51"
+  !define STABLE_PREVIOUS_WINUI_072_APP_SHA256 "25D22E5387891A11E2F5D7F6D31EEE5FDD96D6A6F190A717ED9251F50B4DECF6"
   !define PREVIEW_EXIT_MESSAGE "AutomationForge.SnipStudio.RequestInstallerExit.v1"
   !define PREVIEW_DEPLOYMENT_MUTEX "Global\AutomationForge.SnipStudio.Deployment.v1"
   !define PREVIEW_TRANSACTION_FOLDER ".SnipStudio-transaction"
@@ -499,6 +500,7 @@ Function VerifyOwnedPreviewLauncher
   StrCmp $5 "${APP_SHA256}" destination_owner_verified
   !ifdef SNIP_STUDIO_STABLE
     StrCmp $5 "${STABLE_PREVIOUS_WINUI_071_APP_SHA256}" destination_owner_verified_upgrade
+    StrCmp $5 "${STABLE_PREVIOUS_WINUI_072_APP_SHA256}" destination_owner_verified_upgrade
     StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_upgrade
     StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy
     StrCmp $5 "370991B1BEE29F8B3AAC29C95323438AD9B8BEA94B3859C008FE3AD38AF8CD5C" destination_owner_verified_legacy ; stable 0.6.23
@@ -2180,7 +2182,7 @@ Section "${APP_NAME} (required)" MainApplication
   !ifdef SNIP_STUDIO_STABLE
     ${If} $StablePayloadUpgrade == 1
       Push "${APP_EXE}"
-      Push "${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|370991B1BEE29F8B3AAC29C95323438AD9B8BEA94B3859C008FE3AD38AF8CD5C|291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E|${STABLE_PREVIOUS_WINUI_071_APP_SHA256}"
+      Push "${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|370991B1BEE29F8B3AAC29C95323438AD9B8BEA94B3859C008FE3AD38AF8CD5C|291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E|${STABLE_PREVIOUS_WINUI_071_APP_SHA256}|${STABLE_PREVIOUS_WINUI_072_APP_SHA256}"
       Call RetirePreviewInstalledFile
     ${EndIf}
   !endif
@@ -2193,7 +2195,7 @@ Section "${APP_NAME} (required)" MainApplication
       !include "${LEGACY_OVERLAP_INCLUDE}"
     ${EndIf}
     !ifdef STABLE_REFRESH_OVERLAP_INCLUDE
-      ; A published refresh can share its launcher with the installed release.
+      ; The public predecessor can have a different launcher or share this one.
       ; Retire only exact predecessor hashes at their original payload paths.
       ${If} $PreviewRetireReleaseFiles == 1
         !include "${STABLE_REFRESH_OVERLAP_INCLUDE}"

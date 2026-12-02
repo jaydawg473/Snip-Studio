@@ -48,6 +48,24 @@ internal static class ObjectTransformGeometry
     internal static ImageRectangle Translate(ImageRectangle frame, ImagePoint delta) =>
         new(frame.X + delta.X, frame.Y + delta.Y, frame.Width, frame.Height);
 
+    internal static bool IsTextWidthGrip(ObjectGrip grip) => grip is ObjectGrip.Left or ObjectGrip.Right;
+
+    internal static (ImagePoint Left, ImagePoint Right) TextWidthHandles(ImageRectangle frame) =>
+        (new(frame.Left, Center(frame).Y), new(frame.Right, Center(frame).Y));
+
+    internal static ImageRectangle ResizeTextWidth(ImageRectangle frame, ObjectGrip edge, double distance, double leftLimit, double rightLimit)
+    {
+        double step = Math.Round(distance, MidpointRounding.AwayFromZero);
+        double minimumWidth = Math.Min(8, frame.Width);
+        double left = edge == ObjectGrip.Left
+            ? Math.Clamp(frame.Left + step, Math.Min(leftLimit, frame.Left), frame.Right - minimumWidth)
+            : frame.Left;
+        double right = edge == ObjectGrip.Right
+            ? Math.Clamp(frame.Right + step, frame.Left + minimumWidth, Math.Max(frame.Right, rightLimit))
+            : frame.Right;
+        return new(left, frame.Y, right - left, frame.Height);
+    }
+
     internal static ImageRectangle Resize(ImageRectangle frame, ObjectGrip grip, ImagePoint delta, double degrees,
         double minWidth = 1, double minHeight = 1)
     {

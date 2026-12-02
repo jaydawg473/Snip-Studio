@@ -22,6 +22,17 @@
                     <SolidColorBrush x:Key="TextActionsGlowBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="ImageSelectionOutlineStyle" TargetType="Rectangle">
+                <Setter Property="Stroke" Value="#FF0078D4" />
+                <Setter Property="StrokeThickness" Value="1.5" />
+            </Style>
+            <Style x:Key="TextWidthDotStyle" TargetType="Ellipse">
+                <Setter Property="Width" Value="9" />
+                <Setter Property="Height" Value="9" />
+                <Setter Property="Stroke" Value="#FF0078D7" />
+                <Setter Property="StrokeThickness" Value="1.5" />
+                <Setter Property="Fill" Value="White" />
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
     <Grid x:Name="Host"
@@ -55,7 +66,7 @@
             <Polygon x:Name="ArrowHeadPreview" Visibility="Collapsed" />
             <Rectangle x:Name="RectanglePreview" Visibility="Collapsed" />
             <Ellipse x:Name="EllipsePreview" Visibility="Collapsed" />
-            <Rectangle x:Name="SelectionFrame" Visibility="Collapsed" Stroke="#FF0078D4" StrokeThickness="1.5" StrokeDashArray="4,2" RenderTransformOrigin="0.5,0.5" />
+            <Rectangle x:Name="SelectionFrame" Visibility="Collapsed" Style="{StaticResource ImageSelectionOutlineStyle}" StrokeDashArray="4,2" RenderTransformOrigin="0.5,0.5" />
             <Canvas x:Name="ObjectOutlinePreview" />
             <Path x:Name="RecognizedTextSpotlight" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" Stretch="None" Fill="#48071026">
                 <Path.RenderTransform>
@@ -78,8 +89,25 @@
             </Grid>
         </Canvas>
         <Canvas x:Name="TextLayer" Visibility="Collapsed">
-            <Border x:Name="TextEditorFrame" BorderBrush="#FF0078D4" BorderThickness="1" Padding="0">
-                <RichEditBox x:Name="InlineEditor" AcceptsReturn="True" TextWrapping="Wrap" Padding="0" BorderThickness="0" MinWidth="0" MinHeight="0" KeyDown="OnInlineKeyDown" TextChanged="OnInlineTextChanged" SelectionChanged="OnInlineSelectionChanged" GotFocus="OnInlineSelectionChanged" LostFocus="OnInlineSelectionChanged" CopyingToClipboard="OnInlineCopyingToClipboard" CuttingToClipboard="OnInlineCuttingToClipboard" />
+            <Border x:Name="TextEditorFrame" BorderBrush="Transparent" BorderThickness="1" Padding="0"
+                    SizeChanged="OnTextEditorFrameSizeChanged">
+                <RichEditBox x:Name="InlineEditor" AcceptsReturn="True" TextWrapping="Wrap" Padding="0" BorderBrush="Transparent" BorderThickness="0" MinWidth="0" MinHeight="0" KeyDown="OnInlineKeyDown" TextChanged="OnInlineTextChanged" SelectionChanged="OnInlineSelectionChanged" GotFocus="OnInlineSelectionChanged" LostFocus="OnInlineSelectionChanged" CopyingToClipboard="OnInlineCopyingToClipboard" CuttingToClipboard="OnInlineCuttingToClipboard">
+                    <RichEditBox.Resources>
+                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                        <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                    </RichEditBox.Resources>
+                </RichEditBox>
+            </Border>
+            <Rectangle x:Name="TextEditOutline" Style="{StaticResource ImageSelectionOutlineStyle}"
+                       StrokeDashArray="4,2" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw" />
+            <Border x:Name="TextLeftWidthGrip" Width="12" Height="18" Visibility="Collapsed"
+                    Background="Transparent" AutomationProperties.Name="Left text width handle">
+                <Ellipse Style="{StaticResource TextWidthDotStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Border x:Name="TextRightWidthGrip" Width="12" Height="18" Visibility="Collapsed"
+                    Background="Transparent" AutomationProperties.Name="Right text width handle">
+                <Ellipse Style="{StaticResource TextWidthDotStyle}" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
         </Canvas>
         <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="4" Margin="12" IsHitTestVisible="False">

@@ -68,6 +68,7 @@ public sealed class OcrSnapshot
     public bool HasUncertainClippedText { get; }
     public bool WasResized { get; }
     public IReadOnlyList<OcrLineSnapshot> Lines { get; }
+    public IReadOnlyList<OcrBounds> ProtectedGraphics { get; }
 
     internal OcrSnapshot(EditorSession owner, object imageIdentity, long revision,
         global::SnipStudio.TextRecognitionResult result)
@@ -118,6 +119,9 @@ public sealed class OcrSnapshot
             native.Lines.Add(line);
         }
         Lines = new ReadOnlyCollection<OcrLineSnapshot>(lines);
+        ProtectedGraphics = Array.AsReadOnly(native.ProtectedGraphics
+            .Concat(native.Lines.Select(line => line.ExcludedGraphicBounds))
+            .Where(bounds => !bounds.IsEmpty).Distinct().Select(FromRectangle).ToArray());
         // Windows can return an aggregate with spaces where its individual
         // OCR lines ended. Copy the same ordered rows the editor displays.
         Text = lines.Count == 0 ? providerText.ReplaceLineEndings("\r\n")
@@ -254,12 +258,14 @@ public sealed class OcrLineEditSnapshot
     public uint BackgroundArgb { get; }
     public float FontSize { get; }
     public float LayoutWidth { get; }
+    public float InitialEditorWidth { get; }
+    public OcrBounds? EditorWidthLimits => ProtectedLayout.IsEmpty ? null : OcrSnapshot.FromRectangle(ProtectedLayout);
     public OcrBounds Mask => OcrSnapshot.FromRectangle(SourceMask);
 
     internal OcrLineEditSnapshot(OcrSnapshot source, int existingAnnotationIndex, string text, string rtf,
         string fontFamily, TextFontStyle fontStyle, PointF location, Color foreground, float fontSize,
         float layoutWidth, float minimumHeight, RectangleF sourceInk = default, Rectangle sourceMask = default,
-        RectangleF protectedLayout = default, Color background = default)
+        RectangleF protectedLayout = default, Color background = default, float initialEditorWidth = 0)
     {
         Source = source;
         ExistingAnnotationIndex = existingAnnotationIndex;
@@ -272,6 +278,7 @@ public sealed class OcrLineEditSnapshot
         BackgroundArgb = unchecked((uint)background.ToArgb());
         FontSize = fontSize;
         LayoutWidth = layoutWidth;
+        InitialEditorWidth = initialEditorWidth > 0 ? initialEditorWidth : layoutWidth;
         MinimumHeight = minimumHeight;
         SourceInk = sourceInk;
         SourceMask = sourceMask;

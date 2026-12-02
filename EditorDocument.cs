@@ -333,11 +333,20 @@ namespace SnipStudio
         {
             RequireImage(); ValidatePositive(fontSize, "fontSize"); ValidateTextWidth(layoutWidth); ValidateTextHeight(minimumHeight);
             TextAnnotation original = GetTextAnnotationObject(index);
+            return original != null && UpdateRichTextAnnotation(index, plain, rtf, color, fontSize, layoutWidth, minimumHeight, original.Location);
+        }
+
+        internal bool UpdateRichTextAnnotation(int index, string plain, string rtf, Color color, float fontSize,
+            float layoutWidth, float minimumHeight, PointF location)
+        {
+            RequireImage(); ValidatePoint(location); ValidatePositive(fontSize, "fontSize"); ValidateTextWidth(layoutWidth); ValidateTextHeight(minimumHeight);
+            TextAnnotation original = GetTextAnnotationObject(index);
             if (original == null) return false;
             if (String.IsNullOrEmpty(plain)) return RemoveAnnotation(index);
             layoutWidth = NormalizeTextWidth(layoutWidth); minimumHeight = NormalizeTextWidth(minimumHeight);
-            TextAnnotation replacement = new TextAnnotation(plain, rtf, original.Location, color, fontSize, layoutWidth, minimumHeight, original.FontFamily, original.FontStyle);
-            if (replacement.Text == original.Text && replacement.Rtf == original.Rtf && replacement.LayoutWidth == original.LayoutWidth && replacement.MinimumHeight == original.MinimumHeight) return false;
+            TextAnnotation replacement = new TextAnnotation(plain, rtf, location, color, fontSize, layoutWidth, minimumHeight, original.FontFamily, original.FontStyle);
+            if (replacement.Text == original.Text && replacement.Rtf == original.Rtf && replacement.Location == original.Location &&
+                replacement.LayoutWidth == original.LayoutWidth && replacement.MinimumHeight == original.MinimumHeight) return false;
             return ReplaceAnnotation(index, replacement);
         }
 
@@ -625,9 +634,9 @@ namespace SnipStudio
                 ValidatePoint(new PointF(layout.Right, layout.Bottom));
                 ValidateTextWidth(layout.Width);
                 ValidateTextHeight(layout.Height);
-                if (layout.Width <= 0 || layout.Height <= 0 || layout.Left < clipped.Left || layout.Top < clipped.Top ||
+                if (layout.Width <= 0 || layout.Height <= 0 || layout.Left < 0 || layout.Top < clipped.Top ||
                     layout.Bottom > clipped.Bottom || layout.Right > ImageSize.Width)
-                    throw new ArgumentException("Translation layout may only extend right within its source image and line band.", "replacements");
+                    throw new ArgumentException("Text layout must stay within its source image and line band.", "replacements");
                 // Construct and validate every immutable annotation first. RTF
                 // failures cannot leave a half-translated document or extra Undo.
                 TextAnnotation annotation = new TextAnnotation(replacement.PlainText, replacement.Rtf, replacement.TextLocation,
@@ -645,7 +654,8 @@ namespace SnipStudio
                 {
                     RectangleF a = ((TextAnnotation)text[first]).InkBounds;
                     RectangleF b = ((TextAnnotation)text[second]).InkBounds;
-                    if ((a.Right > masks[first].Right || b.Right > masks[second].Right) && a.IntersectsWith(b))
+                    if ((a.Left < masks[first].Left || a.Right > masks[first].Right ||
+                         b.Left < masks[second].Left || b.Right > masks[second].Right) && a.IntersectsWith(b))
                         throw new ArgumentException("Expanded translated lines would overlap. Nothing was replaced.", "replacements");
                 }
             if (!Object.ReferenceEquals(expectedImageIdentity, BaseIdentity) || expectedRevision != Revision) return -1;
@@ -688,11 +698,19 @@ namespace SnipStudio
         private void ValidateTranslationExtension(RecognizedTextReplacement replacement, Rectangle mask,
             RectangleF ink, IList<RecognizedTextReplacement> replacements)
         {
-            if (ink.Right <= mask.Right) return;
             // Validate visible extension independently of the canvas planner.
             // One extra blank column protects fractional raster placement.
-            int right = Math.Min(ImageSize.Width, (int)Math.Ceiling(ink.Right) + 1);
-            Rectangle extension = Rectangle.FromLTRB(mask.Right, mask.Top, right, mask.Bottom);
+            if (ink.Left < mask.Left)
+                ValidateBlankTextExtension(replacement, Rectangle.FromLTRB(
+                    Math.Max(0, (int)Math.Floor(ink.Left) - 1), mask.Top, mask.Left, mask.Bottom), ink, replacements);
+            if (ink.Right > mask.Right)
+                ValidateBlankTextExtension(replacement, Rectangle.FromLTRB(mask.Right, mask.Top,
+                    Math.Min(ImageSize.Width, (int)Math.Ceiling(ink.Right) + 1), mask.Bottom), ink, replacements);
+        }
+
+        private void ValidateBlankTextExtension(RecognizedTextReplacement replacement, Rectangle extension,
+            RectangleF ink, IList<RecognizedTextReplacement> replacements)
+        {
             if ((long)extension.Width * extension.Height > 2 * 1024 * 1024)
                 throw new ArgumentException("Translation extension exceeds the checked pixel budget.", "replacements");
             foreach (Annotation existing in Current.Annotations)

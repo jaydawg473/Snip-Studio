@@ -346,17 +346,25 @@ namespace SnipStudio.WinUI.Backend
 
         /// <summary>RTF, when supplied, is authoritative for character styling and must match text exactly.</summary>
         public bool UpdateText(int index, string text, uint argb, float fontSize, float layoutWidth,
-            string? rtf = null, float minimumHeight = 0)
+            string? rtf = null, float minimumHeight = 0) =>
+            UpdateText(index, text, argb, fontSize, layoutWidth, rtf, minimumHeight, null);
+
+        public bool UpdateText(int index, string text, uint argb, float fontSize, float layoutWidth,
+            string? rtf, float minimumHeight, ImagePoint? location)
         {
             VerifyCanMutate();
             RequireImage();
             ValidateText(text, fontSize, layoutWidth, minimumHeight, rtf);
             if (rtf is not null)
-                return document.UpdateRichTextAnnotation(index, text, rtf, FromArgb(argb), fontSize, layoutWidth, minimumHeight);
+                return location is ImagePoint moved
+                    ? document.UpdateRichTextAnnotation(index, text, rtf, FromArgb(argb), fontSize, layoutWidth,
+                        minimumHeight, ToFinitePoint(moved, nameof(location)))
+                    : document.UpdateRichTextAnnotation(index, text, rtf, FromArgb(argb), fontSize, layoutWidth, minimumHeight);
             // Retain original RTF runs when content is unchanged and keep its
             // first source family/style when plain content is edited. Frame
             // height participates in this same commit rather than being lost.
-            return document.UpdateAdapterPlainText(index, text, FromArgb(argb), fontSize, layoutWidth, minimumHeight);
+            PointF? plainLocation = location is ImagePoint target ? ToFinitePoint(target, nameof(location)) : null;
+            return document.UpdateAdapterPlainText(index, text, FromArgb(argb), fontSize, layoutWidth, minimumHeight, plainLocation);
         }
 
         public bool UpdateTextFontSize(int index, float fontSize)
@@ -520,7 +528,8 @@ namespace SnipStudio
     // The adapter uses the same immutable annotation transactions as existing edits.
     public sealed partial class EditorDocument
     {
-        internal bool UpdateAdapterPlainText(int index, string text, Color color, float fontSize, float width, float minimumHeight)
+        internal bool UpdateAdapterPlainText(int index, string text, Color color, float fontSize, float width,
+            float minimumHeight, PointF? location = null)
         {
             RequireImage();
             TextAnnotation original = GetTextAnnotationObject(index);
@@ -534,7 +543,7 @@ namespace SnipStudio
                 if (color.ToArgb() != original.Color.ToArgb()) rtf = RichTextLayout.SetColor(rtf, color);
             }
             else rtf = RichTextLayout.CreatePlainRtf(text, original.FontFamily, fontSize, original.FontStyle, color);
-            return UpdateRichTextAnnotation(index, text, rtf, color, fontSize, width, minimumHeight);
+            return UpdateRichTextAnnotation(index, text, rtf, color, fontSize, width, minimumHeight, location ?? original.Location);
         }
 
         internal bool UpdateAdapterAnnotationProperties(int index, RectangleF frame, ShapeStyle? style, float? rotationDegrees)

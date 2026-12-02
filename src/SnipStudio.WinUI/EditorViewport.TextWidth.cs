@@ -1,0 +1,127 @@
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using SnipStudio.WinUI.Backend;
+
+namespace SnipStudio.WinUI;
+
+public sealed partial class EditorViewport
+{
+    private readonly record struct TextWidthDrag(CanvasPoint Anchor, ObjectGrip Edge, ImageRectangle Frame, float LayoutWidth);
+
+    private TextWidthDrag? textWidthDrag;
+
+    private void OnTextEditorFrameSizeChanged(object sender, SizeChangedEventArgs args) => PositionTextWidthGrip();
+
+    private void PositionTextWidthGrip()
+    {
+        if (TextLeftWidthGrip is null || TextRightWidthGrip is null || TextEditOutline is null) return;
+        if (tool != PreviewTool.Text || textDraft is not { } draft || !view.HasImage || textNoteBackdropPending ||
+            !(TextEditorFrame.ActualHeight > 0))
+        {
+            TextEditOutline.Visibility = TextLeftWidthGrip.Visibility = TextRightWidthGrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        CanvasPoint origin = view.ViewportAt(new CanvasPoint(draft.Location.X, draft.Location.Y));
+        double left = origin.X - view.Scale;
+        double right = left + TextEditorFrame.Width * view.Scale;
+        double frameTop = origin.Y - view.Scale;
+        double frameBottom = frameTop + TextEditorFrame.ActualHeight * view.Scale;
+        Canvas.SetLeft(TextEditOutline, left);
+        Canvas.SetTop(TextEditOutline, frameTop);
+        TextEditOutline.Width = right - left;
+        TextEditOutline.Height = frameBottom - frameTop;
+        TextEditOutline.Visibility = Visibility.Visible;
+        double top = Math.Max(0, frameTop);
+        double bottom = Math.Min(view.Height, frameBottom);
+        PositionGrip(TextLeftWidthGrip, left);
+        PositionGrip(TextRightWidthGrip, right);
+
+        void PositionGrip(Border grip, double edge)
+        {
+            double halfWidth = grip.Width / 2;
+            if (edge < -halfWidth || edge > view.Width + halfWidth || bottom <= top)
+            {
+                grip.Visibility = Visibility.Collapsed;
+                return;
+            }
+            Canvas.SetLeft(grip, Math.Clamp(edge - halfWidth, 0, Math.Max(0, view.Width - grip.Width)));
+            Canvas.SetTop(grip, (top + bottom - grip.Height) / 2);
+            grip.Visibility = Visibility.Visible;
+        }
+    }
+
+    private ObjectGrip HitTextWidthGrip(CanvasPoint pointer)
+    {
+        bool leftHit = Hits(TextLeftWidthGrip), rightHit = Hits(TextRightWidthGrip);
+        if (leftHit && rightHit)
+        {
+            double middle = (Canvas.GetLeft(TextLeftWidthGrip) + Canvas.GetLeft(TextRightWidthGrip) + TextLeftWidthGrip.Width) / 2;
+            return pointer.X < middle ? ObjectGrip.Left : ObjectGrip.Right;
+        }
+        return leftHit ? ObjectGrip.Left : rightHit ? ObjectGrip.Right : ObjectGrip.None;
+
+        bool Hits(Border grip)
+        {
+            if (grip.Visibility != Visibility.Visible) return false;
+            double left = Canvas.GetLeft(grip), top = Canvas.GetTop(grip);
+            return pointer.X >= left && pointer.X <= left + grip.Width && pointer.Y >= top && pointer.Y <= top + grip.Height;
+        }
+    }
+
+    private bool TryBeginTextWidthDrag(CanvasPoint position, PointerRoutedEventArgs args)
+    {
+        ObjectGrip edge = HitTextWidthGrip(position);
+        if (textDraft is not { } draft || edge == ObjectGrip.None || !Host.CapturePointer(args.Pointer))
+            return false;
+        textWidthDrag = new(position, edge, new(draft.Location.X, draft.Location.Y, InlineEditor.Width, 1), draft.LayoutWidth);
+        pointerId = args.Pointer.PointerId;
+        gestureActive = true;
+        SetObjectCursor(InputSystemCursorShape.SizeWestEast);
+        args.Handled = true;
+        return true;
+    }
+
+    private void AdvanceTextWidthDrag(CanvasPoint position)
+    {
+        if (textWidthDrag is not { } drag || textDraft is null) return;
+        double distance = position.X - drag.Anchor.X;
+        if (!gestureDragged && Math.Abs(distance) < ObjectTransformGeometry.DragThreshold) return;
+        gestureDragged = true;
+
+        double left = 0, right = view.ImageWidth;
+        if (recognizedDraftWidthLimits is OcrBounds limits)
+        {
+            left = Math.Max(left, limits.X);
+            right = Math.Min(right, limits.X + limits.Width);
+        }
+        // Returning to the starting position also preserves the auto-width
+        // setting of older text annotations.
+        ImageRectangle frame = ObjectTransformGeometry.ResizeTextWidth(drag.Frame, drag.Edge, distance / view.Scale, left, right);
+        float layoutWidth = frame == drag.Frame ? drag.LayoutWidth : (float)frame.Width;
+        SetInlineTextWidth(frame, layoutWidth);
+        GestureFeedback?.Invoke(this, $"Text width {frame.Width:0.#} px. Esc cancels resizing.");
+    }
+
+    private void RestoreTextWidthBeforeDrag()
+    {
+        if (textWidthDrag is not { } drag) return;
+        textWidthDrag = null;
+        SetInlineTextWidth(drag.Frame, drag.LayoutWidth);
+    }
+
+    private void SetInlineTextWidth(ImageRectangle frame, float layoutWidth)
+    {
+        var location = new ImagePoint(frame.X, frame.Y);
+        if (textDraft is not { } draft || InlineEditor.Width == frame.Width && draft.LayoutWidth == layoutWidth && draft.Location == location)
+            return;
+        textDraft = draft with { Location = location, LayoutWidth = layoutWidth };
+        InlineEditor.Width = frame.Width;
+        TextEditorFrame.Width = frame.Width + 2;
+        Canvas.SetLeft(TextEditorFrame, view.ViewportAt(new CanvasPoint(location.X, location.Y)).X - view.Scale);
+        PositionTextWidthGrip();
+        UpdateTextDraftState();
+    }
+}

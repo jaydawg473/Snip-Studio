@@ -380,8 +380,13 @@ public sealed partial class MainWindow : Window
     {
         CancelPendingSnipResize();
         bool wasEditingText = Viewport.IsTextEditing;
+        OcrLineEditSnapshot? switchingFrom = wasEditingText && args.Tool == PreviewTool.Text && !args.IsDrag
+            ? ocrLineDraft : null;
+        long previousRevision = switchingFrom is null ? -1 : session.Revision;
         await RunActionAsync(args.Tool == PreviewTool.OcrSelect ? "Reading selection…" : "Rendering edit…", async () =>
         {
+            if (switchingFrom is not null)
+                ocrRowNavigationSnapshot = session.PrepareOcrNavigationAfterLineEdit(switchingFrom, previousRevision, selectedAnnotationIndex);
             long beforeRevision = session.Revision;
             await CommitGestureAsync(args, wasEditingText);
             if (args.ReachedPointLimit) SetStatus("Long stroke kept at the preview limit. Lift the pointer, then draw again to continue.");
@@ -447,7 +452,7 @@ public sealed partial class MainWindow : Window
             if (commitDraft && Viewport.IsTextEditing)
             {
                 CommitTextDraft();
-                await RefreshPreviewAsync(resetView: false);
+                if (!PreviewIsCurrent) await RefreshPreviewAsync(resetView: false);
             }
             return await action();
         }

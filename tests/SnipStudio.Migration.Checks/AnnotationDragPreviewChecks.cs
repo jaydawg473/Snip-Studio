@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Drawing.Imaging;
 using SnipStudio.WinUI.Backend;
 
 internal static partial class Program
@@ -31,5 +33,59 @@ internal static partial class Program
         session.MoveAnnotation(item, new(6, 0));
         Check(await session.RenderAnnotationDragPreviewAsync(item, CancellationToken.None) is null,
             "A stale object selection cannot replace the visible preview");
+        await CheckTextNoteEditBackdropAsync();
+    }
+
+    private static async Task CheckTextNoteEditBackdropAsync()
+    {
+        using var baseImage = new Bitmap(220, 100, PixelFormat.Format32bppArgb);
+        using var png = new MemoryStream();
+        baseImage.Save(png, ImageFormat.Png);
+        byte[] source = png.ToArray();
+        using var session = new EditorSession();
+        using var comparison = new EditorSession();
+        session.OpenImageBytes(source);
+        comparison.OpenImageBytes(source);
+        const uint green = 0xFF009800, blue = 0xFF0030A0;
+        session.AddShape(AnnotationShape.Rectangle, new(24, 20), new(52, 68), green, 2, green);
+        comparison.AddShape(AnnotationShape.Rectangle, new(24, 20), new(52, 68), green, 2, green);
+        int textIndex = session.AddText("Third row 0010", new(27, 37), 0xFF000000, 18, 150);
+        session.AddShape(AnnotationShape.Rectangle, new(73, 16), new(92, 82), blue, 2, blue);
+        comparison.AddShape(AnnotationShape.Rectangle, new(73, 16), new(92, 82), blue, 2, blue);
+        AnnotationSnapshot text = session.GetAnnotation(textIndex)!;
+        byte[] committed = (await session.RenderPreviewAsync()).PngBytes;
+        TextNoteEditBackdrop backdrop = await session.RenderTextNoteEditBackdropAsync(text, CancellationToken.None)
+            ?? throw new InvalidOperationException("The editable note must have a backdrop.");
+        byte[] withoutNote = (await comparison.RenderPreviewAsync()).PngBytes;
+        using var detachedStream = new MemoryStream(backdrop.PngBytes);
+        using var expectedStream = new MemoryStream(withoutNote);
+        using var committedStream = new MemoryStream(committed);
+        using var detached = new Bitmap(detachedStream);
+        using var expected = new Bitmap(expectedStream);
+        using var withNote = new Bitmap(committedStream);
+        bool matches = true, noteWasRemoved = false, hasTransparency = false;
+        for (int y = 0; y < detached.Height; y++)
+            for (int x = 0; x < detached.Width; x++)
+            {
+                int imageX = (int)backdrop.Region.X + x, imageY = (int)backdrop.Region.Y + y;
+                Color pixel = detached.GetPixel(x, y);
+                matches &= pixel.ToArgb() == expected.GetPixel(imageX, imageY).ToArgb();
+                noteWasRemoved |= pixel.ToArgb() != withNote.GetPixel(imageX, imageY).ToArgb();
+                hasTransparency |= pixel.A == 0;
+            }
+        Check(matches && noteWasRemoved && hasTransparency && backdrop.Revision == text.Revision &&
+            detached.Width == backdrop.Region.Width && detached.Height == backdrop.Region.Height &&
+            detached.Width < session.ImageWidth && detached.Height < session.ImageHeight,
+            "An existing text edit locally replaces its old glyphs while retaining transparency and layers above and below it");
+        Check(session.Revision == text.Revision && session.AnnotationCount == 3 && session.IsAnnotationCurrent(text) &&
+            PixelHash((await session.RenderPreviewAsync()).PngBytes) == PixelHash(committed),
+            "Preparing the editing backdrop does not alter the committed snip or add to Undo history");
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await ExpectAsync<OperationCanceledException>(() => session.RenderTextNoteEditBackdropAsync(text, canceled.Token),
+            "A canceled text edit does not prepare a backdrop");
+        session.MoveAnnotation(text, new(3, 0));
+        Check(await session.RenderTextNoteEditBackdropAsync(text, CancellationToken.None) is null,
+            "A stale text edit cannot display a backdrop over the current document");
     }
 }
