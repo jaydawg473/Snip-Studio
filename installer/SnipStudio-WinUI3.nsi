@@ -71,9 +71,9 @@ Var PreviewHoldExecutable
 Var PreviewRetireReleaseFiles
 Var PreviewDestinationOwned
 !ifdef SNIP_STUDIO_STABLE
-!define STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS 6000
-!define STABLE_UNINSTALL_PREFLIGHT_POLL_MS 200
-Var StableUninstallPreflightStarted
+!define STABLE_UNINSTALL_RETRY_BUDGET_MS 6000
+!define STABLE_UNINSTALL_RETRY_POLL_MS 200
+Var StableUninstallRetryStarted
 Var StableLegacyUpgrade
 Var StablePayloadUpgrade
 Var StableLegacyBrokerCaption
@@ -884,21 +884,21 @@ preview_target_invalid:
 FunctionEnd
 
 !ifdef SNIP_STUDIO_STABLE
-; Share one retry budget across every open before uninstall changes any files.
-Function un.WaitForStablePreflightSharingRetry
+; Each phase shares a single retry deadline across all of its files.
+Function un.WaitForStableUninstallRetry
   System::Store "s"
   StrCpy $1 0
   System::Call '$SYSDIR\kernel32.dll::GetTickCount() i.r0'
-  IntOp $0 $0 - $StableUninstallPreflightStarted
-  IntCmpU $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} sharing_retry_done 0 sharing_retry_done
-  IntOp $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} - $0
-  IntCmpU $0 ${STABLE_UNINSTALL_PREFLIGHT_POLL_MS} sharing_retry_wait sharing_retry_wait 0
-  StrCpy $0 ${STABLE_UNINSTALL_PREFLIGHT_POLL_MS}
+  IntOp $0 $0 - $StableUninstallRetryStarted
+  IntCmpU $0 ${STABLE_UNINSTALL_RETRY_BUDGET_MS} sharing_retry_done 0 sharing_retry_done
+  IntOp $0 ${STABLE_UNINSTALL_RETRY_BUDGET_MS} - $0
+  IntCmpU $0 ${STABLE_UNINSTALL_RETRY_POLL_MS} sharing_retry_wait sharing_retry_wait 0
+  StrCpy $0 ${STABLE_UNINSTALL_RETRY_POLL_MS}
 sharing_retry_wait:
   Sleep $0
   System::Call '$SYSDIR\kernel32.dll::GetTickCount() i.r0'
-  IntOp $0 $0 - $StableUninstallPreflightStarted
-  IntCmpU $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} sharing_retry_done 0 sharing_retry_done
+  IntOp $0 $0 - $StableUninstallRetryStarted
+  IntCmpU $0 ${STABLE_UNINSTALL_RETRY_BUDGET_MS} sharing_retry_done 0 sharing_retry_done
   StrCpy $1 1
 sharing_retry_done:
   Push $1
@@ -923,7 +923,8 @@ retry_available:
   StrCmp $1 1 0 unsafe_file
   IfFileExists "$0" 0 available
   !if "${RetrySharing}" == "1"
-    System::Call '$SYSDIR\kernel32.dll::CreateFileW(w r0, i 0x40010000, i 7, p 0, i 3, i 0x80, p 0) p.r1 ?e'
+    ; Use the same access, sharing, and flags as the stable removal open.
+    System::Call '$SYSDIR\kernel32.dll::CreateFileW(w r0, i 0x80010000, i 1, p 0, i 3, i 0x00200000, p 0) p.r1 ?e'
     Pop $2
   !else
     System::Call '$SYSDIR\kernel32.dll::CreateFileW(w r0, i 0x40010000, i 7, p 0, i 3, i 0x80, p 0) p.r1'
@@ -934,7 +935,7 @@ retry_available:
     !if "${RetrySharing}" == "1"
       StrCmp $1 -1 0 preflight_probe_failed
       StrCmp $2 32 0 preflight_probe_failed ; ERROR_SHARING_VIOLATION
-      Call un.WaitForStablePreflightSharingRetry
+      Call un.WaitForStableUninstallRetry
       Pop $1
       StrCmp $1 1 retry_available
 preflight_probe_failed:
@@ -2506,7 +2507,7 @@ stable_uninstall_launcher_missing:
   ; exact version remains registered. Every remaining file still needs proof.
   StrCmp $3 2 stable_uninstall_owned
   StrCmp $3 32 0 stable_uninstall_launcher_open_failed ; ERROR_SHARING_VIOLATION
-  Call un.WaitForStablePreflightSharingRetry
+  Call un.WaitForStableUninstallRetry
   Pop $1
   StrCmp $1 1 stable_uninstall_verify_owner
   Push "The installed Snip Studio launcher is in use. No files were removed."
@@ -2525,53 +2526,115 @@ Function un.RemoveStablePayloadFile
   Pop $R0 ; exact candidate SHA-256
   Pop $0 ; exact manifest entry
   StrCpy $1 "$INSTDIR\$0"
+  StrCpy $9 "remove"
+stable_remove_retry:
+  StrCpy $8 "The installation path could not be verified."
   Push "$1"
   Call un.IsSafePreviewPath
   Pop $2
-  StrCmp $2 1 0 stable_remove_kept
+  StrCmp $2 1 0 stable_remove_failed
   ; Lock ordinary writes and competing renames before checking the bytes.
   System::Call '$SYSDIR\kernel32.dll::CreateFileW(w r1, i 0x80010000, i 1, p 0, i 3, i 0x00200000, p 0) p.r3 ?e'
   Pop $2
-  StrCmp $3 -1 stable_remove_absent
-  StrCmp $3 0 stable_remove_kept
-  StrCmp $3 "error" stable_remove_kept
+  StrCpy $8 "Opening the application file failed (Windows error $2)."
+  StrCmp $3 -1 stable_remove_open_failed
+  StrCmp $3 0 stable_remove_failed
+  StrCmp $3 "error" stable_remove_failed
+  StrCpy $8 "The file inspection buffer could not be allocated."
   System::Alloc 128
   Pop $4
-  StrCmp $4 0 stable_remove_close
-  StrCmp $4 "error" stable_remove_close
-  System::Call '$SYSDIR\kernel32.dll::GetFileInformationByHandleEx(p r3, i 9, p r4, i 8) i.r5'
-  StrCmp $5 1 0 stable_remove_free
+  StrCmp $4 0 stable_remove_close_failed
+  StrCmp $4 "error" stable_remove_close_failed
+  System::Call '$SYSDIR\kernel32.dll::GetFileInformationByHandleEx(p r3, i 9, p r4, i 8) i.r5 ?e'
+  Pop $2
+  StrCpy $8 "Reading the application file attributes failed (Windows error $2)."
+  StrCmp $5 1 0 stable_remove_free_native_failed
   System::Call '*$4(i .r5, i)'
   IntOp $5 $5 & 0x410 ; FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT
-  StrCmp $5 0 0 stable_remove_free
-  System::Call '$SYSDIR\kernel32.dll::GetFileInformationByHandleEx(p r3, i 7, p r4, i 128) i.r5'
-  StrCmp $5 1 0 stable_remove_free
+  StrCmp $5 0 0 stable_remove_free_kept
+  System::Call '$SYSDIR\kernel32.dll::GetFileInformationByHandleEx(p r3, i 7, p r4, i 128) i.r5 ?e'
+  Pop $2
+  StrCpy $8 "Reading the application file streams failed (Windows error $2)."
+  StrCmp $5 1 stable_remove_check_stream
+  ; The single ordinary stream fits the buffer. Additional streams stay intact.
+  StrCmp $2 122 stable_remove_free_kept ; ERROR_INSUFFICIENT_BUFFER
+  StrCmp $2 234 stable_remove_free_kept ; ERROR_MORE_DATA
+  Goto stable_remove_free_native_failed
+stable_remove_check_stream:
   System::Call '*$4(i .r6, i .r7)'
-  StrCmp $6 0 0 stable_remove_free ; NextEntryOffset
-  StrCmp $7 14 0 stable_remove_free ; 7 UTF-16 characters in ::$DATA
+  StrCmp $6 0 0 stable_remove_free_kept ; NextEntryOffset
+  StrCmp $7 14 0 stable_remove_free_kept ; 7 UTF-16 characters in ::$DATA
   IntOp $5 $4 + 24
-  System::Call '$SYSDIR\kernel32.dll::CompareStringOrdinal(p r5, i 7, w "::$$DATA", i 7, i 0) i.r5'
-  StrCmp $5 2 0 stable_remove_free
+  System::Call '$SYSDIR\kernel32.dll::CompareStringOrdinal(p r5, i 7, w "::$$DATA", i 7, i 0) i.r5 ?e'
+  Pop $2
+  StrCpy $8 "Checking the application file stream name failed (Windows error $2)."
+  StrCmp $5 0 stable_remove_free_native_failed
+  StrCmp $5 2 0 stable_remove_free_kept
   Push "$3"
   Call un.ReadPreviewRetiredSHA256
   Pop $5
-  StrCmp $5 "$R0" 0 stable_remove_free
+  StrCpy $8 "The application file checksum could not be read."
+  StrCmp $5 "" stable_remove_free_failed
+  StrCmp $5 "$R0" 0 stable_remove_free_kept
   System::Call '*$4(i 1)' ; FILE_DISPOSITION_INFO.DeleteFile
-  System::Call '$SYSDIR\kernel32.dll::SetFileInformationByHandle(p r3, i 4, p r4, i 1) i.r5'
-  StrCmp $5 1 0 stable_remove_free
+  System::Call '$SYSDIR\kernel32.dll::SetFileInformationByHandle(p r3, i 4, p r4, i 1) i.r5 ?e'
+  Pop $2
+  StrCpy $8 "Marking the verified application file for removal failed (Windows error $2)."
+  StrCmp $5 1 0 stable_remove_free_native_failed
   System::Free $4
-  System::Call '$SYSDIR\kernel32.dll::CloseHandle(p r3) i'
-  Goto stable_remove_done
-stable_remove_free:
+  System::Call '$SYSDIR\kernel32.dll::CloseHandle(p r3) i.r5 ?e'
+  Pop $2
+  StrCpy $8 "Closing the application file after marking it for removal failed (Windows error $2)."
+  StrCmp $5 1 0 stable_remove_failed
+  ; Delete disposition is not proof that the name has disappeared yet.
+  StrCpy $9 "verify"
+stable_remove_verify:
+  System::Call '$SYSDIR\kernel32.dll::GetFileAttributesW(w r1) i.r5 ?e'
+  Pop $2
+  StrCpy $8 "Checking that the application file was removed failed (Windows error $2)."
+  StrCmp $5 "error" stable_remove_failed
+  StrCmp $5 -1 stable_remove_verify_missing
+  StrCpy $8 "Windows still reports the application file present after marking it for removal."
+  Goto stable_remove_wait
+stable_remove_verify_missing:
+  StrCmp $2 2 stable_remove_done ; ERROR_FILE_NOT_FOUND
+  StrCmp $2 3 stable_remove_done ; ERROR_PATH_NOT_FOUND
+  Goto stable_remove_native_failed
+stable_remove_free_kept:
   System::Free $4
-stable_remove_close:
   System::Call '$SYSDIR\kernel32.dll::CloseHandle(p r3) i'
   Goto stable_remove_kept
-stable_remove_absent:
+stable_remove_free_failed:
+  System::Free $4
+stable_remove_close_failed:
+  System::Call '$SYSDIR\kernel32.dll::CloseHandle(p r3) i'
+  Goto stable_remove_failed
+stable_remove_free_native_failed:
+  System::Free $4
+  System::Call '$SYSDIR\kernel32.dll::CloseHandle(p r3) i'
+  Goto stable_remove_native_failed
+stable_remove_open_failed:
   StrCmp $2 2 stable_remove_done
   StrCmp $2 3 stable_remove_done
+stable_remove_native_failed:
+  StrCmp $2 5 stable_remove_wait ; ERROR_ACCESS_DENIED
+  StrCmp $2 32 stable_remove_wait ; ERROR_SHARING_VIOLATION
+  StrCmp $2 33 stable_remove_wait ; ERROR_LOCK_VIOLATION
+  StrCmp $2 303 stable_remove_wait ; ERROR_DELETE_PENDING
+  StrCmp $2 1224 stable_remove_wait ; ERROR_USER_MAPPED_FILE
+  Goto stable_remove_failed
+stable_remove_wait:
+  Call un.WaitForStableUninstallRetry
+  Pop $7
+  StrCmp $7 1 0 stable_remove_failed
+  StrCmp $9 "verify" stable_remove_verify stable_remove_retry
+stable_remove_failed:
+  DetailPrint "$8"
+  Push "$1"
+  Call un.AbortPreviewCleanup
+  Goto stable_remove_done
 stable_remove_kept:
-  DetailPrint "Kept a file that could not be verified and removed: $1"
+  DetailPrint "Kept a file with different content, a link, or additional streams: $1"
 stable_remove_done:
   System::Store "l"
 FunctionEnd
@@ -2636,7 +2699,7 @@ Section "Uninstall"
   SetRegView 64
   !ifdef SNIP_STUDIO_STABLE
     System::Call '$SYSDIR\kernel32.dll::GetTickCount() i.r0'
-    StrCpy $StableUninstallPreflightStarted $0
+    StrCpy $StableUninstallRetryStarted $0
     Call un.VerifyStableUninstallOwnership
     Pop $0
     ${If} $0 == "self-only"
@@ -2646,6 +2709,11 @@ Section "Uninstall"
     ${EndIf}
   !endif
   Call un.CheckInstalledPreviewFiles
+  !ifdef SNIP_STUDIO_STABLE
+    ; A file can become busy again after its preflight handle is released.
+    System::Call '$SYSDIR\kernel32.dll::GetTickCount() i.r0'
+    StrCpy $StableUninstallRetryStarted $0
+  !endif
   !include "${PAYLOAD_UNINSTALL_INCLUDE}"
   !ifdef SNIP_STUDIO_STABLE
     Call un.RemoveOwnedLegacyImageRegistration

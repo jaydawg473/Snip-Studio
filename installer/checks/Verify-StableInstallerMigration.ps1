@@ -38,10 +38,12 @@ function Get-PolicyFailures([string]$Text) {
     $retire = Get-InstallerBlock $Text 'Function RetirePreviewInstalledFile' 'FunctionEnd'
     $restore = Get-InstallerBlock $Text 'Function RestorePreviewOriginalFile' 'FunctionEnd'
     $owned = Get-InstallerBlock $Text 'Function un.VerifyStableUninstallOwnership' 'FunctionEnd'
-    $retry = Get-InstallerBlock $Text 'Function un.WaitForStablePreflightSharingRetry' 'FunctionEnd'
+    $retry = Get-InstallerBlock $Text 'Function un.WaitForStableUninstallRetry' 'FunctionEnd'
     $fileProbe = Get-InstallerBlock $Text 'Function ${Prefix}CheckInstalledFileAvailable' 'FunctionEnd'
     $remove = Get-InstallerBlock $Text 'Function un.RemoveStablePayloadFile' 'FunctionEnd'
     $removeSelf = Get-InstallerBlock $Text 'Function un.RemoveStableUninstaller' 'FunctionEnd'
+    $removeMacro = Get-InstallerBlock $Text '!macro StableRemovePayloadFile RelativePath SHA256' '!macroend'
+    $abortCleanup = Get-InstallerBlock $Text 'Function un.AbortPreviewCleanup' 'FunctionEnd'
     $openWith = Get-InstallerBlock $Text 'Function un.RemoveOwnedLegacyImageRegistration' 'FunctionEnd'
     $prepareRegistration = Get-InstallerBlock $Text 'Function PrepareStableRegistration' 'FunctionEnd'
     $writeRegistration = Get-InstallerBlock $Text 'Function WriteStableRegistration' 'FunctionEnd'
@@ -212,32 +214,61 @@ function Get-PolicyFailures([string]$Text) {
                 'Push "DisplayVersion"', 'StrCmpS $1 "${APP_VERSION}"', 'Call un.ReadPreviewRetiredSHA256',
                 'StrCmp $4 "${APP_SHA256}"'))
         )
-        'Only stable uninstall retries verified sharing violations within one deadline' = (
-            $Text -match '(?m)^!define STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS 6000\r?$' -and
-            $Text -match '(?m)^!define STABLE_UNINSTALL_PREFLIGHT_POLL_MS 200\r?$' -and
+        'Only stable uninstall preflight retries verified sharing violations within its phase deadline' = (
+            $Text -match '(?m)^!define STABLE_UNINSTALL_RETRY_BUDGET_MS 6000\r?$' -and
+            $Text -match '(?m)^!define STABLE_UNINSTALL_RETRY_POLL_MS 200\r?$' -and
             $Text.Contains('!insertmacro DefinePreviewFileCheck "" "0"') -and
             $Text -match '(?m)^!ifdef SNIP_STUDIO_STABLE\r?\n  !insertmacro DefinePreviewFileCheck "un\." "1"\r?\n!else\r?\n  !insertmacro DefinePreviewFileCheck "un\." "0"' -and
-            (Test-Order $uninstall @('GetTickCount()', 'StrCpy $StableUninstallPreflightStarted $0',
+            (Test-Order $uninstall @('GetTickCount()', 'StrCpy $StableUninstallRetryStarted $0',
                 'Call un.VerifyStableUninstallOwnership', 'Call un.CheckInstalledPreviewFiles',
                 '!include "${PAYLOAD_UNINSTALL_INCLUDE}"')) -and
-            (Test-Order $retry @('GetTickCount()', 'IntOp $0 $0 - $StableUninstallPreflightStarted',
-                'IntCmpU $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} sharing_retry_done 0 sharing_retry_done',
-                'IntOp $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} - $0', 'Sleep $0', 'GetTickCount()',
-                'IntCmpU $0 ${STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS} sharing_retry_done 0 sharing_retry_done',
+            (Test-Order $retry @('GetTickCount()', 'IntOp $0 $0 - $StableUninstallRetryStarted',
+                'IntCmpU $0 ${STABLE_UNINSTALL_RETRY_BUDGET_MS} sharing_retry_done 0 sharing_retry_done',
+                'IntOp $0 ${STABLE_UNINSTALL_RETRY_BUDGET_MS} - $0', 'Sleep $0', 'GetTickCount()',
+                'IntCmpU $0 ${STABLE_UNINSTALL_RETRY_BUDGET_MS} sharing_retry_done 0 sharing_retry_done',
                 'StrCpy $1 1')) -and
             (Test-Order $fileProbe @('retry_available:', 'Call ${Prefix}IsSafePreviewPath',
-                'CreateFileW(w r0, i 0x40010000, i 7, p 0, i 3, i 0x80, p 0) p.r1 ?e', 'Pop $2',
+                'CreateFileW(w r0, i 0x80010000, i 1, p 0, i 3, i 0x00200000, p 0) p.r1 ?e', 'Pop $2',
                 'StrCmp $1 -1 0 preflight_probe_failed', 'StrCmp $2 32 0 preflight_probe_failed',
-                'Call un.WaitForStablePreflightSharingRetry', 'StrCmp $1 1 retry_available', 'SetErrorLevel 2', 'Abort')) -and
+                'Call un.WaitForStableUninstallRetry', 'StrCmp $1 1 retry_available', 'SetErrorLevel 2', 'Abort')) -and
             (Test-Order $owned @('stable_uninstall_verify_owner:', 'Push "${APP_KEY}"', 'Push "${ARP_KEY}"',
                 'Push "DisplayVersion"', 'Call un.IsSafePreviewPath', 'CreateFileW', 'Pop $3',
                 'StrCmp $3 32 0 stable_uninstall_launcher_open_failed',
-                'Call un.WaitForStablePreflightSharingRetry', 'StrCmp $1 1 stable_uninstall_verify_owner'))
+                'Call un.WaitForStableUninstallRetry', 'StrCmp $1 1 stable_uninstall_verify_owner'))
         )
         'Uninstall deletes only matching manifest bytes through the checked handle' = (Test-Order $remove @(
-            'CreateFileW(w r1, i 0x80010000, i 1', 'StrCmp $6 0 0 stable_remove_free',
-            'CompareStringOrdinal', 'Call un.ReadPreviewRetiredSHA256', 'StrCmp $5 "$R0" 0 stable_remove_free',
+            'Call un.IsSafePreviewPath', 'StrCmp $2 1 0 stable_remove_failed',
+            'CreateFileW(w r1, i 0x80010000, i 1, p 0, i 3, i 0x00200000, p 0)',
+            'IntOp $5 $5 & 0x410', 'StrCmp $5 0 0 stable_remove_free_kept',
+            'StrCmp $6 0 0 stable_remove_free_kept', 'StrCmp $7 14 0 stable_remove_free_kept',
+            'CompareStringOrdinal', 'StrCmp $5 2 0 stable_remove_free_kept', 'Call un.ReadPreviewRetiredSHA256',
+            'StrCmp $5 "" stable_remove_free_failed', 'StrCmp $5 "$R0" 0 stable_remove_free_kept',
             'SetFileInformationByHandle(p r3, i 4, p r4, i 1)', 'stable_remove_kept:'
+        ))
+        'Stable payload cleanup retries transient errors then stops before dropping ownership' = (
+            (Test-Order $uninstall @('Call un.CheckInstalledPreviewFiles', 'GetTickCount()',
+                'StrCpy $StableUninstallRetryStarted $0', '!include "${PAYLOAD_UNINSTALL_INCLUDE}"',
+                'Call un.RemoveOwnedPreviewRegistration', 'Call un.RemoveStableUninstaller')) -and
+            $removeMacro.Contains('Call un.RemoveStablePayloadFile') -and
+            -not $remove.Contains('$StableUninstallRetryStarted') -and
+            (Test-Order $remove @('CreateFileW(w r1, i 0x80010000, i 1', 'Pop $2',
+                'StrCmp $3 -1 stable_remove_open_failed', 'SetFileInformationByHandle(p r3, i 4, p r4, i 1) i.r5 ?e',
+                'Pop $2', 'StrCmp $5 1 0 stable_remove_free_native_failed', 'stable_remove_free_native_failed:',
+                'System::Free $4', 'CloseHandle(p r3)', 'Goto stable_remove_native_failed',
+                'stable_remove_open_failed:', 'StrCmp $2 2 stable_remove_done', 'StrCmp $2 3 stable_remove_done',
+                'stable_remove_native_failed:', 'StrCmp $2 5 stable_remove_wait', 'StrCmp $2 32 stable_remove_wait',
+                'StrCmp $2 33 stable_remove_wait', 'StrCmp $2 303 stable_remove_wait', 'StrCmp $2 1224 stable_remove_wait',
+                'Goto stable_remove_failed', 'stable_remove_wait:', 'Call un.WaitForStableUninstallRetry',
+                'StrCmp $7 1 0 stable_remove_failed', 'StrCmp $9 "verify" stable_remove_verify stable_remove_retry',
+                'stable_remove_failed:', 'DetailPrint "$8"', 'Call un.AbortPreviewCleanup')) -and
+            (Test-Order $abortCleanup @('SetErrorLevel 2', 'Abort'))
+        )
+        'Stable payload cleanup checks absence after closing the delete handle' = (Test-Order $remove @(
+            'SetFileInformationByHandle(p r3, i 4, p r4, i 1) i.r5 ?e', 'StrCmp $5 1 0 stable_remove_free_native_failed',
+            'CloseHandle(p r3) i.r5 ?e', 'StrCmp $5 1 0 stable_remove_failed', 'StrCpy $9 "verify"',
+            'stable_remove_verify:', 'GetFileAttributesW(w r1) i.r5 ?e', 'Pop $2',
+            'StrCmp $5 -1 stable_remove_verify_missing', 'Goto stable_remove_wait', 'stable_remove_verify_missing:',
+            'StrCmp $2 2 stable_remove_done', 'StrCmp $2 3 stable_remove_done', 'Goto stable_remove_native_failed'
         ))
         'Allow a self-removal retry only when both keys and the launcher are missing' = (Test-Order $owned @(
             'Push "${APP_KEY}"', 'Call un.PreviewRegistrationOwner', 'Pop $2',
@@ -322,12 +353,12 @@ if ($failures.Count) { throw "Stable installer policy failed: $($failures -join 
 
 $mutations = @{
     'Function .onInstSuccess' = 'Function .onInstFailed'
-    '!define STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS 6000' = '!define STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS 60000'
+    '!define STABLE_UNINSTALL_RETRY_BUDGET_MS 6000' = '!define STABLE_UNINSTALL_RETRY_BUDGET_MS 60000'
     '!insertmacro DefinePreviewFileCheck "" "0"' = '!insertmacro DefinePreviewFileCheck "" "1"'
     'StrCmp $2 32 0 preflight_probe_failed' = 'StrCmp $2 5 0 preflight_probe_failed'
     'StrCmp $3 32 0 stable_uninstall_launcher_open_failed' = 'StrCmp $3 5 0 stable_uninstall_launcher_open_failed'
     'StrCmp $1 1 stable_uninstall_verify_owner' = 'StrCmp $1 1 stable_uninstall_owned'
-    'StrCpy $StableUninstallPreflightStarted $0' = 'StrCpy $StableUninstallPreflightStarted 0'
+    'StrCpy $StableUninstallRetryStarted $0' = 'StrCpy $StableUninstallRetryStarted 0'
     '${IfNot} ${IsNativeAMD64}' = '${IfNot} ${RunningX64}'
     'Call NormalizePreviewDestinationPath' = 'GetFullPathName $0 "$0"'
     'StrCmp $0 $INSTDIR destination_registered_path_done' = 'Goto destination_registered_path_done'
@@ -356,7 +387,12 @@ $mutations = @{
     '${Case} "Uninstall.exe"' = '${Case} "user-settings.json"'
     'StrCpy $3 "$3|C8FE331DFFB6DD76C58FE3AD020D1AF8F2982C1630B1DFE81D54FA1DF4071DF3|39DB8FA39AB40FF9D267A1E31A646C87A731D7703352D71317BD09B309C20ED8"' = 'StrCpy $3 "$3|*"'
     'StrCmp $4 $5 retirement_backup_file' = 'Goto retirement_backup_file'
-    'StrCmp $5 "$R0" 0 stable_remove_free' = 'StrCmp $5 "$R0" 0 stable_remove_kept'
+    'StrCmp $5 "$R0" 0 stable_remove_free_kept' = 'StrCmp $5 "$R0" 0 stable_remove_done'
+    'StrCmp $3 -1 stable_remove_open_failed' = 'StrCmp $3 -1 stable_remove_kept'
+    'SetFileInformationByHandle(p r3, i 4, p r4, i 1) i.r5 ?e' = 'SetFileInformationByHandle(p r3, i 4, p r4, i 1) i.r5'
+    'StrCmp $5 -1 stable_remove_verify_missing' = 'StrCmp $5 -1 stable_remove_done'
+    'StrCmp $7 1 0 stable_remove_failed' = 'StrCmp $7 1 0 stable_remove_kept'
+    'DetailPrint "$8"' = 'Return'
     'StrCmp $0 "absent" 0 stable_uninstall_wrong_release' = 'Goto stable_uninstall_registered'
     'StrCmp $2 "absent" 0 stable_uninstall_wrong_release' = 'StrCpy $2 "absent"'
     'StrCmp $3 2 0 stable_uninstall_wrong_release' = 'StrCpy $3 2'
@@ -377,4 +413,4 @@ foreach ($before in $mutations.Keys) {
     }
 }
 
-"PASS: 33 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: 35 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
