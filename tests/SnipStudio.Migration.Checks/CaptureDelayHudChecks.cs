@@ -70,7 +70,7 @@ internal static partial class Program
         using var clipped = new Bitmap(rendered.Width, rendered.Height, PixelFormat.Format32bppArgb);
         using (Graphics graphics = Graphics.FromImage(clipped))
         {
-            graphics.SetClip(hud.Region!);
+            graphics.Clip = hud.Region!;
             graphics.DrawImageUnscaled(rendered, 0, 0);
         }
         clipped.Save(Path.Combine(output, "capture-delay-preview.png"), ImageFormat.Png);
