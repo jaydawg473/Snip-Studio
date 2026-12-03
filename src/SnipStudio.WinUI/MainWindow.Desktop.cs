@@ -433,7 +433,9 @@ public sealed partial class MainWindow
         SetStatus("Video mode. Select New to choose an area, then Start recording.");
     }
 
-    private async Task BeginRecordingCaptureAsync()
+    private Task BeginRecordingCaptureAsync() => BeginRecordingCaptureAsync(RecordingWindow.DefaultStartDelaySeconds);
+
+    internal async Task BeginRecordingCaptureAsync(int recordingStartDelaySeconds)
     {
         if (busy || closed || applicationExitPending) return;
         if (TryActivateRecordingCapture()) return;
@@ -464,7 +466,7 @@ public sealed partial class MainWindow
             }, commitDraft: false);
             if (selectedArea && selectedRegion is { } selected && !closed && !applicationExitPending)
                 handedOff = OpenRecordingWindow(initialRegion: new(selected.X, selected.Y, selected.Width, selected.Height),
-                    captureWorkflow: true, restoreEditorOnClose: editorWasVisible);
+                    captureWorkflow: true, restoreEditorOnClose: editorWasVisible, recordingStartDelaySeconds: recordingStartDelaySeconds);
         }
         finally
         {
@@ -495,11 +497,11 @@ public sealed partial class MainWindow
 
     private void OnVideoReviewClicked(object sender, RoutedEventArgs args) { if (!busy) OpenRecordingWindow(); }
     private bool OpenRecordingWindow(string? path = null, RecordingRegion? initialRegion = null, bool captureWorkflow = false,
-        bool restoreEditorOnClose = false)
+        bool restoreEditorOnClose = false, int recordingStartDelaySeconds = RecordingWindow.DefaultStartDelaySeconds)
     {
         if (closed || applicationExitPending) return false;
         RecordingWindow window;
-        try { window = new RecordingWindow(path, initialRegion, captureWorkflow); }
+        try { window = new RecordingWindow(path, initialRegion, captureWorkflow, recordingStartDelaySeconds); }
         catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException) { ReportUnexpectedFailure(exception); return false; }
         window.ConfigureDefaults(preferences.DefaultMicrophone, preferences.DefaultSystemAudio, preferences.RecordingFolder,
             preferences.DefaultMicrophoneDeviceId, preferences.DefaultSystemAudioDeviceId, preferences.AutoCopyRecordingChanges,

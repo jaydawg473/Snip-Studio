@@ -80,11 +80,18 @@ public sealed partial class RecordingWindow : Window
         public string? FailureMessage;
     }
 
-    public RecordingWindow(string? initialVideoPath = null, RecordingRegion? initialRegion = null, bool captureWorkflow = false)
+    internal const int DefaultStartDelaySeconds = 3;
+    private readonly int recordingStartDelaySeconds;
+
+    public RecordingWindow(string? initialVideoPath = null, RecordingRegion? initialRegion = null, bool captureWorkflow = false,
+        int recordingStartDelaySeconds = DefaultStartDelaySeconds)
     {
+        if (recordingStartDelaySeconds is not (0 or DefaultStartDelaySeconds))
+            throw new ArgumentOutOfRangeException(nameof(recordingStartDelaySeconds));
         initialPath = initialVideoPath;
         customRegion = initialRegion;
         this.captureWorkflow = captureWorkflow && initialRegion != null;
+        this.recordingStartDelaySeconds = recordingStartDelaySeconds;
         InitializeComponent();
         ConfigureFilmstrip();
         string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "SnipStudio.ico");
@@ -436,6 +443,9 @@ public sealed partial class RecordingWindow : Window
 
     private async Task<bool> WaitForRecordingCountdownAsync()
     {
+        lifetime.Token.ThrowIfCancellationRequested();
+        if (recordingStartDelaySeconds == 0) return true;
+
         using var countdown = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         recordingCountdown = countdown;
         VideoProgress.Visibility = Visibility.Collapsed;
@@ -443,7 +453,7 @@ public sealed partial class RecordingWindow : Window
         StartRecordingButton.Focus(FocusState.Programmatic);
         try
         {
-            for (int seconds = 3; seconds > 0; seconds--)
+            for (int seconds = recordingStartDelaySeconds; seconds > 0; seconds--)
             {
                 SetStatus($"Recording starts in {seconds}…");
                 await Task.Delay(TimeSpan.FromSeconds(1), countdown.Token);
@@ -1122,7 +1132,9 @@ public sealed partial class RecordingWindow : Window
         RecordActionsRow.Visibility = showReview && !active ? Visibility.Collapsed : Visibility.Visible;
         SelectedAreaSummary.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         StartRecordingButton.Content = recordingCountdown != null ? "Cancel" : compact ? "Start" : "Start recording";
-        ToolTipService.SetToolTip(StartRecordingButton, recordingCountdown == null ? null : "Cancel the recording countdown (Escape)");
+        ToolTipService.SetToolTip(StartRecordingButton, recordingCountdown != null
+            ? "Cancel the recording countdown (Escape)"
+            : recordingStartDelaySeconds == 0 ? "Start recording immediately" : "Start recording after a 3-second countdown");
         StopRecordingButton.Content = compact ? "Stop" : "Stop and save";
         StartRecordingButton.MinWidth = StopRecordingButton.MinWidth = compact ? 80 : 0;
         StartRecordingButton.Visibility = compact && active ? Visibility.Collapsed : Visibility.Visible;

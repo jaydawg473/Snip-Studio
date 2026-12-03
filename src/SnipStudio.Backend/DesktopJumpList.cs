@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
@@ -15,14 +14,19 @@ namespace SnipStudio.WinUI.Backend;
 public static class DesktopJumpList
 {
     public const string ApplicationId = "AutomationForge.SnipStudio";
+    private const string RecordVideoArgument = "--record";
     private const string CloseAllWithoutSavingArgument = "--close-all-without-saving";
     private const string ShortcutName = "Snip Studio";
     private const int RecentQueueLimit = 16;
-    private static readonly (int Delay, string Title)[] CaptureTasks =
-    [
-        (0, "Take a new screenshot"), (3, "New screenshot in 3 seconds"),
-        (5, "New screenshot in 5 seconds"), (10, "New screenshot in 10 seconds")
-    ];
+    internal static IReadOnlyList<(string Arguments, string Title)> TaskbarTasks { get; } =
+        Array.AsReadOnly<(string Arguments, string Title)>(
+        [
+            ("--capture 0", "Take a new screenshot"),
+            ("--capture 3", "New screenshot in 3 seconds"),
+            (RecordVideoArgument, "Record video"),
+            (RecordVideoArgument + " 3", "Record video in 3 seconds"),
+            (CloseAllWithoutSavingArgument, "Close all without saving")
+        ]);
     private static readonly object Gate = new();
     private static readonly Queue<string> Recent = new();
     private static TaskCompletionSource<string>? pendingRefresh;
@@ -62,6 +66,17 @@ public static class DesktopJumpList
             case "10": delaySeconds = 10; return true;
             default: return false;
         }
+    }
+
+    public static bool TryGetRecordingDelay(string[] arguments, out int delaySeconds)
+    {
+        delaySeconds = 0;
+        if (arguments.Length is < 2 or > 3 || !arguments[1].Equals(RecordVideoArgument, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (arguments.Length == 2) return true;
+        if (arguments[2] != "3") return false;
+        delaySeconds = 3;
+        return true;
     }
 
     public static bool IsCloseAllWithoutSavingRequest(string[] arguments) =>
@@ -182,15 +197,12 @@ public static class DesktopJumpList
             staging = true;
             bool useRecent = list.AppendKnownCategory(2) >= 0; // KDC_RECENT
             collection = new EnumerableObjectCollectionComObject();
-            foreach ((int delay, string title) in CaptureTasks)
+            foreach ((string arguments, string title) in TaskbarTasks)
             {
-                object link = CreateLink(executable, "--capture " + delay.ToString(CultureInfo.InvariantCulture), title);
+                object link = CreateLink(executable, arguments, title);
                 try { Check(((IObjectCollection)collection).AddObject(link)); }
                 finally { Release(link); }
             }
-            object closeAll = CreateLink(executable, CloseAllWithoutSavingArgument, "Close all without saving");
-            try { Check(((IObjectCollection)collection).AddObject(closeAll)); }
-            finally { Release(closeAll); }
             Check(list.AddUserTasks((IObjectArray)collection));
             Check(list.CommitList());
             staging = false;

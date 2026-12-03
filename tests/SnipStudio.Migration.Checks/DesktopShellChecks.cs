@@ -7,6 +7,43 @@ internal static partial class Program
     private static void CheckDesktopShellContracts()
     {
         CheckPrintPageGeometry();
+        Check(DesktopJumpList.TaskbarTasks.SequenceEqual(
+            [
+                ("--capture 0", "Take a new screenshot"),
+                ("--capture 3", "New screenshot in 3 seconds"),
+                ("--record", "Record video"),
+                ("--record 3", "Record video in 3 seconds"),
+                ("--close-all-without-saving", "Close all without saving")
+            ]),
+            "The taskbar publishes immediate and three-second options for each capture mode, followed by close-all");
+        const string executable = "SnipStudio.exe";
+        const string videoCommand = "--record";
+        Check(DesktopJumpList.TryGetRecordingDelay([executable, videoCommand], out int immediateVideo) && immediateVideo == 0,
+            "The exact taskbar video command opens immediate recording selection");
+        Check(DesktopJumpList.TryGetRecordingDelay([executable, "--RECORD", "3"], out int delayedVideo) && delayedVideo == 3,
+            "The three-second recording command retains its delay and accepts case variants");
+        foreach (string[] recordingRequest in new string[][] { [executable, videoCommand], [executable, videoCommand, "3"] })
+            Check(!DesktopJumpList.TryGetCaptureDelay(recordingRequest, out _) &&
+                !DesktopJumpList.IsCloseAllWithoutSavingRequest(recordingRequest),
+                "Recording commands never trigger screenshot capture or close-all");
+        foreach (string[] arguments in new string[][]
+        {
+            [executable],
+            [executable, "record.mp4"],
+            [executable, "C:\\Videos\\--record"],
+            [executable, "--record=1"],
+            [executable, videoCommand, "extra"],
+            [executable, videoCommand, "0"],
+            [executable, videoCommand, "03"],
+            [executable, videoCommand, "5"],
+            [executable, videoCommand, "10"],
+            [executable, videoCommand, "3", "extra"],
+            [executable, "image.png", videoCommand],
+            [executable, "--capture", "0"],
+            [executable, "--close-all-without-saving"]
+        })
+            Check(!DesktopJumpList.TryGetRecordingDelay(arguments, out _),
+                $"The recording shortcut rejects unrelated or malformed arguments ({string.Join(" ", arguments.Skip(1))})");
         foreach (int seconds in new[] { 0, 3, 5, 10 })
             Check(DesktopJumpList.TryGetCaptureDelay(["SnipStudio.exe", "--capture", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)], out int delay) &&
                 delay == seconds, "Taskbar command preserves its one-shot capture delay");
@@ -16,7 +53,7 @@ internal static partial class Program
         Check(!DesktopJumpList.TryGetCaptureDelay(["SnipStudio.exe", "--capture", "7"], out _), "An unrecognized taskbar delay does not start capture");
         Check(!DesktopJumpList.TryGetCaptureDelay(["SnipStudio.exe", "--capture", "5", "extra"], out _), "Extra taskbar arguments do not start capture");
         Check(DesktopJumpList.IsCloseAllWithoutSavingRequest(["SnipStudio.exe", "--close-all-without-saving"]),
-            "The exact taskbar close command requests confirmation");
+            "The exact taskbar close command requests a group discard");
         Check(!DesktopJumpList.IsCloseAllWithoutSavingRequest(["SnipStudio.exe", "--close-all-without-saving", "force"]) &&
             !DesktopJumpList.IsCloseAllWithoutSavingRequest(["SnipStudio.exe", "image.png", "--close-all-without-saving"]),
             "Close-all takes no force mode and never treats a recent-file launch as a discard request");

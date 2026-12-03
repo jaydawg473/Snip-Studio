@@ -53,6 +53,8 @@ public partial class App : Application
             // The editor validates the file before replacing its current work.
             if (DesktopJumpList.TryGetCaptureDelay(arguments, out int seconds))
                 _ = mainWindow.CaptureFromTaskbarAsync(seconds);
+            else if (DesktopJumpList.TryGetRecordingDelay(arguments, out int recordingDelay))
+                _ = mainWindow.BeginRecordingCaptureAsync(recordingDelay);
             else if (arguments.Contains("--background", StringComparer.OrdinalIgnoreCase))
                 mainWindow.TryStartInBackground();
             else if (arguments.Length > 1 && !arguments[1].StartsWith("-", StringComparison.Ordinal))
