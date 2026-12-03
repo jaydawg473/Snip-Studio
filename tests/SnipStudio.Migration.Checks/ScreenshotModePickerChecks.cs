@@ -34,8 +34,8 @@ internal static partial class Program
               buttons.Select(button => button.AccessibleName).ToHashSet().SetEquals(
                   ["Rectangle", "Window", "Full screen", "Freeform", "All monitors", "Cancel snip"]),
             "The hidden capture toolbar offers each screenshot type and an accessible Cancel button");
-        CheckSelected("Rectangle");
-        SaveToolbarPreview();
+        CheckSelected(buttons, "Rectangle");
+        SaveToolbarPreview(overlay, toolbar, buttons, "capture-toolbar-preview.png");
         Check(new SnipStudio.WinUI.Backend.CaptureRequest().AllowScreenshotModeChange,
             "A normal screenshot request enables the capture toolbar without an entry-point override");
 
@@ -91,38 +91,93 @@ internal static partial class Program
         Click(cancelToolbar.Controls.OfType<Button>().Single(button => button.Name == "Cancel"));
         Check(cancelOverlay.DialogResult == DialogResult.Cancel, "The toolbar Cancel button dismisses the capture");
 
-        using var recording = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows,
-            CaptureOverlayPurpose.Recording, modeMonitors: monitors);
+        using var recording = RecordingPicker(CaptureMode.Rectangle);
+        Panel recordingToolbar = GetCaptureToolbar(recording);
+        Button[] recordingButtons = recordingToolbar.Controls.OfType<Button>().ToArray();
+        Check(!recording.Visible && recording.TopMost &&
+              recordingButtons.Select(button => button.Name).SequenceEqual(["Rectangle", "Window", "Cancel"]) &&
+              recordingButtons.Select(button => button.AccessibleName).SequenceEqual(
+                  ["Draw recording area", "Select window to record", "Cancel recording selection"]) &&
+              recordingButtons.All(button => button.TabStop),
+            "The floating recording toolbar offers keyboard-reachable area, window, and cancel actions");
+        CheckSelected(recordingButtons, "Rectangle");
+        move(recording, Mouse(MouseButtons.None, 622, 150));
+        Check(recordingToolbar.Left >= 480 && recordingToolbar.Right <= 960,
+            "The floating recording toolbar fits within the right display");
+        SaveToolbarPreview(recording, recordingToolbar, recordingButtons, "recording-selection-toolbar-preview.png");
+
+        press(recording, Mouse(MouseButtons.Left, 622, 150));
+        Click(recordingButtons.Single(button => button.Name == "Window"));
+        CheckSelected(recordingButtons, "Window");
+        release(recording, Mouse(MouseButtons.Left, 78, 90));
+        Check(recording.DialogResult == DialogResult.None,
+            "Switching to a recording window clears the previous rectangle press without selecting a window");
+        press(recording, Mouse(MouseButtons.Left, 78, 90));
+        Check(recording.DialogResult == DialogResult.None, "Pressing a recording window waits for release");
+        release(recording, Mouse(MouseButtons.Left, 78, 90));
+        Rectangle expectedWindow = windowBounds;
+        expectedWindow.Offset(desktopBounds.Location);
+        Check(recording.DialogResult == DialogResult.OK && recording.SelectedScreenBounds == expectedWindow,
+            "The recording window mode selects the front window and reports its physical screen rectangle");
+
+        using var recordingArea = RecordingPicker(CaptureMode.Window);
+        Button[] areaButtons = GetCaptureToolbar(recordingArea).Controls.OfType<Button>().ToArray();
+        CheckSelected(areaButtons, "Window");
+        press(recordingArea, Mouse(MouseButtons.Left, 78, 90));
+        Click(areaButtons.Single(button => button.Name == "Rectangle"));
+        CheckSelected(areaButtons, "Rectangle");
+        release(recordingArea, Mouse(MouseButtons.Left, 622, 150));
+        Check(recordingArea.DialogResult == DialogResult.None && recordingArea.SelectedScreenBounds.Size.IsEmpty,
+            "Switching to a recording area discards the highlighted window and waits for a new drag");
+        press(recordingArea, Mouse(MouseButtons.Left, 810, 170));
+        move(recordingArea, Mouse(MouseButtons.Left, 700, 90));
+        release(recordingArea, Mouse(MouseButtons.Left, 700, 90));
+        Rectangle expectedArea = new(desktopBounds.Left + 700, desktopBounds.Top + 90, 110, 80);
+        Check(recordingArea.DialogResult == DialogResult.OK && recordingArea.SelectedScreenBounds == expectedArea,
+            "The recording area mode normalizes a reverse drag and reports the physical screen rectangle");
+
+        using var cancelRecording = RecordingPicker(CaptureMode.Window);
+        Click(GetCaptureToolbar(cancelRecording).Controls.OfType<Button>().Single(button => button.Name == "Cancel"));
+        Check(cancelRecording.DialogResult == DialogResult.Cancel, "The floating toolbar cancels recording selection");
+
+        using var adjustRecording = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows,
+            CaptureOverlayPurpose.Recording, existingRecordingRegion: windowBounds, modeMonitors: monitors);
+        Check(!HasToolbar(adjustRecording) && adjustRecording.SelectedScreenBounds == expectedWindow &&
+              adjustRecording.Controls.OfType<Button>().Any(button => button.AccessibleName == "Use recording area"),
+            "Adjust area keeps the existing area and its confirmation control without showing a mode toolbar");
         using var scrolling = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows,
             CaptureOverlayPurpose.Scrolling, modeMonitors: monitors);
         using var fixedScreenshot = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows);
-        Check(!HasToolbar(recording) && !HasToolbar(scrolling) && !HasToolbar(fixedScreenshot),
-            "Recording, scrolling, and legacy fixed-mode screenshot overlays have no capture toolbar");
+        Check(!HasToolbar(scrolling) && !HasToolbar(fixedScreenshot),
+            "Scrolling and legacy fixed-mode screenshot overlays have no capture toolbar");
+
+        CaptureOverlay RecordingPicker(CaptureMode mode) => new(desktop, desktopBounds, mode, windows,
+            CaptureOverlayPurpose.Recording, modeMonitors: monitors);
 
         void SelectMode(string name)
         {
             Click(buttons.Single(button => button.Name == name));
-            CheckSelected(name);
+            CheckSelected(buttons, name);
         }
 
-        void CheckSelected(string name)
+        static void CheckSelected(Button[] modeButtons, string name)
         {
-            Check(buttons.Where(button => (button.AccessibilityObject.State & AccessibleStates.Checked) != 0)
+            Check(modeButtons.Where(button => (button.AccessibilityObject.State & AccessibleStates.Checked) != 0)
                     .Select(button => button.Name).SequenceEqual([name]),
                 $"The capture toolbar announces only {name} as selected");
         }
 
-        void SaveToolbarPreview()
+        void SaveToolbarPreview(CaptureOverlay fixture, Panel fixtureToolbar, Button[] fixtureButtons, string filename)
         {
             using Bitmap rendered = new(desktop.Width, desktop.Height, PixelFormat.Format32bppArgb);
-            overlay.DrawToBitmap(rendered, new Rectangle(Point.Empty, rendered.Size));
+            fixture.DrawToBitmap(rendered, new Rectangle(Point.Empty, rendered.Size));
             // WinForms skips child windows when their parent never becomes
             // visible. Invoke the actual toolbar painters on the fixture.
             using (Graphics graphics = Graphics.FromImage(rendered))
             {
-                graphics.TranslateTransform(toolbar.Left, toolbar.Top);
-                PaintControl(toolbar, graphics);
-                foreach (Button button in buttons)
+                graphics.TranslateTransform(fixtureToolbar.Left, fixtureToolbar.Top);
+                PaintControl(fixtureToolbar, graphics);
+                foreach (Button button in fixtureButtons)
                 {
                     var state = graphics.Save();
                     graphics.TranslateTransform(button.Left, button.Top);
@@ -130,20 +185,20 @@ internal static partial class Program
                     graphics.Restore(state);
                 }
             }
-            Rectangle previewBounds = Rectangle.Intersect(Rectangle.Inflate(toolbar.Bounds, 24, 16),
+            Rectangle previewBounds = Rectangle.Intersect(Rectangle.Inflate(fixtureToolbar.Bounds, 24, 16),
                 new Rectangle(Point.Empty, rendered.Size));
             using Bitmap preview = rendered.Clone(previewBounds, PixelFormat.Format32bppArgb);
-            foreach (Button button in buttons)
+            foreach (Button button in fixtureButtons)
             {
                 Rectangle tile = button.Bounds;
-                tile.Offset(toolbar.Location);
+                tile.Offset(fixtureToolbar.Location);
                 var visibleColors = new HashSet<int>();
                 for (int y = tile.Top + 3; y < tile.Bottom - 3; y++)
                     for (int x = tile.Left + 3; x < tile.Right - 3; x++)
                         visibleColors.Add(rendered.GetPixel(x, y).ToArgb());
                 Check(visibleColors.Count > 4, $"The preview includes the painted {button.AccessibleName} icon");
             }
-            preview.Save(Path.Combine(output, "capture-toolbar-preview.png"), ImageFormat.Png);
+            preview.Save(Path.Combine(output, filename), ImageFormat.Png);
         }
 
         static void PaintControl(Control control, Graphics graphics)
@@ -171,6 +226,9 @@ internal static partial class Program
 
         static bool HasToolbar(CaptureOverlay overlay) =>
             overlay.Controls.OfType<Panel>().Any(control => control.Name == "CaptureToolbar");
+
+        static Panel GetCaptureToolbar(CaptureOverlay overlay) =>
+            overlay.Controls.OfType<Panel>().Single(control => control.Name == "CaptureToolbar");
 
         static Action<CaptureOverlay, MouseEventArgs> MouseHandler(string name) =>
             typeof(CaptureOverlay).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!

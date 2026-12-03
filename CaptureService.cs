@@ -203,11 +203,14 @@ namespace SnipStudio
             }
             Bitmap desktop = null;
             List<CaptureWindow> windows = new List<CaptureWindow>();
+            bool chooseRecordingMode = purpose == CaptureOverlayPurpose.Recording && !existingRecordingRegion.HasValue;
+            List<CaptureWindow> monitors = null;
             try
             {
                 using (TaskbarVisibilityScope taskbars = hideTaskbars ? TaskbarVisibilityScope.Hide(keepPrimaryVisible) : null)
                 {
-                    if (selectionMode == CaptureMode.Window) windows = FindWindows(desktopBounds);
+                    if (chooseRecordingMode) monitors = FindMonitors(desktopBounds);
+                    if (chooseRecordingMode || selectionMode == CaptureMode.Window) windows = FindWindows(desktopBounds);
                     desktop = CaptureDesktop(desktopBounds);
                     if (taskbars != null) taskbars.VerifyHidden();
                 }
@@ -218,7 +221,8 @@ namespace SnipStudio
                 throw;
             }
             using (desktop)
-            using (CaptureOverlay overlay = new CaptureOverlay(desktop, desktopBounds, selectionMode, windows, purpose, existingRecordingRegion))
+            using (CaptureOverlay overlay = new CaptureOverlay(desktop, desktopBounds, selectionMode, windows, purpose,
+                existingRecordingRegion, modeMonitors: monitors))
                 return overlay.ShowDialog() == DialogResult.OK ? (Rectangle?)overlay.SelectedScreenBounds : null;
         }
 
@@ -331,7 +335,7 @@ namespace SnipStudio
         private CaptureMode mode;
         private readonly List<CaptureWindow> windows;
         private readonly List<CaptureWindow> modeMonitors;
-        private readonly ScreenshotToolbar screenshotToolbar;
+        private readonly SelectionToolbar selectionToolbar;
         private Rectangle toolbarMonitor;
         private readonly List<Point> freeformPoints = new List<Point>();
         private readonly Font instructionFont = new Font("Segoe UI", 11f, FontStyle.Regular);
@@ -359,6 +363,7 @@ namespace SnipStudio
         {
             CaptureMode.Rectangle, CaptureMode.Window, CaptureMode.FullScreen, CaptureMode.Freeform, CaptureMode.AllMonitors
         };
+        private static readonly CaptureMode[] recordingModes = { CaptureMode.Rectangle, CaptureMode.Window };
 
         [Flags]
         private enum AdjustmentEdge { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8, Move = 16 }
@@ -430,19 +435,20 @@ namespace SnipStudio
             instructionTitleSize = TextRenderer.MeasureText(instructionTitle, instructionFont);
             instructionDetailSize = TextRenderer.MeasureText(instructionDetail, detailFont);
             UpdateInstructionLocation();
-            if (modeMonitors != null && purpose == CaptureOverlayPurpose.Screenshot)
+            bool recordingPicker = purpose == CaptureOverlayPurpose.Recording && !existingRecordingRegion.HasValue;
+            if (modeMonitors != null && (purpose == CaptureOverlayPurpose.Screenshot || recordingPicker))
             {
                 CaptureWindow anchor = modeMonitors.Find(target => target.Bounds.Contains(current));
                 toolbarMonitor = anchor != null ? anchor.Bounds :
                     modeMonitors.Count > 0 ? modeMonitors[0].Bounds : new Rectangle(Point.Empty, desktop.Size);
-                screenshotToolbar = new ScreenshotToolbar();
-                foreach (CaptureMode choice in screenshotModes)
-                    screenshotToolbar.AddCommand(choice, () => ChangeScreenshotMode(choice));
-                screenshotToolbar.AddCommand(null, CancelSelection);
-                screenshotToolbar.SelectMode(mode);
-                Controls.Add(screenshotToolbar);
+                selectionToolbar = new SelectionToolbar(recordingPicker);
+                foreach (CaptureMode choice in recordingPicker ? recordingModes : screenshotModes)
+                    selectionToolbar.AddCommand(choice, () => ChangeSelectionMode(choice));
+                selectionToolbar.AddCommand(null, CancelSelection);
+                selectionToolbar.SelectMode(mode);
+                Controls.Add(selectionToolbar);
                 instructionBox = Rectangle.Empty;
-                LayoutScreenshotToolbar();
+                LayoutSelectionToolbar();
             }
             if (SelectsWholeTarget)
                 UpdateHoveredWindow(current);
@@ -464,7 +470,7 @@ namespace SnipStudio
                 mode == CaptureMode.AllMonitors ? cancel : "Release to capture    |    " + cancel;
         }
 
-        private void ChangeScreenshotMode(CaptureMode next)
+        private void ChangeSelectionMode(CaptureMode next)
         {
             if (next == mode) return;
             wholeTargetPressed = false;
@@ -472,41 +478,41 @@ namespace SnipStudio
             Capture = false;
             ResetSelection();
             mode = next;
-            screenshotToolbar.SelectMode(mode);
+            selectionToolbar.SelectMode(mode);
             hoveredWindow = null;
             Cursor = SelectsWholeTarget ? Cursors.Hand : Cursors.Cross;
             Point pointer = PointToClient(Cursor.Position);
             current = ClampPoint(pointer);
-            if (SelectsWholeTarget && ClientRectangle.Contains(pointer) && !screenshotToolbar.Bounds.Contains(pointer))
+            if (SelectsWholeTarget && ClientRectangle.Contains(pointer) && !selectionToolbar.Bounds.Contains(pointer))
                 UpdateHoveredWindow(current);
             Invalidate();
         }
 
-        private void FollowScreenshotToolbar(Point pointer)
+        private void FollowSelectionToolbar(Point pointer)
         {
-            if (screenshotToolbar == null || dragging || wholeTargetPressed || toolbarMonitor.Contains(pointer))
+            if (selectionToolbar == null || dragging || wholeTargetPressed || toolbarMonitor.Contains(pointer))
                 return;
 
             CaptureWindow monitor = modeMonitors.Find(target => target.Bounds.Contains(pointer));
             if (monitor == null) return;
 
-            Rectangle previousToolbar = screenshotToolbar.Bounds;
+            Rectangle previousToolbar = selectionToolbar.Bounds;
             toolbarMonitor = monitor.Bounds;
-            LayoutScreenshotToolbar();
+            LayoutSelectionToolbar();
             Invalidate(previousToolbar, false);
         }
 
-        private void LayoutScreenshotToolbar()
+        private void LayoutSelectionToolbar()
         {
-            if (screenshotToolbar == null) return;
-            screenshotToolbar.Place(toolbarMonitor, DeviceDpi);
+            if (selectionToolbar == null) return;
+            selectionToolbar.Place(toolbarMonitor, DeviceDpi);
         }
 
         protected override void OnDpiChanged(DpiChangedEventArgs e)
         {
             base.OnDpiChanged(e);
-            LayoutScreenshotToolbar();
-            if (screenshotToolbar != null && Visible)
+            LayoutSelectionToolbar();
+            if (selectionToolbar != null && Visible)
                 CaptureNativeMethods.SetWindowPos(Handle, CaptureNativeMethods.HwndTopmost,
                     desktopBounds.X, desktopBounds.Y, desktopBounds.Width, desktopBounds.Height,
                     CaptureNativeMethods.SwpShowWindow);
@@ -519,7 +525,7 @@ namespace SnipStudio
             CaptureNativeMethods.SetWindowPos(Handle, CaptureNativeMethods.HwndTopmost,
                 desktopBounds.X, desktopBounds.Y, desktopBounds.Width, desktopBounds.Height,
                 CaptureNativeMethods.SwpShowWindow);
-            LayoutScreenshotToolbar();
+            LayoutSelectionToolbar();
             Activate();
             Focus();
         }
@@ -593,7 +599,7 @@ namespace SnipStudio
             }
             if (useRecordingArea != null) DrawAdjustmentHandles(graphics);
 
-            if (screenshotToolbar == null) DrawInstructions(graphics);
+            if (selectionToolbar == null) DrawInstructions(graphics);
             if (!selection.IsEmpty)
                 DrawDimensions(graphics);
             if (adjustmentState != null) graphics.Restore(adjustmentState);
@@ -653,7 +659,7 @@ namespace SnipStudio
 
         private void UpdateInstructionLocation()
         {
-            if (screenshotToolbar != null) return;
+            if (selectionToolbar != null) return;
             if (instructionMonitor.Width > 0 && instructionMonitor.Contains(current)) return;
             Point screenPoint = new Point(current.X + desktopBounds.Left, current.Y + desktopBounds.Top);
             instructionMonitor = Screen.FromPoint(screenPoint).Bounds;
@@ -868,7 +874,7 @@ namespace SnipStudio
             Rectangle previousInstructions = instructionBox;
             CaptureWindow previousWindow = hoveredWindow;
             current = next;
-            FollowScreenshotToolbar(current);
+            FollowSelectionToolbar(current);
             UpdateInstructionLocation();
             bool freeformChanged = false;
             if (useRecordingArea != null)
@@ -1197,16 +1203,18 @@ namespace SnipStudio
             return base.ProcessCmdKey(ref message, keyData);
         }
 
-        private sealed class ScreenshotToolbar : Panel
+        private sealed class SelectionToolbar : Panel
         {
             private readonly ToolTip hints = new ToolTip { InitialDelay = 350, ReshowDelay = 100 };
+            private readonly bool recording;
             internal static Color Surface { get { return SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(24, 35, 51); } }
             private static Color Stroke { get { return SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(83, 103, 129); } }
 
-            internal ScreenshotToolbar()
+            internal SelectionToolbar(bool recording)
             {
+                this.recording = recording;
                 Name = "CaptureToolbar";
-                AccessibleName = "Screenshot capture modes";
+                AccessibleName = recording ? "Recording selection modes" : "Screenshot capture modes";
                 AccessibleRole = AccessibleRole.ToolBar;
                 Cursor = Cursors.Default;
                 SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
@@ -1216,7 +1224,7 @@ namespace SnipStudio
 
             internal void AddCommand(CaptureMode? mode, Action action)
             {
-                var button = new CaptureCommandButton(mode) { TabIndex = Controls.Count };
+                var button = new CaptureCommandButton(mode, recording) { TabIndex = Controls.Count };
                 button.Click += delegate { action(); };
                 hints.SetToolTip(button, button.AccessibleName);
                 Controls.Add(button);
@@ -1273,12 +1281,15 @@ namespace SnipStudio
             private bool selected;
             private bool hovered;
 
-            internal CaptureCommandButton(CaptureMode? mode)
+            internal CaptureCommandButton(CaptureMode? mode, bool recording)
             {
                 Mode = mode;
                 Name = mode.HasValue ? mode.Value.ToString() : "Cancel";
-                AccessibleName = mode == CaptureMode.FullScreen ? "Full screen" :
-                    mode == CaptureMode.AllMonitors ? "All monitors" : mode.HasValue ? Name : "Cancel snip";
+                AccessibleName = recording
+                    ? mode == CaptureMode.Rectangle ? "Draw recording area" :
+                        mode == CaptureMode.Window ? "Select window to record" : "Cancel recording selection"
+                    : mode == CaptureMode.FullScreen ? "Full screen" :
+                        mode == CaptureMode.AllMonitors ? "All monitors" : mode.HasValue ? Name : "Cancel snip";
                 FlatStyle = FlatStyle.Flat;
                 Cursor = Cursors.Default;
                 DoubleBuffered = true;
@@ -1309,7 +1320,7 @@ namespace SnipStudio
             protected override void OnPaint(PaintEventArgs e)
             {
                 Graphics graphics = e.Graphics;
-                using (var surface = new SolidBrush(ScreenshotToolbar.Surface))
+                using (var surface = new SolidBrush(SelectionToolbar.Surface))
                     graphics.FillRectangle(surface, ClientRectangle);
                 if (Width < 3 || Height < 3) return;
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1332,7 +1343,7 @@ namespace SnipStudio
                     DrawGlyph(graphics, pen, Mode);
                 graphics.Restore(state);
                 if (Focused && ShowFocusCues)
-                    ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(ClientRectangle, -2, -2), foreground, ScreenshotToolbar.Surface);
+                    ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(ClientRectangle, -2, -2), foreground, SelectionToolbar.Surface);
             }
 
             protected override AccessibleObject CreateAccessibilityInstance() { return new CommandAccessibleObject(this); }

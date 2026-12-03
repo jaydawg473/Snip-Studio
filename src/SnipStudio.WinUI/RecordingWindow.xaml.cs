@@ -425,7 +425,7 @@ public sealed partial class RecordingWindow : Window
                 ReleaseRecordingBoundary();
                 if (!closed)
                 {
-                    RestoreRecordingControls();
+                    RestoreRecordingAffinity();
                     PublishRecordingState(recorder.IsActive);
                     RefreshRecordingPreview();
                 }
@@ -499,7 +499,7 @@ public sealed partial class RecordingWindow : Window
                 {
                     stopTask = null;
                     durationTimer.Stop();
-                    RestoreRecordingControls();
+                    RestoreRecordingAffinity();
                     PublishRecordingState(recorder.IsActive);
                 }
             }
@@ -562,7 +562,7 @@ public sealed partial class RecordingWindow : Window
             if (!closed)
             {
                 durationTimer.Stop();
-                RestoreRecordingControls();
+                RestoreRecordingAffinity();
                 PublishRecordingState(false);
                 RefreshRecordingPreview();
                 UpdateCommands();
@@ -1110,6 +1110,7 @@ public sealed partial class RecordingWindow : Window
         bool hasSelection = candidateCopyPath != null;
         bool showReview = hasVideo || hasSelection;
         bool compact = captureWorkflow && !showReview;
+        UpdateRecordingControlZOrder(compact, active || publishedRecordingState);
         RecordingHeader.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         RecordingSettingsPanel.Visibility = captureWorkflow || showReview ? Visibility.Collapsed : Visibility.Visible;
         RecordingBodyScroll.Visibility = compact && !VideoNotice.IsOpen ? Visibility.Collapsed : Visibility.Visible;
@@ -1360,7 +1361,7 @@ public sealed partial class RecordingWindow : Window
         CancelPendingVideoOpen();
         ReleaseRecordingOutline(ref recordingPreview);
         ReleaseRecordingBoundary();
-        RestoreRecordingControls();
+        RestoreRecordingAffinity();
         lifetime.Cancel();
         ++videoGeneration;
         metadataCancellation?.Cancel();

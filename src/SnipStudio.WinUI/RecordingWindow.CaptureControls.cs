@@ -14,8 +14,16 @@ public sealed partial class RecordingWindow
     private static readonly object recordingCompositionGate = new();
     private RecordingBoundaryOverlay? recordingPreview;
     private bool selectingRecordingRegion;
-    private (OverlappedPresenter Presenter, bool WasAlwaysOnTop)? recordingPresenter;
     private (nint Window, uint PreviousAffinity)? recordingAffinity;
+
+    private void UpdateRecordingControlZOrder(bool compact, bool recording)
+    {
+        // The floating controls must remain reachable before Start and during
+        // recording. Review windows go back to ordinary desktop stacking.
+        bool keepAbove = compact || recording;
+        if (AppWindow.Presenter is OverlappedPresenter presenter && presenter.IsAlwaysOnTop != keepAbove)
+            presenter.IsAlwaysOnTop = keepAbove;
+    }
 
     internal void ActivateRecordingCapture()
     {
@@ -56,12 +64,9 @@ public sealed partial class RecordingWindow
     private async Task<RecordingRegion> PrepareRecordingControlsAsync(RecordingRegion requestedRegion, CancellationToken token)
     {
         RecordingRegion region = RecordingBoundaryOverlay.ClipToDesktop(requestedRegion);
+        UpdateRecordingControlZOrder(compact: captureWorkflow && videoPath is null && candidateCopyPath is null,
+            recording: true);
         _ = TryShowRecordingOutline(region, ref recordingBoundary);
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            recordingPresenter = (presenter, presenter.IsAlwaysOnTop);
-            presenter.IsAlwaysOnTop = true;
-        }
 
         bool excluded = TryExcludeRecordingControls();
         bool outlined = recordingBoundary?.HasCompleteOutline == true;
@@ -101,15 +106,6 @@ public sealed partial class RecordingWindow
         if (GetWindowDisplayAffinity(window, out uint actualAffinity) && actualAffinity == ExcludeFromCapture) return true;
         RestoreRecordingAffinity();
         return false;
-    }
-
-    private void RestoreRecordingControls()
-    {
-        RestoreRecordingAffinity();
-        var presenterState = recordingPresenter;
-        recordingPresenter = null;
-        if (!closed && presenterState is { } previous)
-            previous.Presenter.IsAlwaysOnTop = previous.WasAlwaysOnTop;
     }
 
     private void RestoreRecordingAffinity()
