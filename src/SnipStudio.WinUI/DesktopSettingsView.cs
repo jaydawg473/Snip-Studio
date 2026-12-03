@@ -272,6 +272,7 @@ internal sealed class DesktopSettingsView : Window
         AddToggle(page, "Start with a compact window", draft.StartCompact, value => draft.StartCompact = value);
         AddToggle(page, "Resize the window to fit new snips", draft.ResizeToSnip, value => draft.ResizeToSnip = value);
         AddToggle(page, "Require Ctrl when using the wheel to zoom", draft.RequireCtrlForWheelZoom, value => draft.RequireCtrlForWheelZoom = value);
+        AddFileToolbarChoices(page);
         AddHeading(page, "External image editor");
         var editorList = new ComboBox { Header = "Installed editor", HorizontalAlignment = HorizontalAlignment.Stretch };
         var refresh = new Button { Content = "Refresh installed editors", VerticalAlignment = VerticalAlignment.Bottom };
@@ -331,6 +332,45 @@ internal sealed class DesktopSettingsView : Window
             await RefreshEditorsAsync();
         };
         return page;
+    }
+
+    private void AddFileToolbarChoices(StackPanel page)
+    {
+        AddHeading(page, "File toolbar");
+        page.Children.Add(Label("Choose which commands appear on the toolbar. Other commands stay in More options."));
+        (FileToolbarActions Action, string Label)[] choices =
+        [
+            (FileToolbarActions.Open, "Open"),
+            (FileToolbarActions.RecentFiles, "Recent files"),
+            (FileToolbarActions.Paste, "Paste"),
+            (FileToolbarActions.Save, "Save"),
+            (FileToolbarActions.CopyImage, "Copy image"),
+            (FileToolbarActions.Share, "Share image"),
+            (FileToolbarActions.SaveAs, "Save image as…"),
+            (FileToolbarActions.Redact, "Redact for sharing…"),
+            (FileToolbarActions.Print, "Print image")
+        ];
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (int i = 0; i < choices.Length; i++)
+        {
+            var (action, label) = choices[i];
+            var checkbox = new CheckBox
+            {
+                Content = Label(label),
+                IsChecked = (draft.MainToolbarActions & action) != 0,
+                MinWidth = 0
+            };
+            AutomationProperties.SetName(checkbox, label);
+            checkbox.Checked += (_, _) => draft.MainToolbarActions |= action;
+            checkbox.Unchecked += (_, _) => draft.MainToolbarActions &= ~action;
+            if (i % 2 == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(checkbox, i / 2);
+            Grid.SetColumn(checkbox, i % 2);
+            grid.Children.Add(checkbox);
+        }
+        page.Children.Add(grid);
     }
 
     private StackPanel CreateShortcutsPage()

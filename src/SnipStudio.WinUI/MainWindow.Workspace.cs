@@ -6,12 +6,14 @@ namespace SnipStudio.WinUI;
 public sealed partial class MainWindow
 {
     private readonly Dictionary<DependencyObject, object> suppressedWorkspaceTooltips = [];
+    private FileToolbarActions appliedFileToolbarActions = FileToolbarActions.Default;
     private ICommandBarElement[] horizontalAnnotationCommands = [];
     private ICommandBarElement[] annotationOverflowCommands = [];
     private bool annotationToolbarOnSide;
 
     private void ApplyWorkspacePreferences()
     {
+        ApplyFileToolbarPreferences();
         string edge = preferences.AnnotationToolbarPosition;
         bool bottom = edge == "Bottom";
         bool side = edge is "Left" or "Right";
@@ -22,6 +24,39 @@ public sealed partial class MainWindow
         if (annotationToolbarOnSide != side) MoveAnnotationCommands(side);
         UpdateAnnotationToolbarState(!busy && !applicationExitPending);
         ApplyWorkspaceTooltips();
+    }
+
+    private void ApplyFileToolbarPreferences()
+    {
+        FileToolbarActions selected = preferences.MainToolbarActions;
+        if (selected == appliedFileToolbarActions) return;
+
+        (FileToolbarActions Action, AppBarButton Button)[] commands =
+        [
+            (FileToolbarActions.Open, OpenButton),
+            (FileToolbarActions.RecentFiles, RecentFilesButton),
+            (FileToolbarActions.Paste, PasteButton),
+            (FileToolbarActions.Save, SaveButton),
+            (FileToolbarActions.CopyImage, CopyButton),
+            (FileToolbarActions.Share, ShareButton),
+            (FileToolbarActions.SaveAs, SaveAsButton),
+            (FileToolbarActions.Redact, RedactForSharingButton),
+            (FileToolbarActions.Print, PrintButton)
+        ];
+
+        FileBar.IsOpen = false;
+        foreach (var (_, button) in commands)
+        {
+            FileBar.PrimaryCommands.Remove(button);
+            FileBar.SecondaryCommands.Remove(button);
+        }
+        int primary = 0, secondary = 0;
+        foreach (var (action, button) in commands)
+        {
+            if ((selected & action) != 0) FileBar.PrimaryCommands.Insert(primary++, button);
+            else FileBar.SecondaryCommands.Insert(secondary++, button);
+        }
+        appliedFileToolbarActions = selected;
     }
 
     private void MoveAnnotationCommands(bool toSide)

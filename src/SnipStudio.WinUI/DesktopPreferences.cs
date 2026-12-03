@@ -7,6 +7,23 @@ using SnipStudio.WinUI.Backend;
 
 namespace SnipStudio.WinUI;
 
+[Flags]
+public enum FileToolbarActions
+{
+    None = 0,
+    Open = 1,
+    RecentFiles = 2,
+    Paste = 4,
+    Save = 8,
+    CopyImage = 16,
+    Share = 32,
+    SaveAs = 64,
+    Redact = 128,
+    Print = 256,
+    Default = Open | RecentFiles | Paste | Save | CopyImage | Share,
+    All = Default | SaveAs | Redact | Print
+}
+
 /// <summary>Snip Studio preferences stored in the current JSON profile.</summary>
 public sealed class DesktopPreferences
 {
@@ -29,6 +46,7 @@ public sealed class DesktopPreferences
     public bool StartCompact { get; set; } = true;
     public bool ShowTooltips { get; set; } = true;
     public string AnnotationToolbarPosition { get; set; } = "Top";
+    public FileToolbarActions MainToolbarActions { get; set; } = FileToolbarActions.Default;
     public bool DefaultMicrophone { get; set; } = true;
     public bool DefaultSystemAudio { get; set; } = true;
     public string DefaultMicrophoneDeviceId { get; set; } = "";
@@ -83,6 +101,7 @@ public sealed class DesktopPreferences
         {
             "Right" => "Right", "Bottom" => "Bottom", "Left" => "Left", _ => "Top"
         };
+        MainToolbarActions &= FileToolbarActions.All;
         DefaultMicrophoneDeviceId ??= "";
         DefaultSystemAudioDeviceId ??= "";
         LastUpdateCheckUtc ??= "";

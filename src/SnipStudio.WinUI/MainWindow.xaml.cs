@@ -713,7 +713,6 @@ public sealed partial class MainWindow : Window
     {
         if (ZoomPanel is null) return;
         UpdateWindowMinimums();
-        FileBar.MaxWidth = Math.Clamp(args.NewSize.Width - 368, 44, 228);
         DelayButton.Visibility = args.NewSize.Width < 440 ? Visibility.Collapsed : Visibility.Visible;
         CaptureOptionsButton.Visibility = args.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
         CaptureMoreButton.Visibility = args.NewSize.Width < 440 ? Visibility.Visible : Visibility.Collapsed;

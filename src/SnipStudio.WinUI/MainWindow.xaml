@@ -101,7 +101,7 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Grid.ColumnSpan="3" Background="{ThemeResource StudioToolbarBrush}" Padding="12,10,12,10" ColumnSpacing="8">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
             <ContentControl x:Name="CaptureBar" IsTabStop="False" HorizontalAlignment="Left" HorizontalContentAlignment="Left" VerticalContentAlignment="Center">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Button x:Name="CaptureButton" Width="104" Style="{StaticResource StudioCaptureActionStyle}" Background="{ThemeResource StudioPrimaryBrush}" Foreground="{ThemeResource StudioPrimaryForegroundBrush}" Padding="10,0" Margin="0,0,10,0" HorizontalContentAlignment="Left" Click="OnCaptureClicked" AutomationProperties.Name="New snip" ToolTipService.ToolTip="New snip (Ctrl+N)">
@@ -148,9 +148,12 @@
                     </Button>
                 </StackPanel>
             </ContentControl>
-            <CommandBar x:Name="FileBar" Grid.Column="1" MaxWidth="228" DefaultLabelPosition="Right" ClosedDisplayMode="Compact" IsOpen="False" IsDynamicOverflowEnabled="True" OverflowButtonVisibility="Auto" HorizontalAlignment="Right" Background="Transparent" Padding="0">
+            <CommandBar x:Name="FileBar" Grid.Column="1" DefaultLabelPosition="Right" ClosedDisplayMode="Compact" IsOpen="False" IsDynamicOverflowEnabled="True" OverflowButtonVisibility="Auto" HorizontalAlignment="Right" Background="Transparent" Padding="0" AutomationProperties.Name="File toolbar">
                 <CommandBar.Resources><ResourceDictionary><x:Double x:Key="AppBarThemeCompactHeight">34</x:Double><x:Double x:Key="AppBarThemeMinHeight">34</x:Double></ResourceDictionary></CommandBar.Resources>
                 <AppBarButton x:Name="OpenButton" Icon="OpenFile" Label="Open" LabelPosition="Collapsed" Click="OnOpenClicked" ToolTipService.ToolTip="Open an image or editable snip (Ctrl+O)" />
+                <AppBarButton x:Name="RecentFilesButton" Label="Recent files" LabelPosition="Collapsed" Click="OnRecentClicked" ToolTipService.ToolTip="Recent files">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
+                </AppBarButton>
                 <AppBarButton x:Name="PasteButton" Icon="Paste" Label="Paste" LabelPosition="Collapsed" Click="OnPasteClicked" ToolTipService.ToolTip="Paste an image (Ctrl+V)" />
                 <AppBarButton x:Name="SaveButton" Icon="Save" Label="Save" LabelPosition="Collapsed" Click="OnSaveClicked" ToolTipService.ToolTip="Save (Ctrl+S)" IsEnabled="False" />
                 <AppBarButton x:Name="CopyButton" Icon="Copy" Label="Copy image" LabelPosition="Collapsed" Click="OnCopyClicked" ToolTipService.ToolTip="Copy the current image" />
@@ -158,11 +161,12 @@
                 <AppBarButton x:Name="RetryPreviewButton" Icon="Refresh" Label="Retry preview" LabelPosition="Collapsed" Click="OnRetryPreviewClicked" Visibility="Collapsed" />
                 <CommandBar.SecondaryCommands>
                     <AppBarButton Icon="NewWindow" Label="New editor window" Click="OnNewWindowClicked" />
-                    <AppBarButton x:Name="SaveAsButton" Icon="Save" Label="Save image as…" Click="OnSaveAsClicked" />
+                    <AppBarButton x:Name="SaveAsButton" Icon="Save" Label="Save image as…" LabelPosition="Collapsed" Click="OnSaveAsClicked" ToolTipService.ToolTip="Save image as (Ctrl+Shift+S)" />
                     <AppBarButton x:Name="SaveEditableProjectButton" Icon="Save" Label="Save editable snip…" Click="OnSaveEditableProjectClicked" />
-                    <AppBarButton x:Name="RedactForSharingButton" Label="Redact for sharing…" Click="OnRedactForSharingClicked" />
-                    <AppBarButton x:Name="PrintButton" Icon="Print" Label="Print image" Click="OnPrintClicked" />
-                    <AppBarButton Icon="Folder" Label="Recent files" Click="OnRecentClicked" />
+                    <AppBarButton x:Name="RedactForSharingButton" Label="Redact for sharing…" LabelPosition="Collapsed" Click="OnRedactForSharingClicked" ToolTipService.ToolTip="Redact for sharing">
+                        <AppBarButton.Icon><PathIcon Data="M 2,3 L 18,3 L 18,5 L 2,5 Z M 2,8 L 15,8 L 15,12 L 2,12 Z M 2,15 L 18,15 L 18,17 L 2,17 Z" /></AppBarButton.Icon>
+                    </AppBarButton>
+                    <AppBarButton x:Name="PrintButton" Icon="Print" Label="Print image" LabelPosition="Collapsed" Click="OnPrintClicked" ToolTipService.ToolTip="Print image (Ctrl+P)" />
                     <AppBarButton Icon="Camera" Label="Capture open snips…" Click="OnCaptureOpenSnipsClicked" />
                     <AppBarButton Icon="Folder" Label="Open screenshots folder" Click="OnOpenScreenshotFolderClicked" />
                     <AppBarButton Icon="Folder" Label="Open recordings folder" Click="OnOpenRecordingFolderClicked" />

@@ -102,6 +102,7 @@ internal static partial class Program
             && rememberedChoices.RecentInkColors.Length == 8,
             "Saving an older Settings draft retains recent colors and Save As folder while persisting capture shape");
 
+        CheckMainToolbarPreferences(folder);
         CheckUnknownPreferenceJson(folder);
         CheckSettingsRecovery(folder);
         CheckIncompleteSettingsRecovery(folder);
@@ -110,6 +111,44 @@ internal static partial class Program
         CheckSettingsBackupRefresh(folder);
         await CheckSettingsAtomicSharingAsync(folder);
         await CheckSettingsConcurrentRepetitionAsync(folder);
+    }
+
+    private static void CheckMainToolbarPreferences(string folder)
+    {
+        string path = Path.Combine(folder, "main-toolbar.json");
+        File.WriteAllText(path, """{"Preferences":{"Theme":"Dark"},"RecentPaths":[]}""");
+        var toolbarStore = new DesktopPreferencesStore(path);
+        var themeStore = new DesktopPreferencesStore(path);
+        DesktopPreferences toolbarEdit = toolbarStore.Load(), themeEdit = themeStore.Load();
+        Check((int)toolbarEdit.MainToolbarActions == 63 && toolbarEdit.Theme == "Dark" && toolbarStore.LoadWarning is null,
+            "An older profile loads the six default file toolbar actions and retains its saved theme");
+
+        toolbarEdit.MainToolbarActions = FileToolbarActions.SaveAs | FileToolbarActions.Redact | FileToolbarActions.Print;
+        toolbarStore.Save(toolbarEdit);
+        themeEdit.Theme = "Light";
+        themeStore.Save(themeEdit);
+        var reopenedStore = new DesktopPreferencesStore(path);
+        DesktopPreferences reopened = reopenedStore.Load();
+        Check((int)reopened.MainToolbarActions == 448 && reopened.Theme == "Light",
+            "The optional file toolbar actions survive save, reopen and a stale editor's unrelated change");
+
+        reopened.MainToolbarActions = FileToolbarActions.None;
+        reopenedStore.Save(reopened);
+        Check((int)new DesktopPreferencesStore(path).Load().MainToolbarActions == 0,
+            "An explicitly empty file toolbar survives save and reopen");
+
+        string unknownPath = Path.Combine(folder, "main-toolbar-unknown-bits.json");
+        File.WriteAllText(unknownPath, """{"Preferences":{"MainToolbarActions":1088,"Theme":"Dark"},"RecentPaths":[]}""");
+        var unknownStore = new DesktopPreferencesStore(unknownPath);
+        DesktopPreferences unknown = unknownStore.Load();
+        Check(unknown.MainToolbarActions == FileToolbarActions.SaveAs && unknown.Theme == "Dark" && unknownStore.LoadWarning is null,
+            "Loading file toolbar flags clears unknown bits without losing the supported actions or other preferences");
+        unknown.MainToolbarActions = FileToolbarActions.Print | (FileToolbarActions)int.MinValue;
+        unknownStore.Save(unknown);
+        using JsonDocument saved = JsonDocument.Parse(File.ReadAllBytes(unknownPath));
+        Check(saved.RootElement.GetProperty("Preferences").GetProperty("MainToolbarActions").GetInt32() == 256 &&
+            new DesktopPreferencesStore(unknownPath).Load().MainToolbarActions == FileToolbarActions.Print,
+            "Saving file toolbar flags clears unsupported incoming bits before writing");
     }
 
     private static void CheckUnknownPreferenceJson(string folder)
