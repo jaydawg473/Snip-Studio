@@ -129,25 +129,21 @@ public static class DesktopImageActions
     {
         Validate(png);
         if (hwnd == 0) throw new ArgumentException("A live editor window is required for Share.", nameof(hwnd));
-        if (shares.ContainsKey(hwnd)) throw new InvalidOperationException("The previous Windows Share operation is still open. Finish or cancel it before sharing another image.");
-        InMemoryRandomAccessStream stream = await CreateStreamAsync(png);
+        var payload = new SharePayload(hwnd);
+        if (!shares.TryAdd(hwnd, payload)) throw new InvalidOperationException("The previous Windows Share operation is still open. Finish or cancel it before sharing another image.");
         Guid iid = ManagerInterface;
         nint managerPointer = 0;
-        SharePayload? payload = null;
         try
         {
+            payload.SetImage(await DesktopShareImage.CreateAsync(png));
             IDataTransferManagerInterop interop = DataTransferManager.As<IDataTransferManagerInterop>();
             managerPointer = interop.GetForWindow(hwnd, ref iid);
-            var manager = MarshalInterface<DataTransferManager>.FromAbi(managerPointer);
-            payload = new SharePayload(hwnd, manager, stream);
-            shares.Add(hwnd, payload);
-            manager.DataRequested += payload.OnDataRequested;
+            payload.Register(MarshalInterface<DataTransferManager>.FromAbi(managerPointer));
             interop.ShowShareUIForWindow(hwnd);
         }
         catch
         {
-            if (payload is not null) payload.Dispose();
-            else stream.Dispose();
+            payload.Dispose();
             throw;
         }
         finally { if (managerPointer != 0) Marshal.Release(managerPointer); }
@@ -186,38 +182,79 @@ public static class DesktopImageActions
     private sealed class SharePayload : IDisposable
     {
         private readonly nint hwnd;
-        private readonly DataTransferManager manager;
-        private readonly InMemoryRandomAccessStream stream;
+        private DataTransferManager? manager;
+        private DesktopShareImage? image;
         private DataPackage? data;
         private bool disposed;
-        internal SharePayload(nint hwnd, DataTransferManager manager, InMemoryRandomAccessStream stream)
-        { this.hwnd = hwnd; this.manager = manager; this.stream = stream; }
+        internal SharePayload(nint hwnd) => this.hwnd = hwnd;
+
+        internal void SetImage(DesktopShareImage prepared)
+        {
+            if (disposed)
+            {
+                prepared.Dispose();
+                throw new InvalidOperationException("The snip window closed before Windows Share could open.");
+            }
+            image = prepared;
+        }
+
+        internal void Register(DataTransferManager transferManager)
+        {
+            manager = transferManager;
+            manager.DataRequested += OnDataRequested;
+        }
 
         internal void OnDataRequested(DataTransferManager sender, DataRequestedEventArgs args)
         {
-            if (disposed) { args.Request.FailWithDisplayText("This image is no longer available. Return to Snip Studio and Share again."); return; }
-            data = args.Request.Data;
-            data.Properties.Title = "Snip Studio image";
-            data.Properties.Description = "An image shared from Snip Studio.";
-            data.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
-            data.ShareCompleted += OnCompleted;
-            data.ShareCanceled += OnCanceled;
+            DataRequest request = args.Request;
+            if (image is null || disposed)
+            {
+                request.FailWithDisplayText("This image is no longer available. Return to Snip Studio and Share again.");
+                return;
+            }
+
+            try
+            {
+                DataPackage next = request.Data;
+                image.AddTo(next);
+                if (ReferenceEquals(next, data)) return;
+                DetachData();
+                data = next;
+                data.ShareCompleted += OnCompleted;
+                data.ShareCanceled += OnCanceled;
+            }
+            catch (Exception error) when (error is COMException or IOException or UnauthorizedAccessException)
+            {
+                try { request.FailWithDisplayText("Windows could not prepare the PNG attachment. Return to Snip Studio and Share again."); }
+                finally { Dispose(); }
+            }
         }
 
         private void OnCompleted(DataPackage sender, ShareCompletedEventArgs args) => Dispose();
         private void OnCanceled(DataPackage sender, object args) => Dispose();
+
+        private void DetachData()
+        {
+            if (data is null) return;
+            data.ShareCompleted -= OnCompleted;
+            data.ShareCanceled -= OnCanceled;
+            data = null;
+        }
+
         public void Dispose()
         {
             if (disposed) return;
             disposed = true;
-            manager.DataRequested -= OnDataRequested;
-            if (data is not null)
-            {
-                data.ShareCompleted -= OnCompleted;
-                data.ShareCanceled -= OnCanceled;
-            }
             shares.Remove(hwnd);
-            stream.Dispose();
+            try
+            {
+                if (manager is not null) manager.DataRequested -= OnDataRequested;
+            }
+            finally
+            {
+                try { DetachData(); }
+                finally { image?.Dispose(); image = null; }
+            }
         }
     }
 

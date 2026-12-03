@@ -14,7 +14,8 @@ public sealed class CaptureRequest
     public bool KeepOwnerVisible { get; init; }
     public IReadOnlyList<nint> AdditionalWindowsToHide { get; init; } = Array.Empty<nint>();
     public CaptureKind Kind { get; init; } = CaptureKind.Rectangle;
-    public bool AllowScreenshotModeChange { get; init; }
+    /// <summary>Interactive screenshots offer capture modes on the overlay by default.</summary>
+    public bool AllowScreenshotModeChange { get; init; } = true;
     public int DelaySeconds { get; init; }
     public bool UseHdrColorCorrection { get; init; }
     public bool HideTaskbars { get; init; }

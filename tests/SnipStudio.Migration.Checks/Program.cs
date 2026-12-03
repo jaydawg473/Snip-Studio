@@ -178,6 +178,8 @@ internal static partial class Program
         completedGroups.Add("Capture request rejection and pre-canceled calls without desktop input");
         CheckScreenshotModePicker(output);
         completedGroups.Add("Screenshot mode picker switches capture targets and preserves frozen pixels");
+        await CheckWindowsShareAttachmentAsync();
+        completedGroups.Add("Windows Share carries a readable PNG attachment and bitmap");
         await CheckCaptureFailureRecoveryAsync();
         CheckRecordingAdjustmentRepaint();
         completedGroups.Add("Recording area moves and resizes repaint the same desktop pixels as a clean render");

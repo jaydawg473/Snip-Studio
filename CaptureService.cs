@@ -332,7 +332,7 @@ namespace SnipStudio
         private readonly List<CaptureWindow> windows;
         private readonly List<CaptureWindow> modeMonitors;
         private readonly ScreenshotToolbar screenshotToolbar;
-        private readonly Rectangle toolbarMonitor;
+        private Rectangle toolbarMonitor;
         private readonly List<Point> freeformPoints = new List<Point>();
         private readonly Font instructionFont = new Font("Segoe UI", 11f, FontStyle.Regular);
         private readonly Font detailFont = new Font("Segoe UI", 9f, FontStyle.Regular);
@@ -480,6 +480,20 @@ namespace SnipStudio
             if (SelectsWholeTarget && ClientRectangle.Contains(pointer) && !screenshotToolbar.Bounds.Contains(pointer))
                 UpdateHoveredWindow(current);
             Invalidate();
+        }
+
+        private void FollowScreenshotToolbar(Point pointer)
+        {
+            if (screenshotToolbar == null || dragging || wholeTargetPressed || toolbarMonitor.Contains(pointer))
+                return;
+
+            CaptureWindow monitor = modeMonitors.Find(target => target.Bounds.Contains(pointer));
+            if (monitor == null) return;
+
+            Rectangle previousToolbar = screenshotToolbar.Bounds;
+            toolbarMonitor = monitor.Bounds;
+            LayoutScreenshotToolbar();
+            Invalidate(previousToolbar, false);
         }
 
         private void LayoutScreenshotToolbar()
@@ -854,6 +868,7 @@ namespace SnipStudio
             Rectangle previousInstructions = instructionBox;
             CaptureWindow previousWindow = hoveredWindow;
             current = next;
+            FollowScreenshotToolbar(current);
             UpdateInstructionLocation();
             bool freeformChanged = false;
             if (useRecordingArea != null)

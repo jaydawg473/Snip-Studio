@@ -36,6 +36,8 @@ internal static partial class Program
             "The hidden capture toolbar offers each screenshot type and an accessible Cancel button");
         CheckSelected("Rectangle");
         SaveToolbarPreview();
+        Check(new SnipStudio.WinUI.Backend.CaptureRequest().AllowScreenshotModeChange,
+            "A normal screenshot request enables the capture toolbar without an entry-point override");
 
         // Drive the same WinForms events that the live overlay receives. The
         // synthetic fixture keeps the overlay hidden and never moves the mouse.
@@ -43,7 +45,17 @@ internal static partial class Program
         var press = MouseHandler("OnMouseDown");
         var release = MouseHandler("OnMouseUp");
 
+        move(overlay, Mouse(MouseButtons.None, 110, 150));
+        Check(toolbar.Left >= 0 && toolbar.Right <= 480, "The toolbar follows the pointer to the left display");
+        move(overlay, Mouse(MouseButtons.None, 630, 150));
+        Check(toolbar.Left >= 480 && toolbar.Right <= 960, "The toolbar follows the pointer to the right display");
+        press(overlay, Mouse(MouseButtons.Left, 630, 150));
+        move(overlay, Mouse(MouseButtons.Left, 110, 150));
+        Check(toolbar.Left >= 480, "The toolbar keeps its position during a cross-display drag");
         SelectMode("Window");
+        move(overlay, Mouse(MouseButtons.None, 112, 150));
+        Check(toolbar.Right <= 480, "The toolbar can follow the pointer again after the selection resets");
+
         press(overlay, Mouse(MouseButtons.Left, 78, 90));
         CheckCrop(windowBounds, "Window selects the topmost window and copies its exact frozen pixels");
 
