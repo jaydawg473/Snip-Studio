@@ -35,8 +35,9 @@ internal sealed class RecentSnipsWindow : Window
     private readonly DispatcherTimer hoverDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private IReadOnlyList<string> shownPaths = Array.Empty<string>();
     private ListViewItem? hoveredItem;
+    private ListViewItem? previewedItem;
     private CancellationTokenSource? rowThumbnails;
-    private CancellationTokenSource? selectedThumbnail;
+    private CancellationTokenSource? previewThumbnail;
     private string? acceptedPath;
     private bool closed;
 
@@ -110,18 +111,19 @@ internal sealed class RecentSnipsWindow : Window
         refresh.Click += async (_, _) => await RefreshAsync();
         open.Click += (_, _) => OpenSelection();
         cancel.Click += (_, _) => Close();
-        hoverDelay.Tick += (_, _) =>
+        hoverDelay.Tick += async (_, _) =>
         {
             hoverDelay.Stop();
-            ListViewItem? item = hoveredItem;
-            hoveredItem = null;
-            if (item is not null) list.SelectedItem = item;
+            if (hoveredItem is { } item) await ShowPreviewAsync(item);
         };
         list.SelectionChanged += async (_, _) =>
         {
+            if (closed) return;
             hoverDelay.Stop();
             hoveredItem = null;
-            await ShowSelectionAsync();
+            var selected = list.SelectedItem as ListViewItem;
+            open.IsEnabled = selected?.Tag is string path && !path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+            await ShowPreviewAsync(selected);
         };
         contentArea.SizeChanged += (_, args) => ArrangePreview(args.NewSize.Width);
         Closed += OnClosed;
@@ -130,7 +132,10 @@ internal sealed class RecentSnipsWindow : Window
         _ = new DesktopWindowSizing(this, owner, 850, 650, 620, 450);
     }
 
-    internal static async Task<string?> ShowAsync(WindowId owner, Func<IReadOnlyList<string>> readAppPaths, string theme, CancellationToken token)
+    internal bool CanCloseWithEditor => !closed && acceptedPath is null;
+
+    internal static async Task<string?> ShowAsync(WindowId owner, Func<IReadOnlyList<string>> readAppPaths, string theme,
+        Action<RecentSnipsWindow?> setChooser, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(readAppPaths);
         token.ThrowIfCancellationRequested();
@@ -138,8 +143,13 @@ internal sealed class RecentSnipsWindow : Window
         using CancellationTokenRegistration registration = token.Register(() =>
             window.DispatcherQueue.TryEnqueue(() => { if (!window.closed) window.Close(); }));
         window.Activate();
-        _ = window.RefreshAsync();
-        return await window.completion.Task;
+        setChooser(window);
+        try
+        {
+            _ = window.RefreshAsync();
+            return await window.completion.Task;
+        }
+        finally { setChooser(null); }
     }
 
     private void ArrangePreview(double width)
@@ -228,11 +238,12 @@ internal sealed class RecentSnipsWindow : Window
                 hoverDelay.Stop();
                 hoverDelay.Start();
             };
-            item.PointerExited += (_, _) =>
+            item.PointerExited += async (_, _) =>
             {
                 if (!ReferenceEquals(hoveredItem, item)) return;
                 hoveredItem = null;
                 hoverDelay.Stop();
+                await ShowPreviewAsync(list.SelectedItem as ListViewItem);
             };
             item.DoubleTapped += (_, _) =>
             {
@@ -260,22 +271,22 @@ internal sealed class RecentSnipsWindow : Window
         }
     }
 
-    private async Task ShowSelectionAsync()
+    private async Task ShowPreviewAsync(ListViewItem? item)
     {
-        if (closed) return;
-        selectedThumbnail?.Cancel();
-        selectedThumbnail?.Dispose();
-        selectedThumbnail = null;
+        if (closed || ReferenceEquals(previewedItem, item)) return;
+        previewedItem = item;
+        previewThumbnail?.Cancel();
+        previewThumbnail?.Dispose();
+        previewThumbnail = null;
         previewImage.Source = null;
-        string? path = (list.SelectedItem as ListViewItem)?.Tag as string;
-        open.IsEnabled = path is not null && !path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+        string? path = item?.Tag as string;
         previewPath.Text = path ?? "";
         if (path is null)
         {
             previewText.Text = "Select a file to preview.";
             return;
         }
-        if (!open.IsEnabled)
+        if (path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
         {
             previewText.Text = "Exported PDF. Open its source snip to keep editing.";
             return;
@@ -286,8 +297,8 @@ internal sealed class RecentSnipsWindow : Window
             return;
         }
         previewText.Text = "Loading preview…";
-        selectedThumbnail = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        CancellationToken token = selectedThumbnail.Token;
+        previewThumbnail = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        CancellationToken token = previewThumbnail.Token;
         BitmapImage? image = await ReadThumbnailAsync(path, 640, token);
         if (closed || token.IsCancellationRequested) return;
         previewImage.Source = image;
@@ -358,7 +369,7 @@ internal sealed class RecentSnipsWindow : Window
         hoveredItem = null;
         lifetime.Cancel();
         rowThumbnails?.Dispose();
-        selectedThumbnail?.Dispose();
+        previewThumbnail?.Dispose();
         lifetime.Dispose();
         completion.TrySetResult(acceptedPath);
     }

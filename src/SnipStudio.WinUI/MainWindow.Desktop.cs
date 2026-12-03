@@ -123,16 +123,23 @@ public sealed partial class MainWindow
         SetTool(selectedTool, whileBusy: true, revealOptions: !contextDismissed);
     }
 
-    private async void OnRecentClicked(object sender, RoutedEventArgs args) => await RunActionAsync("Recent files", async () =>
+    private RecentSnipsWindow? activeRecentSnipsChooser;
+
+    private async void OnRecentClicked(object sender, RoutedEventArgs args)
     {
-        string? path = await DesktopDialogs.ShowRecentAsync(AppWindow.Id, () => preferencesStore.RecentPaths, preferences.Theme, ActionToken);
-        if (path is null) return false;
-        ActionToken.ThrowIfCancellationRequested();
-        if (IsVideoPath(path)) { OpenRecordingWindow(path); return true; }
-        if (string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("This entry is an exported PDF. Open the original image to continue editing; PDF import is not supported.");
-        return await OpenPathCoreAsync(path);
-    }, commitDraft: false);
+        if (closed || busy || closePending || applicationExitPending) return;
+        await TrackPassiveEditorActionAsync(RunActionAsync("Recent files", async () =>
+        {
+            string? path = await DesktopDialogs.ShowRecentAsync(AppWindow.Id, () => preferencesStore.RecentPaths,
+                preferences.Theme, chooser => activeRecentSnipsChooser = chooser, ActionToken);
+            if (path is null) return false;
+            ActionToken.ThrowIfCancellationRequested();
+            if (IsVideoPath(path)) { OpenRecordingWindow(path); return true; }
+            if (string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("This entry is an exported PDF. Open the original image to continue editing; PDF import is not supported.");
+            return await OpenPathCoreAsync(path);
+        }, commitDraft: false));
+    }
 
     public Task OpenInitialPathAsync(string path) => RunActionAsync("Opening file…", async () =>
     {

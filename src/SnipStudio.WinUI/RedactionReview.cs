@@ -45,7 +45,7 @@ internal sealed class RedactionReview
     private BitmapImage? originalBitmap;
     private Task? activeOperation;
     private CancellationToken cancellationToken;
-    private bool working, publishing, ended, reviewReady;
+    private bool working, publishing, ended, reviewReady, presented;
     private string? published;
 
     internal RedactionReview(Grid host, WindowId owner, PreviewSnapshot original,
@@ -157,9 +157,11 @@ internal sealed class RedactionReview
         cancellationToken.ThrowIfCancellationRequested();
         host.Children.Add(layout);
         host.Visibility = Visibility.Visible;
+        presented = true;
         try { await finish.Task.WaitAsync(actionToken); }
         finally
         {
+            presented = false;
             ended = true;
             lifetime.Cancel();
             try
@@ -173,6 +175,15 @@ internal sealed class RedactionReview
             }
         }
         return published;
+    }
+
+    internal bool CanCloseWithEditor => presented && !ended && !working && !publishing;
+
+    internal bool TryCloseWithEditor()
+    {
+        if (!CanCloseWithEditor) return false;
+        RequestClose();
+        return true;
     }
 
     private void RequestClose()

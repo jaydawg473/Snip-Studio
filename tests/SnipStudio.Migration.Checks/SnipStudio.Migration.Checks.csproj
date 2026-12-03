@@ -21,6 +21,7 @@
     <Compile Include="../../src/SnipStudio.WinUI/RecognizedTextSpotlightLayout.cs" Link="Frontend/RecognizedTextSpotlightLayout.cs" />
     <Compile Include="../../src/SnipStudio.WinUI/TextEditorContrast.cs" Link="Frontend/TextEditorContrast.cs" />
     <Compile Include="../../src/SnipStudio.WinUI/TaskbarDiscardProtocol.cs" Link="Frontend/TaskbarDiscardProtocol.cs" />
+    <Compile Include="../../src/SnipStudio.WinUI/PassiveEditorSurfaceClose.cs" Link="Frontend/PassiveEditorSurfaceClose.cs" />
     <Compile Include="../../src/SnipStudio.WinUI/ObjectTransformGeometry.cs" Link="Frontend/ObjectTransformGeometry.cs" />
     <Compile Include="../../CropFrame.cs" Link="Legacy/CropFrame.cs" />
   </ItemGroup>

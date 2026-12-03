@@ -38,10 +38,11 @@ public static class DesktopDialogs
         finally { root.Changed -= OnRootChanged; }
     }
 
-    public static Task<string?> ShowRecentAsync(WindowId owner, Func<IReadOnlyList<string>> readAppPaths, string theme, CancellationToken token) =>
-        RecentSnipsWindow.ShowAsync(owner, readAppPaths, theme, token);
+    internal static Task<string?> ShowRecentAsync(WindowId owner, Func<IReadOnlyList<string>> readAppPaths, string theme,
+        Action<RecentSnipsWindow?> setChooser, CancellationToken token) =>
+        RecentSnipsWindow.ShowAsync(owner, readAppPaths, theme, setChooser, token);
 
-    public static async Task ShowAboutAsync(XamlRoot root)
+    internal static ContentDialog CreateAboutDialog(XamlRoot root)
     {
         const string website = "https://automation-forge.com";
         var body = new StackPanel { Spacing = 8 };
@@ -93,7 +94,7 @@ public static class DesktopDialogs
             TextWrapping = TextWrapping.Wrap
         });
 
-        await ShowBoundedAsync(new ContentDialog
+        return new ContentDialog
         {
             XamlRoot = root,
             Title = "About Snip Studio",
@@ -106,7 +107,7 @@ public static class DesktopDialogs
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             }
-        }, 520);
+        };
     }
 
     /// <summary>Reviews release metadata and downloads the signed installer only when selected.</summary>

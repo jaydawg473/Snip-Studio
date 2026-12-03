@@ -5,7 +5,48 @@ namespace SnipStudio.WinUI;
 public sealed partial class MainWindow
 {
     private static bool taskbarCloseQueued;
-    private sealed record TaskbarCloseSnapshot(MainWindow Editor, long Revision, TextEditDraft? Draft);
+    private Task? passiveEditorAction;
+    private sealed record TaskbarCloseSnapshot(MainWindow Editor, long Revision, TextEditDraft? Draft, Task? PassiveAction);
+    private bool CanDismissPassiveEditorSurface => passiveEditorAction is { IsCompleted: false } &&
+        (aboutDialog is not null || activeRedactionReview?.CanCloseWithEditor == true ||
+            activeRecentSnipsChooser?.CanCloseWithEditor == true);
+
+    private async Task TrackPassiveEditorActionAsync(Task action)
+    {
+        passiveEditorAction = action;
+        try { await action; }
+        finally
+        {
+            if (ReferenceEquals(passiveEditorAction, action)) passiveEditorAction = null;
+        }
+    }
+
+    private async Task<bool> DismissPassiveEditorSurfaceAsync()
+    {
+        if (!busy) return true;
+        try
+        {
+            return await PassiveEditorSurfaceClose.TryDrainAsync(passiveEditorAction, Dismiss, TimeSpan.FromSeconds(2)) && !busy;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
+        {
+            ReportUnexpectedFailure(exception);
+            return false;
+        }
+
+        bool Dismiss()
+        {
+            if (aboutDialog is { } dialog)
+            {
+                dialog.Hide();
+                return true;
+            }
+            if (activeRedactionReview?.TryCloseWithEditor() == true) return true;
+            if (activeRecentSnipsChooser?.CanCloseWithEditor != true || actionCancellation is not { } cancellation) return false;
+            cancellation.Cancel(); // Recent files closes its own chooser for this action token.
+            return true;
+        }
+    }
 
     internal static bool QueueTaskbarEditorClose(DispatcherQueue dispatcher, MainWindow? source)
     {
@@ -18,13 +59,14 @@ public sealed partial class MainWindow
     {
         MainWindow? owner = null;
         TaskbarCloseSnapshot[] reviewed = [];
+        DesktopSettingsView? reviewedSettings = null;
         bool holdingEditors = false;
         try
         {
             await TaskbarEditorCloseRequest.ReceiveAsync(
                 () => OnTaskbarDispatcherAsync(dispatcher, Prepare),
                 () => OnTaskbarDispatcherAsync(dispatcher, Recheck),
-                () => OnTaskbarDispatcherAsync(dispatcher, Discard)).ConfigureAwait(false);
+                () => OnTaskbarDispatcherAsync(dispatcher, DiscardAsync).Unwrap()).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or OperationCanceledException or UnauthorizedAccessException)
         {
@@ -53,10 +95,11 @@ public sealed partial class MainWindow
         {
             MainWindow[] editors = editorWindows.Where(editor => !editor.closed).ToArray();
             owner = source is { closed: false } ? source : editors.FirstOrDefault();
-            if (owner is null) return TaskbarDiscardStatus.NoEditors;
-            if (applicationExitPending || owner.ShowTaskbarCloseBlocker(editors)) return TaskbarDiscardStatus.Blocked;
+            if (owner is null && settingsWindow is null) return TaskbarDiscardStatus.NoEditors;
+            if (applicationExitPending || ShowTaskbarCloseBlocker(owner, editors)) return TaskbarDiscardStatus.Blocked;
+            reviewedSettings = settingsWindow;
             reviewed = editors.Select(editor => new TaskbarCloseSnapshot(editor, editor.session.Revision,
-                editor.Viewport.CaptureTextDraft())).ToArray();
+                editor.Viewport.CaptureTextDraft(), editor.passiveEditorAction)).ToArray();
             return TaskbarDiscardStatus.Ready;
         }
 
@@ -69,9 +112,14 @@ public sealed partial class MainWindow
             return true;
         }
 
-        bool Discard()
+        async Task<bool> DiscardAsync()
         {
             if (!holdingEditors || !ReviewStillApplies()) return false;
+            bool[] drained = await Task.WhenAll(reviewed.Where(item => !item.Editor.closed)
+                .Select(item => item.Editor.DismissPassiveEditorSurfaceAsync()));
+            if (drained.Any(completed => !completed) || !ReviewStillApplies()) return false;
+
+            settingsWindow?.Close();
             foreach (TaskbarCloseSnapshot item in reviewed)
             {
                 MainWindow editor = item.Editor;
@@ -91,19 +139,21 @@ public sealed partial class MainWindow
                     }
                 }
             }
-            return reviewed.All(item => item.Editor.closed);
+            return settingsWindow is null && reviewed.All(item => item.Editor.closed);
         }
 
         bool ReviewStillApplies()
         {
             MainWindow[] editors = editorWindows.Where(editor => !editor.closed).ToArray();
             MainWindow? active = owner is { closed: false } ? owner : editors.FirstOrDefault();
-            if (active is null || active.ShowTaskbarCloseBlocker(editors)) return false;
-            if (editors.Any(editor => !reviewed.Any(item => item.Editor == editor)) ||
+            if (ShowTaskbarCloseBlocker(active, editors)) return false;
+            if ((settingsWindow is not null && !ReferenceEquals(settingsWindow, reviewedSettings)) ||
+                editors.Any(editor => !reviewed.Any(item => item.Editor == editor)) ||
                 reviewed.Any(item => !item.Editor.closed && (item.Editor.session.Revision != item.Revision ||
-                    item.Editor.Viewport.CaptureTextDraft() != item.Draft)))
+                    item.Editor.Viewport.CaptureTextDraft() != item.Draft ||
+                    item.Editor.busy && !ReferenceEquals(item.Editor.passiveEditorAction, item.PassiveAction))))
             {
-                active.SetStatus("A snip changed during the close request. Your windows are still open.");
+                active?.SetStatus("A snip or Settings changed during the close request. Your windows are still open.");
                 return false;
             }
             return true;
@@ -122,26 +172,26 @@ public sealed partial class MainWindow
         return completed.Task;
     }
 
-    private bool ShowTaskbarCloseBlocker(IEnumerable<MainWindow> editors)
+    private static bool ShowTaskbarCloseBlocker(MainWindow? owner, IEnumerable<MainWindow> editors)
     {
-        if (editors.Any(editor => !editor.closed && (editor.busy || editor.closePending || editor.closePromptOpen ||
+        if (editors.Any(editor => !editor.closed && ((editor.busy && !editor.CanDismissPassiveEditorSurface) || editor.closePending || editor.closePromptOpen ||
                 editor.session.IsSaving)) ||
             allRecordingWindows.Any(recording => !recording.IsClosed && !recording.CanCloseWithoutPrompt))
         {
-            SetStatus("Finish or cancel the current action or recording before closing all snips.");
+            owner?.SetStatus("Finish or cancel the current action or recording before closing all snips.");
             return true;
         }
         if (settingsWindow is { CanCloseWithoutPrompt: false } settings)
         {
             settings.ShowPendingExit();
-            SetStatus("Save or cancel Settings before using Close all without saving.");
+            owner?.SetStatus("Save or cancel Settings before using Close all without saving.");
             return true;
         }
         MainWindow? review = editors.FirstOrDefault(editor => !editor.closed && editor.HasPendingTextToolWork);
         if (review is not null)
         {
             review.ShowPendingTextToolWork();
-            SetStatus("Finish or close the text review before using Close all without saving.");
+            owner?.SetStatus("Finish or close the text review before using Close all without saving.");
             return true;
         }
         return false;

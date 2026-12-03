@@ -5,6 +5,8 @@ namespace SnipStudio.WinUI;
 
 public sealed partial class MainWindow
 {
+    private RedactionReview? activeRedactionReview;
+
     private async void OnRedactForSharingClicked(object sender, RoutedEventArgs args) =>
         await ShowRedactionAsync(findSuggestions: false);
 
@@ -13,7 +15,7 @@ public sealed partial class MainWindow
 
     private async Task ShowRedactionAsync(bool findSuggestions)
     {
-        if (closed || busy || !session.HasImage) return;
+        if (closed || busy || closePending || applicationExitPending || !session.HasImage) return;
         if (Viewport.IsTextEditing)
         {
             SetStatus("Finish the text edit with Done or Cancel before opening redaction.");
@@ -21,7 +23,7 @@ public sealed partial class MainWindow
         }
 
         bool enteredReview = false;
-        await RunActionAsync(findSuggestions ? "Finding email addresses and phone numbers…" : "Preparing redaction preview…", async () =>
+        await TrackPassiveEditorActionAsync(RunActionAsync(findSuggestions ? "Finding email addresses and phone numbers…" : "Preparing redaction preview…", async () =>
         {
             OcrSnapshot? snapshot = findSuggestions ? CurrentRecognition() : null;
             if (findSuggestions && snapshot is null)
@@ -37,6 +39,7 @@ public sealed partial class MainWindow
                 : null;
             var review = new RedactionReview(RedactionHost, AppWindow.Id, original, session.ImageWidth,
                 session.ImageHeight, suggestedName, preferences.ScreenshotFolder, suggestions);
+            activeRedactionReview = review;
             enteredReview = true;
             ImageViewportHost.Visibility = Visibility.Collapsed;
             BusyRing.IsActive = false;
@@ -48,8 +51,12 @@ public sealed partial class MainWindow
                 if (!closed) SetStatus(published ?? "Redaction review closed.");
                 return published is not null;
             }
-            finally { ImageViewportHost.Visibility = Visibility.Visible; }
-        }, commitDraft: false);
+            finally
+            {
+                activeRedactionReview = null;
+                ImageViewportHost.Visibility = Visibility.Visible;
+            }
+        }, commitDraft: false));
         if (enteredReview && !closed) Viewport.Focus(FocusState.Programmatic);
     }
 }

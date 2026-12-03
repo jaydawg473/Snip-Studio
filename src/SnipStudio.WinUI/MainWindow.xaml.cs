@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
     private bool resetPreviewViewPending;
     private bool busy, closed, allowClose, closePending, changingColor;
     private bool closePromptOpen;
+    private ContentDialog? aboutDialog;
     private string suggestedName = "Snip Studio image";
     private string? displayPath;
     private ImageSaveTarget? currentImageSaveTarget;
@@ -783,13 +784,16 @@ public sealed partial class MainWindow : Window
 
     private async void OpenAbout()
     {
-        if (applicationExitPending) return;
-        await RunActionAsync("Opening About…", async () =>
+        if (closed || busy || closePending || applicationExitPending) return;
+        await TrackPassiveEditorActionAsync(RunActionAsync("Opening About…", async () =>
         {
-            await DesktopDialogs.ShowAboutAsync(Root.XamlRoot);
+            var dialog = DesktopDialogs.CreateAboutDialog(Root.XamlRoot);
+            aboutDialog = dialog;
+            try { await DesktopDialogs.ShowBoundedAsync(dialog, 520); }
+            finally { aboutDialog = null; }
             SetStatus(session.HasImage ? ToolInstruction() : "Open an image or paste one from the clipboard.");
             return true;
-        }, commitDraft: false);
+        }, commitDraft: false));
     }
 
     private async void OnWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -803,27 +807,48 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (applicationExitPending) { args.Cancel = true; return; }
-        if (busy || closePending)
+        if (closePending || session.IsSaving || (busy && !CanDismissPassiveEditorSurface))
         {
             args.Cancel = true;
             SetStatus(session.IsSaving ? "Saving is still finishing. Keep this window open until it completes." : "Finish or cancel the current action before closing.");
             return;
         }
-        if (TryHideToTray()) { args.Cancel = true; return; }
-        if (!ShouldPromptToSave())
+        if (ShowPendingTextCloseBlocker()) { args.Cancel = true; return; }
+        if (!busy)
         {
-            args.Cancel = !PrepareShortcutListenerForClose();
-            return;
+            if (TryHideToTray()) { args.Cancel = true; return; }
+            if (!ShouldPromptToSave())
+            {
+                args.Cancel = !PrepareShortcutListenerForClose();
+                return;
+            }
         }
         args.Cancel = true;
         closePending = true;
         try
         {
-            bool confirmed = await RunActionAsync("Review unsaved changes…",
+            if (busy)
+            {
+                if (!await DismissPassiveEditorSurfaceAsync())
+                {
+                    SetStatus("Finish or cancel the current action before closing.");
+                    return;
+                }
+                if (closed || applicationExitPending || ShowPendingTextCloseBlocker() || TryHideToTray()) return;
+            }
+            bool confirmed = !ShouldPromptToSave() || await RunActionAsync("Review unsaved changes…",
                 () => ConfirmSaveChangesAsync(ShouldPromptToSave(), revealOwner: true), commitDraft: false);
             if (confirmed && !closed && PrepareShortcutListenerForClose()) { allowClose = true; Close(); }
         }
         finally { closePending = false; }
+    }
+
+    private bool ShowPendingTextCloseBlocker()
+    {
+        if (!HasPendingTextToolWork) return false;
+        ShowPendingTextToolWork();
+        SetStatus("Finish or close the text review before closing this snip.");
+        return true;
     }
 
     private void RevealClosePromptOwner()
