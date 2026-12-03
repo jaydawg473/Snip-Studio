@@ -2300,6 +2300,13 @@ Section /o "Desktop shortcut" DesktopShortcut
     Abort "${APP_NAME} was installed. The desktop shortcut could not be created."
 SectionEnd
 
+!ifdef SNIP_STUDIO_STABLE
+Function .onInstSuccess
+  ; Publish the menu after both optional and required shortcuts are in place.
+  Exec '"$INSTDIR\${APP_EXE}" --refresh-taskbar'
+FunctionEnd
+!endif
+
 Function un.onInit
   SetShellVarContext current
   SetRegView 64

@@ -42,7 +42,13 @@ public partial class App : Application
                 _ = DispatchTaskbarCloseRequestAsync();
                 return;
             }
-            DesktopJumpList.Initialize();
+            Task<string> taskbarRefresh = DesktopJumpList.Initialize();
+            if (DesktopJumpList.IsTaskbarRefreshRequest(arguments))
+            {
+                startupCompleted = true;
+                _ = FinishTaskbarRefreshAsync(taskbarRefresh);
+                return;
+            }
             StartupDiagnostics.Stage("OnLaunched.MainWindow.constructor.begin");
             var mainWindow = new MainWindow();
             StartupDiagnostics.Stage("OnLaunched.MainWindow.constructor.completed");
@@ -74,6 +80,13 @@ public partial class App : Application
         {
             StartupDiagnostics.Failure("Taskbar close request failed", exception);
         }
+        finally { Exit(); }
+    }
+
+    private async Task FinishTaskbarRefreshAsync(Task<string> refresh)
+    {
+        try { await refresh.WaitAsync(TimeSpan.FromSeconds(15)); }
+        catch (TimeoutException) { System.Diagnostics.Trace.WriteLine("Snip Studio taskbar refresh timed out."); }
         finally { Exit(); }
     }
 }

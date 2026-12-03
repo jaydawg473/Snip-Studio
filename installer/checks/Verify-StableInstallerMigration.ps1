@@ -22,6 +22,7 @@ function Get-PolicyFailures([string]$Text) {
     $install = Get-InstallerBlock $Text 'Section "${APP_NAME} (required)" MainApplication' 'SectionEnd'
     $uninstall = Get-InstallerBlock $Text 'Section "Uninstall"' 'SectionEnd'
     $init = Get-InstallerBlock $Text 'Function .onInit' 'FunctionEnd'
+    $success = Get-InstallerBlock $Text 'Function .onInstSuccess' 'FunctionEnd'
     $destination = Get-InstallerBlock $Text 'Function CheckPreviewDestination' 'FunctionEnd'
     $launcherOwner = Get-InstallerBlock $Text 'Function VerifyOwnedPreviewLauncher' 'FunctionEnd'
     $caption = Get-InstallerBlock $Text 'Function ReadStableLegacyBrokerCaption' 'FunctionEnd'
@@ -50,6 +51,11 @@ function Get-PolicyFailures([string]$Text) {
     $abortRegistration = Get-InstallerBlock $Text 'Function AbortStableRegistration' 'FunctionEnd'
 
     $checks = [ordered]@{
+        'Refresh taskbar shortcuts after successful stable Setup' = (
+            $success.Contains('Exec ''"$INSTDIR\${APP_EXE}" --refresh-taskbar''') -and
+            -not $init.Contains('--refresh-taskbar') -and
+            -not $install.Contains('--refresh-taskbar')
+        )
         'Use the original stable install, startup and update identities' = (Test-Order $Text @(
             '!ifdef SNIP_STUDIO_STABLE', '!define APP_NAME "Snip Studio"', '!define APP_EXE "Snip Studio.exe"',
             '!define APP_KEY "Software\Automation Forge\Snip Studio"',
@@ -302,6 +308,7 @@ $failures = @(Get-PolicyFailures $source)
 if ($failures.Count) { throw "Stable installer policy failed: $($failures -join '; ')" }
 
 $mutations = @{
+    'Function .onInstSuccess' = 'Function .onInstFailed'
     '!define STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS 6000' = '!define STABLE_UNINSTALL_PREFLIGHT_BUDGET_MS 60000'
     '!insertmacro DefinePreviewFileCheck "" "0"' = '!insertmacro DefinePreviewFileCheck "" "1"'
     'StrCmp $2 32 0 preflight_probe_failed' = 'StrCmp $2 5 0 preflight_probe_failed'
@@ -354,4 +361,4 @@ foreach ($before in $mutations.Keys) {
     }
 }
 
-"PASS: 31 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: 32 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."

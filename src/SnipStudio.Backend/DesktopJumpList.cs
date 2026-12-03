@@ -15,6 +15,7 @@ public static class DesktopJumpList
 {
     public const string ApplicationId = "AutomationForge.SnipStudio";
     private const string RecordVideoArgument = "--record";
+    private const string TaskbarRefreshArgument = "--refresh-taskbar";
     private const string CloseAllWithoutSavingArgument = "--close-all-without-saving";
     private const string ShortcutName = "Snip Studio";
     private const int RecentQueueLimit = 16;
@@ -34,19 +35,20 @@ public static class DesktopJumpList
     private static bool workerRunning;
     private static readonly PropertyKey TitleKey = new(new("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), 2);
     private static readonly PropertyKey AppIdKey = new(new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+    private static readonly Guid UserPinnedFolderId = new("9E3995AB-1F9C-4F13-B827-48B24B6C7174");
 
     // Assign the AppUserModelID before creating the first WinUI window.
-    public static void Initialize()
+    public static Task<string> Initialize()
     {
         try
         {
             lock (Gate)
                 identityReady = SetCurrentProcessExplicitAppUserModelID(ApplicationId) >= 0;
-            _ = RefreshAsync();
+            return RefreshAsync();
         }
         catch (Exception exception) when (Recoverable(exception))
         {
-            // A taskbar identity failure must leave the editor available.
+            return Task.FromResult("Windows could not initialize the Snip Studio taskbar identity.");
         }
     }
 
@@ -81,6 +83,9 @@ public static class DesktopJumpList
 
     public static bool IsCloseAllWithoutSavingRequest(string[] arguments) =>
         arguments.Length == 2 && arguments[1].Equals(CloseAllWithoutSavingArgument, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsTaskbarRefreshRequest(string[] arguments) =>
+        arguments.Length == 2 && arguments[1].Equals(TaskbarRefreshArgument, StringComparison.OrdinalIgnoreCase);
 
     public static Task<string> RefreshAsync()
     {
@@ -176,6 +181,7 @@ public static class DesktopJumpList
             shortcutsUpdated &= RefreshShortcut(Path.Combine(programs, "Automation Forge", ShortcutName, ShortcutName + ".lnk"), executable);
         if (!string.IsNullOrEmpty(desktop))
             shortcutsUpdated &= RefreshShortcut(Path.Combine(desktop, ShortcutName + ".lnk"), executable);
+        shortcutsUpdated &= RefreshPinnedShortcuts(executable);
         string message = useRecent ? "Taskbar capture shortcuts refreshed." :
             "Taskbar capture shortcuts refreshed. The Windows recent category is unavailable.";
         if (!shortcutsUpdated) message += " Windows could not refresh one or more Snip Studio shortcuts.";
@@ -257,9 +263,31 @@ public static class DesktopJumpList
         }
     }
 
-    // Upgrade only the installer-created shortcut when it still targets this
-    // executable, uses no arguments, and doesn't carry a different explicit ID.
-    private static bool RefreshShortcut(string path, string executable)
+    private static bool RefreshPinnedShortcuts(string executable)
+    {
+        nint location = 0;
+        try
+        {
+            if (SHGetKnownFolderPath(in UserPinnedFolderId, 0, 0, out location) < 0 ||
+                Marshal.PtrToStringUni(location) is not { Length: > 0 } root)
+                return true;
+            string taskbar = Path.Combine(root, "TaskBar");
+            if (!Directory.Exists(taskbar) ||
+                ((File.GetAttributes(root) | File.GetAttributes(taskbar)) & FileAttributes.ReparsePoint) != 0)
+                return true;
+
+            bool refreshed = true;
+            foreach (string path in Directory.EnumerateFiles(taskbar, ShortcutName + "*.lnk"))
+                refreshed &= RefreshShortcut(path, executable);
+            return refreshed;
+        }
+        catch (Exception exception) when (Recoverable(exception)) { return false; }
+        finally { Marshal.FreeCoTaskMem(location); }
+    }
+
+    // Keep the launcher target, arguments and pin itself. A shortcut carrying
+    // someone else's explicit ID belongs to a different taskbar group.
+    internal static bool RefreshShortcut(string path, string executable)
     {
         try
         {
@@ -280,13 +308,21 @@ public static class DesktopJumpList
                 var properties = (IPropertyStore)shortcut;
                 PropertyKey key = AppIdKey;
                 Check(properties.GetValue(ref key, out PropVariant identity));
-                bool empty;
-                try { empty = identity.Kind == 0; } // VT_EMPTY
+                try
+                {
+                    if (identity.Kind == 0) // VT_EMPTY
+                    {
+                        SetStringProperty(properties, AppIdKey, ApplicationId);
+                        Check(properties.Commit());
+                        file.Save(path, true);
+                    }
+                    else if (identity.Kind != 31 || // VT_LPWSTR
+                             !string.Equals(Marshal.PtrToStringUni(identity.Pointer), ApplicationId, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
                 finally { PropVariantClear(ref identity); }
-                if (!empty) return true;
-                SetStringProperty(properties, AppIdKey, ApplicationId);
-                Check(properties.Commit());
-                file.Save(path, true);
                 SHChangeNotify(0x00002000, 0x0005, path, 0); // UPDATEITEM, PATHW
                 return true;
             }
@@ -332,6 +368,9 @@ public static class DesktopJumpList
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern void SHChangeNotify(uint eventId, uint flags, string first, nint second);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    private static extern int SHGetKnownFolderPath(in Guid folderId, uint flags, nint token, out nint path);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("ole32.dll", ExactSpelling = true)]
     private static extern int PropVariantClear(ref PropVariant value);

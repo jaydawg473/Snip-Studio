@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 using System.Text.Json;
 using SnipStudio.WinUI;
 using SnipStudio.WinUI.Backend;
@@ -57,6 +60,15 @@ internal static partial class Program
         Check(!DesktopJumpList.IsCloseAllWithoutSavingRequest(["SnipStudio.exe", "--close-all-without-saving", "force"]) &&
             !DesktopJumpList.IsCloseAllWithoutSavingRequest(["SnipStudio.exe", "image.png", "--close-all-without-saving"]),
             "Close-all takes no force mode and never treats a recent-file launch as a discard request");
+        Check(DesktopJumpList.IsTaskbarRefreshRequest([executable, "--refresh-taskbar"]) &&
+            DesktopJumpList.IsTaskbarRefreshRequest([executable, "--REFRESH-TASKBAR"]),
+            "Setup can request the headless taskbar refresh using the exact shortcut switch");
+        Check(!DesktopJumpList.IsTaskbarRefreshRequest([executable]) &&
+            !DesktopJumpList.IsTaskbarRefreshRequest([executable, "--refresh-taskbar", "image.png"]) &&
+            !DesktopJumpList.IsTaskbarRefreshRequest([executable, "image.png", "--refresh-taskbar"]) &&
+            !DesktopJumpList.IsTaskbarRefreshRequest([executable, "--refresh-taskbar=1"]),
+            "Ordinary launches and malformed arguments cannot enter the taskbar refresh mode");
+        CheckTaskbarShortcutRefresh();
 
         const string releasePage = "https://github.com/jaydawg473/Snip-Studio/releases";
         const string tag = "v0.7.0";
@@ -149,5 +161,140 @@ internal static partial class Program
 
         static object Asset(string name = file, string address = setupUrl, string state = "uploaded",
             long? size = null, string? digest = null) => new { name, state, browser_download_url = address, size, digest };
+    }
+
+    private static void CheckTaskbarShortcutRefresh()
+    {
+        string executable = Environment.ProcessPath ?? throw new InvalidOperationException("The check runner has no executable path.");
+        string otherExecutable = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        const string foreignId = "AutomationForge.OtherTaskbarFixture";
+        DirectoryInfo temporaryFolder = Directory.CreateTempSubdirectory("snip-taskbar-checks-");
+        string launcher = Path.Combine(temporaryFolder.FullName, "legacy.lnk");
+        string foreign = Path.Combine(temporaryFolder.FullName, "foreign-id.lnk");
+        string withArguments = Path.Combine(temporaryFolder.FullName, "capture-action.lnk");
+        string otherTarget = Path.Combine(temporaryFolder.FullName, "other-target.lnk");
+        try
+        {
+            WriteFixture(launcher, executable, "", null);
+            Check(ReadFixture(launcher).AppId is null, "The legacy taskbar fixture begins without an application ID");
+            Check(DesktopJumpList.RefreshShortcut(launcher, executable), "Refresh accepts a legacy shortcut for the current launcher");
+            var updated = ReadFixture(launcher);
+            Check(updated.AppId == DesktopJumpList.ApplicationId &&
+                string.Equals(updated.Target, executable, StringComparison.OrdinalIgnoreCase) && updated.Arguments.Length == 0,
+                "The saved shortcut adopts Snip Studio's identity and retains its target and launch arguments");
+            byte[] afterMigration = File.ReadAllBytes(launcher);
+            Check(DesktopJumpList.RefreshShortcut(launcher, executable) && File.ReadAllBytes(launcher).SequenceEqual(afterMigration),
+                "An already-tagged shortcut stays byte-for-byte intact on another refresh");
+
+            WriteFixture(foreign, executable, "", foreignId);
+            WriteFixture(withArguments, executable, "--capture 3", null);
+            WriteFixture(otherTarget, otherExecutable, "", null);
+            foreach (string protectedShortcut in new[] { foreign, withArguments, otherTarget })
+            {
+                byte[] original = File.ReadAllBytes(protectedShortcut);
+                Check(DesktopJumpList.RefreshShortcut(protectedShortcut, executable) &&
+                    File.ReadAllBytes(protectedShortcut).SequenceEqual(original),
+                    $"Refresh preserves the shortcut fixture {Path.GetFileName(protectedShortcut)}");
+            }
+            Check(ReadFixture(foreign).AppId == foreignId && ReadFixture(withArguments).Arguments == "--capture 3" &&
+                string.Equals(ReadFixture(otherTarget).Target, otherExecutable, StringComparison.OrdinalIgnoreCase),
+                "Independent shell-link reads confirm the foreign identity, capture argument and unrelated target");
+            string missing = Path.Combine(temporaryFolder.FullName, "not-pinned.lnk");
+            Check(DesktopJumpList.RefreshShortcut(missing, executable) && !File.Exists(missing),
+                "Refreshing a missing shortcut never creates a pin");
+        }
+        finally
+        {
+            foreach (string path in new[] { launcher, foreign, withArguments, otherTarget })
+                File.Delete(path);
+            temporaryFolder.Delete();
+        }
+
+        static object CreateShellLink() =>
+            Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"), throwOnError: true)!)!;
+
+        static void WriteFixture(string path, string target, string arguments, string? appId)
+        {
+            object shortcut = CreateShellLink();
+            try
+            {
+                var link = (DesktopJumpList.IShellLinkW)shortcut;
+                Marshal.ThrowExceptionForHR(link.SetPath(target));
+                Marshal.ThrowExceptionForHR(link.SetArguments(arguments));
+                if (appId is not null)
+                {
+                    var store = (ITaskbarFixturePropertyStore)shortcut;
+                    TaskbarFixturePropertyKey key = TaskbarFixtureAppIdKey;
+                    var value = new TaskbarFixturePropertyValue { Kind = 31, Pointer = Marshal.StringToCoTaskMemUni(appId) };
+                    try
+                    {
+                        Marshal.ThrowExceptionForHR(store.SetValue(ref key, ref value));
+                        Marshal.ThrowExceptionForHR(store.Commit());
+                    }
+                    finally { ClearTaskbarFixtureProperty(ref value); }
+                }
+                ((IPersistFile)shortcut).Save(path, true);
+            }
+            finally { Marshal.FinalReleaseComObject(shortcut); }
+        }
+
+        static (string Target, string Arguments, string? AppId) ReadFixture(string path)
+        {
+            object shortcut = CreateShellLink();
+            try
+            {
+                ((IPersistFile)shortcut).Load(path, 0); // STGM_READ
+                var link = (DesktopJumpList.IShellLinkW)shortcut;
+                var target = new StringBuilder(32768);
+                var arguments = new StringBuilder(1024);
+                Marshal.ThrowExceptionForHR(link.GetPath(target, target.Capacity, 0, 4));
+                Marshal.ThrowExceptionForHR(link.GetArguments(arguments, arguments.Capacity));
+                TaskbarFixturePropertyKey key = TaskbarFixtureAppIdKey;
+                Marshal.ThrowExceptionForHR(((ITaskbarFixturePropertyStore)shortcut).GetValue(ref key, out TaskbarFixturePropertyValue value));
+                try
+                {
+                    string? appId = value.Kind switch
+                    {
+                        0 => null,
+                        31 => Marshal.PtrToStringUni(value.Pointer),
+                        _ => throw new InvalidDataException($"The fixture App ID has unexpected property type {value.Kind}.")
+                    };
+                    return (Environment.ExpandEnvironmentVariables(target.ToString()), arguments.ToString(), appId);
+                }
+                finally { ClearTaskbarFixtureProperty(ref value); }
+            }
+            finally { Marshal.FinalReleaseComObject(shortcut); }
+        }
+    }
+
+    private static readonly TaskbarFixturePropertyKey TaskbarFixtureAppIdKey =
+        new(new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TaskbarFixturePropertyKey(Guid format, uint id)
+    {
+        public Guid Format = format;
+        public uint Id = id;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct TaskbarFixturePropertyValue
+    {
+        [FieldOffset(0)] public ushort Kind;
+        [FieldOffset(8)] public nint Pointer;
+    }
+
+    [DllImport("ole32.dll", EntryPoint = "PropVariantClear", ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int ClearTaskbarFixtureProperty(ref TaskbarFixturePropertyValue value);
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITaskbarFixturePropertyStore
+    {
+        [PreserveSig] int GetCount(out uint count);
+        [PreserveSig] int GetAt(uint index, out TaskbarFixturePropertyKey key);
+        [PreserveSig] int GetValue(ref TaskbarFixturePropertyKey key, out TaskbarFixturePropertyValue value);
+        [PreserveSig] int SetValue(ref TaskbarFixturePropertyKey key, ref TaskbarFixturePropertyValue value);
+        [PreserveSig] int Commit();
     }
 }
