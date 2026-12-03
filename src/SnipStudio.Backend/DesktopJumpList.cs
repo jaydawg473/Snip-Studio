@@ -55,22 +55,25 @@ public static class DesktopJumpList
     private const string ShortcutName = "Snip Studio";
     private const int RecentQueueLimit = 16;
     private const uint KnownFolderDontVerify = 0x00004000;
-    internal static IReadOnlyList<(string Arguments, string Title)> TaskbarTasks { get; } =
-        Array.AsReadOnly<(string Arguments, string Title)>(
-        [
-            ("--capture 0", "Take a new screenshot"),
-            ("--capture 3", "New screenshot in 3 seconds"),
-            (RecordVideoArgument, "Record video"),
-            (RecordVideoArgument + " 3", "Record video in 3 seconds"),
-            (CloseAllWithoutSavingArgument, "Close all without saving")
-        ]);
+    private static readonly (string Arguments, string Title)?[] TaskbarTasks =
+    [
+        ("--capture 0", "Take a new screenshot"),
+        ("--capture 3", "New screenshot in 3 seconds"),
+        null, // Windows draws a separator between groups.
+        (RecordVideoArgument, "Record video"),
+        (RecordVideoArgument + " 3", "Record video in 3 seconds"),
+        null,
+        (CloseAllWithoutSavingArgument, "Close all without saving")
+    ];
     private static readonly object Gate = new();
     private static readonly Queue<string> Recent = new();
     private static TaskCompletionSource<RefreshResult>? pendingRefresh;
     private static bool identityReady;
     private static bool workerRunning;
     private static readonly PropertyKey TitleKey = new(new("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), 2);
-    private static readonly PropertyKey AppIdKey = new(new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+    private static readonly Guid AppUserModelPropertySet = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+    private static readonly PropertyKey AppIdKey = new(AppUserModelPropertySet, 5);
+    private static readonly PropertyKey SeparatorKey = new(AppUserModelPropertySet, 6);
     private static readonly Guid UserPinnedFolderId = new("9E3995AB-1F9C-4F13-B827-48B24B6C7174");
 
     // Assign the AppUserModelID before creating the first WinUI window.
@@ -246,7 +249,7 @@ public static class DesktopJumpList
     {
         object destination = new DestinationListComObject();
         object? removed = null;
-        object? collection = null;
+        IObjectArray? collection = null;
         var list = (ICustomDestinationList)destination;
         bool staging = false;
         try
@@ -256,14 +259,8 @@ public static class DesktopJumpList
             Check(list.BeginList(out _, ref array, out removed));
             staging = true;
             bool useRecent = list.AppendKnownCategory(2) >= 0; // KDC_RECENT
-            collection = new EnumerableObjectCollectionComObject();
-            foreach ((string arguments, string title) in TaskbarTasks)
-            {
-                object link = CreateLink(executable, arguments, title);
-                try { Check(((IObjectCollection)collection).AddObject(link)); }
-                finally { Release(link); }
-            }
-            Check(list.AddUserTasks((IObjectArray)collection));
+            collection = CreateTaskLinks(executable);
+            Check(list.AddUserTasks(collection));
             Check(list.CommitList());
             staging = false;
             return useRecent;
@@ -275,6 +272,40 @@ public static class DesktopJumpList
             Release(removed);
             Release(destination);
         }
+    }
+
+    internal static IObjectArray CreateTaskLinks(string executable)
+    {
+        var collection = new EnumerableObjectCollectionComObject();
+        try
+        {
+            var tasks = (IObjectCollection)collection;
+            foreach (var entry in TaskbarTasks)
+            {
+                object link = entry is { } command
+                    ? CreateLink(executable, command.Arguments, command.Title)
+                    : CreateSeparator();
+                try { Check(tasks.AddObject(link)); }
+                finally { Release(link); }
+            }
+            return (IObjectArray)collection;
+        }
+        catch { Release(collection); throw; }
+    }
+
+    private static object CreateSeparator()
+    {
+        var link = new ShellLinkComObject();
+        try
+        {
+            var properties = (IPropertyStore)link;
+            PropertyKey key = SeparatorKey;
+            var value = new PropVariant { Kind = 11, Boolean = -1 }; // VT_BOOL, VARIANT_TRUE
+            Check(properties.SetValue(ref key, ref value));
+            Check(properties.Commit());
+            return link;
+        }
+        catch { Release(link); throw; }
     }
 
     private static object CreateLink(string executable, string arguments, string title)
@@ -410,6 +441,7 @@ public static class DesktopJumpList
     private struct PropVariant
     {
         [FieldOffset(0)] public ushort Kind;
+        [FieldOffset(8)] public short Boolean;
         [FieldOffset(8)] public nint Pointer;
         [FieldOffset(8)] public CountedPointer FullUnion;
     }

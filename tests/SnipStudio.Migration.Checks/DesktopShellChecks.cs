@@ -10,15 +10,7 @@ internal static partial class Program
     private static void CheckDesktopShellContracts()
     {
         CheckPrintPageGeometry();
-        Check(DesktopJumpList.TaskbarTasks.SequenceEqual(
-            [
-                ("--capture 0", "Take a new screenshot"),
-                ("--capture 3", "New screenshot in 3 seconds"),
-                ("--record", "Record video"),
-                ("--record 3", "Record video in 3 seconds"),
-                ("--close-all-without-saving", "Close all without saving")
-            ]),
-            "The taskbar publishes immediate and three-second options for each capture mode, followed by close-all");
+        CheckTaskbarTaskLinks();
         const string executable = "SnipStudio.exe";
         const string videoCommand = "--record";
         Check(DesktopJumpList.TryGetRecordingDelay([executable, videoCommand], out int immediateVideo) && immediateVideo == 0,
@@ -162,6 +154,79 @@ internal static partial class Program
 
         static object Asset(string name = file, string address = setupUrl, string state = "uploaded",
             long? size = null, string? digest = null) => new { name, state, browser_download_url = address, size, digest };
+    }
+
+    private static void CheckTaskbarTaskLinks()
+    {
+        string executable = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        (string Arguments, string Title)?[] expected =
+        [
+            ("--capture 0", "Take a new screenshot"),
+            ("--capture 3", "New screenshot in 3 seconds"),
+            null,
+            ("--record", "Record video"),
+            ("--record 3", "Record video in 3 seconds"),
+            null,
+            ("--close-all-without-saving", "Close all without saving")
+        ];
+        var titleKey = new TaskbarFixturePropertyKey(new("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), 2);
+        var separatorKey = new TaskbarFixturePropertyKey(new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 6);
+        var tasks = DesktopJumpList.CreateTaskLinks(executable);
+        try
+        {
+            Marshal.ThrowExceptionForHR(tasks.GetCount(out uint count));
+            Check(count == expected.Length, "The native task collection contains five commands and two separators");
+            Guid linkInterface = typeof(DesktopJumpList.IShellLinkW).GUID;
+            for (int index = 0; index < expected.Length; index++)
+            {
+                Marshal.ThrowExceptionForHR(tasks.GetAt((uint)index, ref linkInterface, out object item));
+                try
+                {
+                    var link = (DesktopJumpList.IShellLinkW)item;
+                    var store = (ITaskbarFixturePropertyStore)item;
+                    var target = new StringBuilder(260);
+                    var arguments = new StringBuilder(260);
+                    Marshal.ThrowExceptionForHR(link.GetPath(target, target.Capacity, 0, 4)); // SLGP_RAWPATH
+                    Marshal.ThrowExceptionForHR(link.GetArguments(arguments, arguments.Capacity));
+                    string? title = ReadStringProperty(store, titleKey);
+                    string? appId = ReadStringProperty(store, TaskbarFixtureAppIdKey);
+                    Marshal.ThrowExceptionForHR(store.GetValue(ref separatorKey, out TaskbarFixturePropertyValue value));
+                    try
+                    {
+                        if (expected[index] is { } command)
+                        {
+                            Check(value.Kind == 0 && string.Equals(target.ToString(), executable, StringComparison.OrdinalIgnoreCase) &&
+                                arguments.ToString() == command.Arguments && title == command.Title && appId == "AutomationForge.SnipStudio",
+                                $"Native task {index + 1} preserves its command, target, title and AppUserModelID");
+                        }
+                        else
+                        {
+                            Check(value.Kind == 11 && value.Boolean == -1 && target.Length == 0 && arguments.Length == 0 &&
+                                title is null && appId is null,
+                                $"Native task {index + 1} is a blank, non-launchable Shell link marked with the separator property");
+                        }
+                    }
+                    finally { ClearTaskbarFixtureProperty(ref value); }
+                }
+                finally { Marshal.FinalReleaseComObject(item); }
+            }
+        }
+        finally { Marshal.FinalReleaseComObject(tasks); }
+
+        static string? ReadStringProperty(ITaskbarFixturePropertyStore store, TaskbarFixturePropertyKey key)
+        {
+            Marshal.ThrowExceptionForHR(store.GetValue(ref key, out TaskbarFixturePropertyValue value));
+            try
+            {
+                return value.Kind switch
+                {
+                    0 => null,
+                    31 => Marshal.PtrToStringUni(value.Pointer),
+                    _ => throw new InvalidOperationException("Expected a native Unicode Shell link property.")
+                };
+            }
+            finally { ClearTaskbarFixtureProperty(ref value); }
+        }
     }
 
     private static void CheckTaskbarRefreshOutcomes()
@@ -321,6 +386,7 @@ internal static partial class Program
     private struct TaskbarFixturePropertyValue
     {
         [FieldOffset(0)] public ushort Kind;
+        [FieldOffset(8)] public short Boolean;
         [FieldOffset(8)] public nint Pointer;
     }
 
