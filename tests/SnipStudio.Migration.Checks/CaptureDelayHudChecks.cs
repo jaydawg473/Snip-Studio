@@ -40,33 +40,28 @@ internal static partial class Program
         hud.SetSeconds(3);
 
         using var rendered = new Bitmap(hud.ClientSize.Width, hud.ClientSize.Height, PixelFormat.Format32bppArgb);
-        hud.DrawToBitmap(rendered, hud.ClientRectangle);
         using (Graphics graphics = Graphics.FromImage(rendered))
         {
-            // A hidden parent may omit child backgrounds from WM_PRINT.
-            PaintControl(row, row.Location);
+            // Hidden WinForms controls do not reliably composite their HWND
+            // backgrounds. Paint each control at its own device origin before
+            // compositing, since its text renderer can use the raw GDI context.
+            PaintControl(graphics, hud, Point.Empty);
+            PaintControl(graphics, row, row.Location);
             foreach (Control control in new Control[] { prompt, countdown, cancel })
             {
                 Rectangle area = control.Bounds;
                 area.Offset(row.Location);
-                PaintControl(control, area.Location);
+                PaintControl(graphics, control, area.Location);
                 Check(HasDistinctPixels(rendered, area), $"The preview includes rendered content for {control.Name}");
             }
-
-            void PaintControl(Control control, Point position)
-            {
-                var state = graphics.Save();
-                graphics.TranslateTransform(position.X, position.Y);
-                graphics.SetClip(control.ClientRectangle);
-                using var paint = new PaintEventArgs(graphics, control.ClientRectangle);
-                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-                control.GetType().GetMethod("OnPaintBackground", flags)!.Invoke(control, [paint]);
-                control.GetType().GetMethod("OnPaint", flags)!.Invoke(control, [paint]);
-                graphics.Restore(state);
-            }
         }
-        Check(rendered.GetPixel(row.Left + 10, row.Top + row.Height / 2).ToArgb() == row.BackColor.ToArgb(),
+        Point surfacePoint = new(row.Left + row.Padding.Left / 2, row.Top + row.ClientSize.Height / 2);
+        Point timerPoint = new(row.Left + countdown.Left + 1, row.Top + countdown.Top + countdown.Height / 2);
+        Check(rendered.GetPixel(surfacePoint.X, surfacePoint.Y).ToArgb() == row.BackColor.ToArgb(),
             "The preview includes the countdown surface color");
+        Check(rendered.GetPixel(timerPoint.X, timerPoint.Y).ToArgb() == countdown.BackColor.ToArgb() &&
+              countdown.BackColor.ToArgb() != row.BackColor.ToArgb(),
+            "The countdown badge uses its distinct background color");
         using var clipped = new Bitmap(rendered.Width, rendered.Height, PixelFormat.Format32bppArgb);
         using (Graphics graphics = Graphics.FromImage(clipped))
         {
@@ -89,6 +84,21 @@ internal static partial class Program
         _ = finished.Handle;
         finished.FinishAndClose();
         Check(finished.IsDisposed && !finished.CancelRequested, "The countdown closes at completion without canceling capture");
+
+        static void PaintControl(Graphics destination, Control control, Point position)
+        {
+            // Native GDI paints opaque colors without consistently setting an
+            // alpha channel. Preserve that raster as RGB until the final clip.
+            using var image = new Bitmap(control.ClientSize.Width, control.ClientSize.Height, PixelFormat.Format32bppRgb);
+            using (Graphics source = Graphics.FromImage(image))
+            using (var paint = new PaintEventArgs(source, control.ClientRectangle))
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                control.GetType().GetMethod("OnPaintBackground", flags)!.Invoke(control, [paint]);
+                control.GetType().GetMethod("OnPaint", flags)!.Invoke(control, [paint]);
+            }
+            destination.DrawImageUnscaled(image, position);
+        }
 
         static bool HasDistinctPixels(Bitmap image, Rectangle bounds)
         {
