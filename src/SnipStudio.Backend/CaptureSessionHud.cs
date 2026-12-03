@@ -115,37 +115,165 @@ internal sealed class CaptureSessionHud : Form
 
 internal sealed class CaptureDelayHud : Form
 {
+    private readonly Screen display;
+    private readonly Font countdownFont = new(SystemFonts.MessageBoxFont?.FontFamily ?? Control.DefaultFont.FontFamily, 11f, FontStyle.Bold);
     private readonly Label countdown = new();
     private bool closingAllowed;
     internal bool CancelRequested { get; private set; }
+
     internal CaptureDelayHud(int seconds)
     {
-        Text = "Preparing capture — Snip Studio";
+        display = Screen.FromPoint(Cursor.Position);
+        bool highContrast = SystemInformation.HighContrast;
+        Color surface = highContrast ? SystemColors.Window : Color.FromArgb(24, 35, 51);
+        Color textColor = highContrast ? SystemColors.WindowText : Color.FromArgb(242, 246, 250);
+        Color timerColor = highContrast ? SystemColors.HighlightText : Color.FromArgb(230, 242, 255);
+
+        Text = "Capture countdown — Snip Studio";
+        AccessibleName = "Capture countdown";
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
         Font = SystemFonts.MessageBoxFont;
         ShowInTaskbar = false;
         TopMost = true;
-        MaximizeBox = MinimizeBox = false;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(350, 120);
-        var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        countdown.AutoSize = true;
-        countdown.Margin = new Padding(0, 0, 0, 16);
+        MinimizeBox = MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ClientSize = new Size(244, 48);
+        BackColor = highContrast ? SystemColors.WindowText : Color.FromArgb(83, 103, 129);
+        ForeColor = textColor;
+        Padding = new Padding(1);
+        DoubleBuffered = true;
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = surface,
+            Padding = new Padding(14, 5, 5, 5),
+            ColumnCount = 3,
+            RowCount = 1
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 55));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 67));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var prompt = new Label
+        {
+            Name = "CaptureDelayPrompt",
+            Text = "Capture in",
+            TextAlign = ContentAlignment.MiddleLeft,
+            Dock = DockStyle.Fill,
+            Margin = Padding.Empty
+        };
+        countdown.Name = "CaptureDelayRemaining";
+        countdown.Dock = DockStyle.Fill;
+        countdown.Margin = new Padding(0, 3, 7, 3);
+        countdown.TextAlign = ContentAlignment.MiddleCenter;
+        countdown.Font = countdownFont;
+        countdown.BackColor = highContrast ? SystemColors.Highlight : Color.FromArgb(38, 65, 94);
+        countdown.ForeColor = timerColor;
         SetSeconds(seconds);
-        var cancel = new Button { Text = "Cancel (Esc)", AutoSize = true, DialogResult = DialogResult.Cancel, MinimumSize = new Size(112, 32) };
-        cancel.Click += (_, _) => { CancelRequested = true; Close(); };
+
+        var cancel = new Button
+        {
+            Name = "CaptureDelayCancel",
+            Text = "Cancel",
+            AccessibleName = "Cancel capture",
+            AccessibleDescription = "Escape cancels the countdown.",
+            Dock = DockStyle.Fill,
+            Margin = Padding.Empty,
+            FlatStyle = highContrast ? FlatStyle.System : FlatStyle.Flat,
+            UseVisualStyleBackColor = highContrast,
+            BackColor = highContrast ? SystemColors.Control : Color.FromArgb(36, 51, 70)
+        };
+        cancel.FlatAppearance.BorderSize = 0;
+        cancel.Click += (_, _) => CancelCapture();
         CancelButton = cancel;
-        layout.Controls.Add(countdown);
-        layout.Controls.Add(cancel);
+
+        layout.Controls.Add(prompt, 0, 0);
+        layout.Controls.Add(countdown, 1, 0);
+        layout.Controls.Add(cancel, 2, 0);
         Controls.Add(layout);
+        PlaceCountdown();
     }
-    internal void SetSeconds(int seconds) => countdown.Text = $"Capture in {seconds}… Prepare your screen.";
-    internal void FinishAndClose() { closingAllowed = true; Close(); }
+
+    internal void SetSeconds(int seconds)
+    {
+        string label = $"{seconds} s";
+        if (countdown.Text == label) return;
+        countdown.Text = label;
+        countdown.AccessibleName = seconds == 1 ? "1 second until capture" : $"{seconds} seconds until capture";
+    }
+
+    internal void FinishAndClose()
+    {
+        closingAllowed = true;
+        Close();
+    }
+
+    protected override void OnShown(EventArgs args)
+    {
+        base.OnShown(args);
+        PlaceCountdown();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs args)
+    {
+        base.OnDpiChanged(args);
+        UpdateWindowRegion();
+        PlaceCountdown();
+    }
+
+    protected override void OnSizeChanged(EventArgs args)
+    {
+        base.OnSizeChanged(args);
+        UpdateWindowRegion();
+    }
+
+    protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+    {
+        if (keyData != Keys.Escape) return base.ProcessCmdKey(ref message, keyData);
+        CancelCapture();
+        return true;
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs args)
     {
         if (!closingAllowed) CancelRequested = true;
         base.OnFormClosing(args);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) countdownFont.Dispose();
+    }
+
+    private void CancelCapture()
+    {
+        CancelRequested = true;
+        Close();
+    }
+
+    private void PlaceCountdown()
+    {
+        Rectangle area = display.WorkingArea;
+        int topInset = Math.Min(Math.Max(0, area.Height - Height), 14 * DeviceDpi / 96);
+        Location = new Point(area.Left + Math.Max(0, (area.Width - Width) / 2), area.Top + topInset);
+    }
+
+    private void UpdateWindowRegion()
+    {
+        int diameter = Math.Min(20 * DeviceDpi / 96, Math.Min(Width, Height));
+        if (diameter <= 1) return;
+
+        using var outline = new System.Drawing.Drawing2D.GraphicsPath();
+        outline.AddArc(0, 0, diameter, diameter, 180, 90);
+        outline.AddArc(Width - diameter, 0, diameter, diameter, 270, 90);
+        outline.AddArc(Width - diameter, Height - diameter, diameter, diameter, 0, 90);
+        outline.AddArc(0, Height - diameter, diameter, diameter, 90, 90);
+        outline.CloseFigure();
+        Region = new Region(outline);
     }
 }
