@@ -62,7 +62,8 @@ internal static partial class OfflineOcrEngine
                     await WorkerGate.WaitAsync(budget.Token).ConfigureAwait(false);
                     try
                     {
-                        var sparse = NativeRecovery.FindSparseColumnRecovery(primary, snapshot.Size, budget.Token, reviewExisting: true);
+                        var sparse = NativeRecovery.FindSparseColumnRecovery(primary, snapshot.Size, budget.Token,
+                            reviewExisting: true, snapshot: snapshot);
                         if (sparse is not null && sparse.MissingRows.Count == 0 &&
                             !sparse.ReviewCells.Any(cell => cell.Runs.Count > 1)) sparse = null;
                         byte[] gray = Luminance(snapshot, budget.Token);

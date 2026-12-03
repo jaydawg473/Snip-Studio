@@ -136,6 +136,86 @@ internal static partial class Program
               occupied.Lines.Take(2).All(line => line.RecognitionClipBounds.Contains(line.Bounds)),
             "Corroborated occupied review rejoins identical split characters and corrects a single confusable glyph without losing duplicates or raw text");
 
+        CheckExplorerStatusLane();
+
+        static void CheckExplorerStatusLane()
+        {
+            var bounds = new Size(646, 690);
+            using var source = new Bitmap(bounds.Width, bounds.Height);
+            using var font = new Font("Segoe UI", 11, GraphicsUnit.Pixel);
+            using var blue = new SolidBrush(Color.FromArgb(0, 103, 181));
+            using var arrow = new Pen(blue);
+            const int status = 284;
+            string[] names = ["af-ZA", "am-ET", "ar-SA", "as-IN", "Assets", "az-Latn-AZ", "bg-BG",
+                "bn-IN", "bs-Latn-BA", "ca-ES", "ca-Es-VALENCIA", "cs", "cs-CZ", "cy-GB", "da-DK", "de",
+                "de-DE", "el-GR", "en-GB", "en-us", "es", "es-ES", "es-MX"];
+            int[] missing = [0, 4, 6, 9, 11, 12, 15, 20, 21, 22];
+            var primary = new TextRecognitionResult { Available = true, RawText = "Original Explorer text" };
+            using (var drawing = Graphics.FromImage(source))
+            {
+                drawing.Clear(Color.White);
+                for (int row = 0; row < names.Length; row++)
+                {
+                    int y = Top(row);
+                    drawing.FillRectangle(Brushes.Goldenrod, 25, y + 1, 15, 10);
+                    drawing.DrawString(names[row], font, Brushes.Black, 43, y - 1);
+                    drawing.DrawString("12/2/2026 3:24 PM", font, Brushes.Black, 365, y - 1);
+                    drawing.DrawString("File folder", font, Brushes.Black, 509, y - 1);
+                    DrawStatus(drawing, arrow, status, y + 1);
+                    primary.Lines.Add(Run("12/2/2026 3:24 PM", 365, y, 96));
+                    primary.Lines.Add(Run("File folder", 509, y, 57));
+                    if (!missing.Contains(row)) primary.Lines.Add(Run(names[row], 45, y, names[row].Length * 6));
+                }
+
+                // An unrelated dark mark and a different blue shape each make
+                // clipping unsafe, even in an otherwise familiar status lane.
+                drawing.FillRectangle(Brushes.Black, 229, Top(21) + 3, 3, 6);
+                drawing.FillRectangle(blue, status + 6, Top(22) + 2, 6, 5);
+                // Text with a wide internal gap still belongs to the Name cell.
+                drawing.DrawString("additional", font, Brushes.Black, 102, Top(20) - 1);
+            }
+
+            var original = RecognizedTextRecovery.FindSparseColumnRecovery(primary, bounds, CancellationToken.None);
+            var clipped = RecognizedTextRecovery.FindSparseColumnRecovery(primary, bounds, CancellationToken.None,
+                snapshot: source);
+            Check(original != null && clipped != null && original.MissingRows.Count == missing.Length &&
+                  clipped.MissingRows.Count == missing.Length && clipped.Column == original.Column &&
+                  original.MissingRows.All(slot => slot.Right > status) &&
+                  clipped.MissingRows.Take(8).All(slot => slot.Right == status - 3) &&
+                  clipped.MissingRows.Skip(8).All(slot => slot.Right == original.Column.Right) &&
+                  clipped.MissingRows[7].Contains(new RectangleF(102, Top(20), 55, 11)),
+                "Explorer sparse Name crops exclude the repeated blue status glyph while preserving wide text and unrelated ink");
+
+            var panel = new OfflineOcrEngine.Box(clipped!.Column.X, clipped.Column.Y, clipped.Column.Width, clipped.Column.Height);
+            var reads = new List<OfflineOcrEngine.Row>();
+            for (int index = 0; index < 7; index++)
+            {
+                int row = missing[index];
+                RectangleF slot = clipped.MissingRows[index];
+                if (slot.Right >= status) continue; // The worker rejects this distant second ink run.
+                string text = names[row];
+                reads.Add(WorkerRun(text, Top(row), 3, .999, text.Length * 6));
+            }
+
+            OfflineOcrEngine.MergeSparse(primary, new("sparse-column", panel, reads.ToArray()), clipped,
+                bounds, CancellationToken.None);
+            Check(missing.Take(7).All(row => primary.Lines.Any(line => line.Text == names[row] && line.Bounds.Y == Top(row))) &&
+                  primary.Lines.All(line => line.Text is not ("es" or "es additional" or "es-ES" or "es-MX")) &&
+                  primary.Lines.Count(line => line.Text == "File folder") == names.Length &&
+                  primary.RawText == "Original Explorer text",
+                "Corroborated isolated Explorer rereads fill exact folder names and preserve recognized neighboring columns");
+
+            static int Top(int row) => 15 + 29 * row;
+
+            static void DrawStatus(Graphics graphics, Pen pen, int x, int y)
+            {
+                graphics.DrawLines(pen, new[] { new Point(x, y + 4), new Point(x + 2, y + 1),
+                    new Point(x + 7, y + 1), new Point(x + 9, y + 3), new Point(x + 9, y) });
+                graphics.DrawLines(pen, new[] { new Point(x + 9, y + 5), new Point(x + 7, y + 8),
+                    new Point(x + 2, y + 8), new Point(x, y + 6), new Point(x, y + 9) });
+            }
+        }
+
         static TextLineRegion Run(string text, int x, int y, int width)
         {
             var bounds = new RectangleF(x, y, width, 12);

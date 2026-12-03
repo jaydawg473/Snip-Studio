@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace SnipStudio
 {
@@ -14,6 +15,25 @@ namespace SnipStudio
         private const int MaximumAnchors = 256;
         private const int MaximumRasterChecks = 512;
         private const int MaximumJoinedPrefixes = 8;
+
+        internal readonly record struct SparseStatusMark(int Left, int Width, byte[] Shape);
+
+        internal static Dictionary<RectangleF, SparseStatusMark> ReadSparseStatusMarks(Bitmap source,
+            List<RectangleF> slots, int left, CancellationToken token)
+        {
+            var marks = new Dictionary<RectangleF, SparseStatusMark>();
+            var seen = new HashSet<RectangleF>();
+            using var pixels = new Pixels(source);
+            foreach (RectangleF slot in slots)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!seen.Add(slot)) continue;
+                var area = Rectangle.FromLTRB(left, (int)slot.Top, (int)slot.Right, (int)slot.Bottom);
+                if (pixels.TryReadSparseStatusMark(area, out SparseStatusMark mark)) marks.Add(slot, mark);
+            }
+
+            return marks;
+        }
 
         internal static void Refine(TextRecognitionResult result, Bitmap source)
         {
@@ -610,6 +630,43 @@ namespace SnipStudio
             {
                 bitmap = source;
                 data = source.LockBits(new Rectangle(Point.Empty, source.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            }
+
+            internal bool TryReadSparseStatusMark(Rectangle area, out SparseStatusMark mark)
+            {
+                mark = default;
+                if (area.Width < 24 || area.Width > 768 || area.Height < 8 || area.Height > 72 ||
+                    !new Rectangle(Point.Empty, bitmap.Size).Contains(area)) return false;
+
+                var scanline = new byte[area.Width * 4];
+                var mask = new byte[area.Width * area.Height];
+                Rectangle ink = Rectangle.Empty;
+                int blue = 0, dark = 0;
+                for (int y = 0; y < area.Height; y++)
+                {
+                    Marshal.Copy(IntPtr.Add(data.Scan0, checked((area.Top + y) * data.Stride + area.Left * 4)),
+                        scanline, 0, scanline.Length);
+                    for (int x = 0; x < area.Width; x++)
+                    {
+                        int pixel = x * 4;
+                        int r = scanline[pixel + 2], g = scanline[pixel + 1], b = scanline[pixel];
+                        if (scanline[pixel + 3] < 250 || 21 * r + 72 * g + 7 * b >= 17500) continue;
+                        dark++;
+                        if (b - r >= 45 && b - g >= 18 && g - r >= 15) blue++;
+                        ink = IncludePixel(ink, x, y);
+                        mask[y * area.Width + x] = 1;
+                    }
+                }
+
+                if (dark < 8 || blue * 10 < dark * 9 || ink.Width < 5 || ink.Width > 24 || ink.Height < 5 || ink.Height > 24 ||
+                    ink.Width < ink.Height * .55 || ink.Width > ink.Height * 1.7 || ink.Left < Math.Max(6, area.Height / 2) ||
+                    ink.Right > area.Width - 3 || ink.Top == 0 || ink.Bottom == area.Height) return false;
+
+                var shape = new byte[ink.Width * ink.Height];
+                for (int y = 0; y < ink.Height; y++)
+                    Array.Copy(mask, (ink.Top + y) * area.Width + ink.Left, shape, y * ink.Width, ink.Width);
+                mark = new SparseStatusMark(area.Left + ink.Left, ink.Width, shape);
+                return true;
             }
 
             internal bool TryReadNeutralDocument(Rectangle requested, out Rectangle graphic)

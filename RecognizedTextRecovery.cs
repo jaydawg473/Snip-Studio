@@ -320,7 +320,7 @@ namespace SnipStudio
         }
 
         internal static SparseColumnRecovery FindSparseColumnRecovery(TextRecognitionResult refined, Size size,
-            CancellationToken token, bool reviewExisting = false)
+            CancellationToken token, bool reviewExisting = false, Bitmap snapshot = null)
         {
             token.ThrowIfCancellationRequested();
             if (refined == null || !refined.Available || !Horizontal(refined.TextAngle) ||
@@ -348,6 +348,8 @@ namespace SnipStudio
             }
 
             SparseColumnRecovery best = null;
+            List<RectangleF> bestReferenceRows = null;
+            float bestLabelRight = 0;
             int bestAligned = 0;
             for (int index = 0; index + 1 < columns.Count; index++)
             {
@@ -382,6 +384,7 @@ namespace SnipStudio
 
                 var missingRows = new List<RectangleF>();
                 var reviewCells = new List<SparseColumnReviewCell>();
+                var referenceRows = new List<RectangleF>();
                 int aligned = 0;
                 for (int rowIndex = 0; rowIndex < neighbors.Count; rowIndex++)
                 {
@@ -399,6 +402,7 @@ namespace SnipStudio
                     if (HasRunInRow(labels, row))
                     {
                         aligned++;
+                        referenceRows.Add(row);
                         if (reviewExisting)
                         {
                             SparseColumnReviewCell review = PlanSparseReviewCell(runs, labels, row);
@@ -427,10 +431,62 @@ namespace SnipStudio
                 if (better)
                 {
                     best = new SparseColumnRecovery(column, missingRows, reviewCells, labelLeft, tolerance);
+                    bestReferenceRows = referenceRows;
+                    bestLabelRight = labelRight;
                     bestAligned = aligned;
                 }
             }
-            return best;
+            return best != null && snapshot != null && snapshot.Size == size
+                ? ExcludeSparseStatusMarks(best, bestReferenceRows, bestLabelRight, height, snapshot, token)
+                : best;
+        }
+
+        private static SparseColumnRecovery ExcludeSparseStatusMarks(SparseColumnRecovery plan,
+            List<RectangleF> references, float labelRight, float height, Bitmap snapshot, CancellationToken token)
+        {
+            // Explorer's status icons sit in the gutter before the next text
+            // column. A filename-only read must not include another lane's ink.
+            int probeLeft = (int)Math.Ceiling(labelRight + Math.Max(16, height * 2));
+            if (plan.Column.Right - probeLeft < 24) return plan;
+
+            var probes = new List<RectangleF>(references);
+            probes.AddRange(plan.MissingRows);
+            foreach (SparseColumnReviewCell cell in plan.ReviewCells) probes.Add(cell.Bounds);
+            var marks = RecognizedTextRegions.ReadSparseStatusMarks(snapshot, probes, probeLeft, token);
+
+            var missing = new List<RectangleF>(plan.MissingRows.Count);
+            var review = new List<SparseColumnReviewCell>(plan.ReviewCells.Count);
+            bool changed = false;
+            foreach (RectangleF row in plan.MissingRows) missing.Add(Clip(row));
+            foreach (SparseColumnReviewCell cell in plan.ReviewCells)
+            {
+                RectangleF clipped = Clip(cell.Bounds);
+                review.Add(clipped == cell.Bounds ? cell :
+                    new SparseColumnReviewCell(clipped, new List<TextLineRegion>(cell.Runs)));
+            }
+
+            return changed
+                ? new SparseColumnRecovery(plan.Column, missing, review, plan.LabelLeft, plan.LeftTolerance)
+                : plan;
+
+            RectangleF Clip(RectangleF row)
+            {
+                if (!marks.TryGetValue(row, out var mark)) return row;
+                int confirmations = 0;
+                foreach (RectangleF reference in references)
+                {
+                    if (reference == row || !marks.TryGetValue(reference, out var other) ||
+                        mark.Left != other.Left || mark.Width != other.Width || !mark.Shape.AsSpan().SequenceEqual(other.Shape))
+                        continue;
+                    if (++confirmations == 3)
+                    {
+                        changed = true;
+                        return RectangleF.FromLTRB(row.Left, row.Top, mark.Left - 3, row.Bottom);
+                    }
+                }
+
+                return row;
+            }
         }
 
         private static SparseColumnReviewCell PlanSparseReviewCell(List<TextLineRegion> runs,

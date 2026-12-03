@@ -198,7 +198,7 @@ namespace SnipStudio
                                 recoveredLines++;
                         }
                         var sparse = RecognizedTextRecovery.FindSparseColumnRecovery(recognition, snapshot.Size, budget.Token,
-                            reviewExisting: true);
+                            reviewExisting: true, snapshot: snapshot);
                         if (sparse != null)
                         {
                             recoveredLines += await RecoverSparseLabelsAsync(engine, snapshot, recognition, sparse,

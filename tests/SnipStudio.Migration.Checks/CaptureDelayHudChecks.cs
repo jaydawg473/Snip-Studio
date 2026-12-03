@@ -41,22 +41,39 @@ internal static partial class Program
 
         using var rendered = new Bitmap(hud.ClientSize.Width, hud.ClientSize.Height, PixelFormat.Format32bppArgb);
         hud.DrawToBitmap(rendered, hud.ClientRectangle);
-        foreach (Control control in new Control[] { prompt, countdown, cancel })
+        using (Graphics graphics = Graphics.FromImage(rendered))
         {
-            Rectangle area = control.Bounds;
-            area.Offset(row.Location);
-            if (!HasDistinctPixels(rendered, area))
+            // A hidden parent may omit child backgrounds from WM_PRINT.
+            PaintControl(row, row.Location);
+            foreach (Control control in new Control[] { prompt, countdown, cancel })
             {
-                // A hidden WinForms parent may omit a child's paint call.
-                using Graphics graphics = Graphics.FromImage(rendered);
-                graphics.TranslateTransform(area.X, area.Y);
-                using var paint = new PaintEventArgs(graphics, control.ClientRectangle);
-                control.GetType().GetMethod("OnPaint", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(control, [paint]);
+                Rectangle area = control.Bounds;
+                area.Offset(row.Location);
+                PaintControl(control, area.Location);
+                Check(HasDistinctPixels(rendered, area), $"The preview includes rendered content for {control.Name}");
             }
-            Check(HasDistinctPixels(rendered, area), $"The preview includes rendered content for {control.Name}");
+
+            void PaintControl(Control control, Point position)
+            {
+                var state = graphics.Save();
+                graphics.TranslateTransform(position.X, position.Y);
+                graphics.SetClip(control.ClientRectangle);
+                using var paint = new PaintEventArgs(graphics, control.ClientRectangle);
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                control.GetType().GetMethod("OnPaintBackground", flags)!.Invoke(control, [paint]);
+                control.GetType().GetMethod("OnPaint", flags)!.Invoke(control, [paint]);
+                graphics.Restore(state);
+            }
         }
-        rendered.Save(Path.Combine(output, "capture-delay-preview.png"), ImageFormat.Png);
+        Check(rendered.GetPixel(row.Left + 10, row.Top + row.Height / 2).ToArgb() == row.BackColor.ToArgb(),
+            "The preview includes the countdown surface color");
+        using var clipped = new Bitmap(rendered.Width, rendered.Height, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(clipped))
+        {
+            graphics.SetClip(hud.Region!);
+            graphics.DrawImageUnscaled(rendered, 0, 0);
+        }
+        clipped.Save(Path.Combine(output, "capture-delay-preview.png"), ImageFormat.Png);
 
         typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(cancel, [EventArgs.Empty]);
