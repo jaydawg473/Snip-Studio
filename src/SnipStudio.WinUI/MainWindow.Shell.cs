@@ -43,11 +43,9 @@ public sealed partial class MainWindow
     private async void OnRefreshTaskbarClicked(object sender, RoutedEventArgs args) =>
         await RunActionAsync("Refreshing taskbar shortcuts…", async () =>
         {
-            string status;
-            try { status = await DesktopJumpList.RefreshAsync().WaitAsync(TimeSpan.FromSeconds(5), ActionToken); }
-            catch (TimeoutException) { status = "Windows is still handling the taskbar request. Check the taskbar again in a moment."; }
-            SetStatus(status);
-            return true;
+            var result = await DesktopJumpList.WaitForRefreshAsync(DesktopJumpList.RefreshAsync(), TimeSpan.FromSeconds(5), ActionToken);
+            SetStatus(result.Message);
+            return result.ExitCode == 0;
         }, commitDraft: false);
 
     private async void OnOpenScreenshotFolderClicked(object sender, RoutedEventArgs args) =>

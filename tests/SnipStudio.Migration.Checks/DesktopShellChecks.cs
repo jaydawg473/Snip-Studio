@@ -68,6 +68,7 @@ internal static partial class Program
             !DesktopJumpList.IsTaskbarRefreshRequest([executable, "image.png", "--refresh-taskbar"]) &&
             !DesktopJumpList.IsTaskbarRefreshRequest([executable, "--refresh-taskbar=1"]),
             "Ordinary launches and malformed arguments cannot enter the taskbar refresh mode");
+        CheckTaskbarRefreshOutcomes();
         CheckTaskbarShortcutRefresh();
 
         const string releasePage = "https://github.com/jaydawg473/Snip-Studio/releases";
@@ -161,6 +162,45 @@ internal static partial class Program
 
         static object Asset(string name = file, string address = setupUrl, string state = "uploaded",
             long? size = null, string? digest = null) => new { name, state, browser_download_url = address, size, digest };
+    }
+
+    private static void CheckTaskbarRefreshOutcomes()
+    {
+        foreach ((DesktopJumpList.RefreshStatus status, int expectedCode) in new[]
+        {
+            (DesktopJumpList.RefreshStatus.Refreshed, 0),
+            (DesktopJumpList.RefreshStatus.RecentUnavailable, 0),
+            (DesktopJumpList.RefreshStatus.ShortcutsIncomplete, 2),
+            (DesktopJumpList.RefreshStatus.MenuUnavailable, 1),
+            (DesktopJumpList.RefreshStatus.IdentityUnavailable, 1),
+            (DesktopJumpList.RefreshStatus.WorkerUnavailable, 1),
+            (DesktopJumpList.RefreshStatus.ExecutableUnverified, 1),
+            (DesktopJumpList.RefreshStatus.TimedOut, 3)
+        })
+        {
+            var outcome = new DesktopJumpList.RefreshResult(status);
+            Check(outcome.ExitCode == expectedCode && !string.IsNullOrWhiteSpace(outcome.Message),
+                $"Taskbar outcome {status} has exit code {expectedCode} and fixed user feedback");
+        }
+
+        var pending = new TaskCompletionSource<DesktopJumpList.RefreshResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timedOut = DesktopJumpList.WaitForRefreshAsync(pending.Task, TimeSpan.Zero).GetAwaiter().GetResult();
+        Check(timedOut.Status == DesktopJumpList.RefreshStatus.TimedOut && timedOut.ExitCode == 3 && !pending.Task.IsCompleted,
+            "A refresh that exceeds its deadline reports a timeout without canceling the shared Windows operation");
+
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Task<DesktopJumpList.RefreshResult> canceled = DesktopJumpList.WaitForRefreshAsync(pending.Task, Timeout.InfiniteTimeSpan, cancellation.Token);
+        try { canceled.GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) { }
+        Check(canceled.IsCanceled && !pending.Task.IsCompleted,
+            "Canceling an in-app wait leaves the shared Windows refresh available to other callers");
+
+        var completed = new DesktopJumpList.RefreshResult(DesktopJumpList.RefreshStatus.ShortcutsIncomplete, unchecked((int)0x80070005));
+        pending.SetResult(completed);
+        var result = DesktopJumpList.WaitForRefreshAsync(pending.Task, TimeSpan.Zero).GetAwaiter().GetResult();
+        Check(result == completed && result.Message.Contains("could not refresh every", StringComparison.Ordinal),
+            "A completed refresh preserves its partial outcome and diagnostic code even with a zero wait budget");
     }
 
     private static void CheckTaskbarShortcutRefresh()

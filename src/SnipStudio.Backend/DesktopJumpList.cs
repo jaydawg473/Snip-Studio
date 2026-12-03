@@ -13,12 +13,48 @@ namespace SnipStudio.WinUI.Backend;
 /// <summary>Publishes the WinUI capture tasks and lets Windows manage recent documents.</summary>
 public static class DesktopJumpList
 {
+    public enum RefreshStatus
+    {
+        MenuUnavailable,
+        Refreshed,
+        RecentUnavailable,
+        ShortcutsIncomplete,
+        IdentityUnavailable,
+        WorkerUnavailable,
+        ExecutableUnverified,
+        TimedOut
+    }
+
+    public readonly record struct RefreshResult(RefreshStatus Status, int? HResult = null)
+    {
+        public int ExitCode => Status switch
+        {
+            RefreshStatus.Refreshed or RefreshStatus.RecentUnavailable => 0,
+            RefreshStatus.ShortcutsIncomplete => 2,
+            RefreshStatus.TimedOut => 3,
+            _ => 1
+        };
+
+        public string Message => Status switch
+        {
+            RefreshStatus.Refreshed => "Taskbar capture shortcuts refreshed.",
+            RefreshStatus.RecentUnavailable => "Taskbar capture shortcuts refreshed. The Windows recent category is unavailable.",
+            RefreshStatus.ShortcutsIncomplete => "Windows updated the taskbar menu but could not refresh every Snip Studio shortcut. Try again from your Windows desktop.",
+            RefreshStatus.IdentityUnavailable => "Windows could not assign the Snip Studio taskbar identity.",
+            RefreshStatus.WorkerUnavailable => "Windows could not start the Snip Studio taskbar update.",
+            RefreshStatus.ExecutableUnverified => "Snip Studio could not verify its application signature. Open the signed installation and try again.",
+            RefreshStatus.TimedOut => "Windows did not finish the taskbar refresh in time. Check the taskbar again in a moment.",
+            _ => "Windows could not update the Snip Studio taskbar menu. Try again from your Windows desktop."
+        };
+    }
+
     public const string ApplicationId = "AutomationForge.SnipStudio";
     private const string RecordVideoArgument = "--record";
     private const string TaskbarRefreshArgument = "--refresh-taskbar";
     private const string CloseAllWithoutSavingArgument = "--close-all-without-saving";
     private const string ShortcutName = "Snip Studio";
     private const int RecentQueueLimit = 16;
+    private const uint KnownFolderDontVerify = 0x00004000;
     internal static IReadOnlyList<(string Arguments, string Title)> TaskbarTasks { get; } =
         Array.AsReadOnly<(string Arguments, string Title)>(
         [
@@ -30,7 +66,7 @@ public static class DesktopJumpList
         ]);
     private static readonly object Gate = new();
     private static readonly Queue<string> Recent = new();
-    private static TaskCompletionSource<string>? pendingRefresh;
+    private static TaskCompletionSource<RefreshResult>? pendingRefresh;
     private static bool identityReady;
     private static bool workerRunning;
     private static readonly PropertyKey TitleKey = new(new("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), 2);
@@ -38,17 +74,21 @@ public static class DesktopJumpList
     private static readonly Guid UserPinnedFolderId = new("9E3995AB-1F9C-4F13-B827-48B24B6C7174");
 
     // Assign the AppUserModelID before creating the first WinUI window.
-    public static Task<string> Initialize()
+    public static Task<RefreshResult> Initialize()
     {
         try
         {
+            int result;
             lock (Gate)
-                identityReady = SetCurrentProcessExplicitAppUserModelID(ApplicationId) >= 0;
-            return RefreshAsync();
+            {
+                result = SetCurrentProcessExplicitAppUserModelID(ApplicationId);
+                identityReady = result >= 0;
+            }
+            return result >= 0 ? RefreshAsync() : Task.FromResult(new RefreshResult(RefreshStatus.IdentityUnavailable, result));
         }
         catch (Exception exception) when (Recoverable(exception))
         {
-            return Task.FromResult("Windows could not initialize the Snip Studio taskbar identity.");
+            return Task.FromResult(new RefreshResult(RefreshStatus.IdentityUnavailable, exception.HResult));
         }
     }
 
@@ -87,17 +127,24 @@ public static class DesktopJumpList
     public static bool IsTaskbarRefreshRequest(string[] arguments) =>
         arguments.Length == 2 && arguments[1].Equals(TaskbarRefreshArgument, StringComparison.OrdinalIgnoreCase);
 
-    public static Task<string> RefreshAsync()
+    public static Task<RefreshResult> RefreshAsync()
     {
         lock (Gate)
         {
-            if (!identityReady) return Task.FromResult("Windows could not assign the Snip Studio taskbar identity.");
+            if (!identityReady) return Task.FromResult(new RefreshResult(RefreshStatus.IdentityUnavailable));
             if (pendingRefresh is not null) return pendingRefresh.Task;
-            var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var completion = new TaskCompletionSource<RefreshResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             pendingRefresh = completion;
             StartWorker();
             return completion.Task;
         }
+    }
+
+    public static async Task<RefreshResult> WaitForRefreshAsync(Task<RefreshResult> refresh, TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        try { return await refresh.WaitAsync(timeout, cancellationToken).ConfigureAwait(false); }
+        catch (TimeoutException) { return new RefreshResult(RefreshStatus.TimedOut); }
     }
 
     public static void AddRecent(string path)
@@ -129,7 +176,7 @@ public static class DesktopJumpList
         catch (Exception exception) when (Recoverable(exception))
         {
             workerRunning = false;
-            pendingRefresh?.TrySetResult("Windows could not start the taskbar update.");
+            pendingRefresh?.TrySetResult(new RefreshResult(RefreshStatus.WorkerUnavailable, exception.HResult));
             pendingRefresh = null;
             Recent.Clear();
         }
@@ -141,7 +188,7 @@ public static class DesktopJumpList
         bool ownExecutableVerified = false;
         for (;;)
         {
-            TaskCompletionSource<string>? refresh;
+            TaskCompletionSource<RefreshResult>? refresh;
             string? path;
             lock (Gate)
             {
@@ -150,6 +197,7 @@ public static class DesktopJumpList
                 path = refresh is null && Recent.Count != 0 ? Recent.Dequeue() : null;
                 if (refresh is null && path is null) { workerRunning = false; return; }
             }
+            RefreshStatus failure = RefreshStatus.ExecutableUnverified;
             try
             {
                 if (executable is null) throw new InvalidOperationException("The application path is unavailable.");
@@ -158,6 +206,7 @@ public static class DesktopJumpList
                     DesktopExecutableTrust.VerifySignedTimestampedExecutable(executable, requireAutomationForge: true);
                     ownExecutableVerified = true;
                 }
+                failure = RefreshStatus.MenuUnavailable;
                 if (refresh is not null)
                     refresh.TrySetResult(Publish(executable));
                 else if (File.Exists(path))
@@ -165,27 +214,32 @@ public static class DesktopJumpList
             }
             catch (Exception exception) when (Recoverable(exception))
             {
-                refresh?.TrySetResult("Windows could not update the taskbar menu: " + exception.Message);
+                refresh?.TrySetResult(new RefreshResult(failure, exception.HResult));
                 // The app's own recent-file history remains available.
             }
         }
     }
 
-    private static string Publish(string executable)
+    private static RefreshResult Publish(string executable)
     {
         bool useRecent = PublishTasks(executable);
-        bool shortcutsUpdated = true;
-        string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        if (!string.IsNullOrEmpty(programs))
-            shortcutsUpdated &= RefreshShortcut(Path.Combine(programs, "Automation Forge", ShortcutName, ShortcutName + ".lnk"), executable);
-        if (!string.IsNullOrEmpty(desktop))
-            shortcutsUpdated &= RefreshShortcut(Path.Combine(desktop, ShortcutName + ".lnk"), executable);
-        shortcutsUpdated &= RefreshPinnedShortcuts(executable);
-        string message = useRecent ? "Taskbar capture shortcuts refreshed." :
-            "Taskbar capture shortcuts refreshed. The Windows recent category is unavailable.";
-        if (!shortcutsUpdated) message += " Windows could not refresh one or more Snip Studio shortcuts.";
-        return message;
+        try
+        {
+            bool shortcutsUpdated = true;
+            string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs, Environment.SpecialFolderOption.DoNotVerify);
+            string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify);
+            if (!string.IsNullOrEmpty(programs))
+                shortcutsUpdated &= RefreshShortcut(Path.Combine(programs, "Automation Forge", ShortcutName, ShortcutName + ".lnk"), executable);
+            if (!string.IsNullOrEmpty(desktop))
+                shortcutsUpdated &= RefreshShortcut(Path.Combine(desktop, ShortcutName + ".lnk"), executable);
+            shortcutsUpdated &= RefreshPinnedShortcuts(executable);
+            if (!shortcutsUpdated) return new RefreshResult(RefreshStatus.ShortcutsIncomplete);
+            return new RefreshResult(useRecent ? RefreshStatus.Refreshed : RefreshStatus.RecentUnavailable);
+        }
+        catch (Exception exception) when (Recoverable(exception))
+        {
+            return new RefreshResult(RefreshStatus.ShortcutsIncomplete, exception.HResult);
+        }
     }
 
     private static bool PublishTasks(string executable)
@@ -268,19 +322,22 @@ public static class DesktopJumpList
         nint location = 0;
         try
         {
-            if (SHGetKnownFolderPath(in UserPinnedFolderId, 0, 0, out location) < 0 ||
-                Marshal.PtrToStringUni(location) is not { Length: > 0 } root)
-                return true;
+            // Request the path without creating or checking the folder. A new
+            // profile may have no pins, while access failures need reporting.
+            if (SHGetKnownFolderPath(in UserPinnedFolderId, KnownFolderDontVerify, 0, out location) < 0 ||
+                Marshal.PtrToStringUni(location) is not { Length: > 0 } root ||
+                (File.GetAttributes(root) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                return false;
             string taskbar = Path.Combine(root, "TaskBar");
-            if (!Directory.Exists(taskbar) ||
-                ((File.GetAttributes(root) | File.GetAttributes(taskbar)) & FileAttributes.ReparsePoint) != 0)
-                return true;
+            if ((File.GetAttributes(taskbar) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                return false;
 
             bool refreshed = true;
             foreach (string path in Directory.EnumerateFiles(taskbar, ShortcutName + "*.lnk"))
                 refreshed &= RefreshShortcut(path, executable);
             return refreshed;
         }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return true; }
         catch (Exception exception) when (Recoverable(exception)) { return false; }
         finally { Marshal.FreeCoTaskMem(location); }
     }
@@ -291,7 +348,7 @@ public static class DesktopJumpList
     {
         try
         {
-            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                 return true;
             object shortcut = new ShellLinkComObject();
             try
@@ -328,6 +385,7 @@ public static class DesktopJumpList
             }
             finally { Release(shortcut); }
         }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return true; }
         catch (Exception exception) when (Recoverable(exception)) { return false; }
     }
 

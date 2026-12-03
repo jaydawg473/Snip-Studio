@@ -42,7 +42,7 @@ public partial class App : Application
                 _ = DispatchTaskbarCloseRequestAsync();
                 return;
             }
-            Task<string> taskbarRefresh = DesktopJumpList.Initialize();
+            Task<DesktopJumpList.RefreshResult> taskbarRefresh = DesktopJumpList.Initialize();
             if (DesktopJumpList.IsTaskbarRefreshRequest(arguments))
             {
                 startupCompleted = true;
@@ -83,10 +83,13 @@ public partial class App : Application
         finally { Exit(); }
     }
 
-    private async Task FinishTaskbarRefreshAsync(Task<string> refresh)
+    private static async Task FinishTaskbarRefreshAsync(Task<DesktopJumpList.RefreshResult> refresh)
     {
-        try { await refresh.WaitAsync(TimeSpan.FromSeconds(15)); }
-        catch (TimeoutException) { System.Diagnostics.Trace.WriteLine("Snip Studio taskbar refresh timed out."); }
-        finally { Exit(); }
+        var result = await DesktopJumpList.WaitForRefreshAsync(refresh, TimeSpan.FromSeconds(15));
+        string stage = $"OnLaunched.TaskbarRefresh.{result.Status}";
+        if (result.HResult is int hresult) stage += $" hresult=0x{hresult:X8}";
+        StartupDiagnostics.Stage(stage);
+        // This launch never creates an editor or holds any unsaved snips.
+        Environment.Exit(result.ExitCode);
     }
 }

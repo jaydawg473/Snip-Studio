@@ -107,6 +107,19 @@ function Get-PolicyFailures([string]$Text) {
                 'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
             ))
         )
+        'Recognize the exact refreshed 0.7.5 launcher for WinUI migration and transactional retirement' = (
+            $Text.Contains('!define STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256 "D7F2E9C57AAE5D02BAA33894E458093A2BB3CE23103F78007F08988CDAEBC173"') -and
+            (Test-Order $launcherOwner @(
+                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
+                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}" destination_owner_verified_upgrade',
+                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
+                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
+            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}' -and
+            (Test-Order $install @(
+                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
+                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
+            ))
+        )
         'Accept the exact public 0.7.0 launcher for payload migration and keep WinUI shutdown' = (
             $Text.Contains('!define STABLE_PREVIOUS_WINUI_APP_SHA256 "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"') -and
             (Test-Order $launcherOwner @(
@@ -325,6 +338,9 @@ $mutations = @{
     '!define STABLE_PREVIOUS_WINUI_075_APP_SHA256 "1926EC89DBA8A88E6374E26BEF45AC027D9D7827265EAB044C0B2D33B921ABCA"' = '!define STABLE_PREVIOUS_WINUI_075_APP_SHA256 "*"'
     'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_APP_SHA256}" destination_owner_verified_legacy'
     '|${STABLE_PREVIOUS_WINUI_075_APP_SHA256}' = ''
+    '!define STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256 "D7F2E9C57AAE5D02BAA33894E458093A2BB3CE23103F78007F08988CDAEBC173"' = '!define STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256 "*"'
+    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}" destination_owner_verified_legacy'
+    '|${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}' = ''
     'StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_legacy'
     '!define STABLE_PREVIOUS_WINUI_APP_SHA256 "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"' = '!define STABLE_PREVIOUS_WINUI_APP_SHA256 "*"'
     '"${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|' = '"${PREVIOUS_APP_SHA256}|'
@@ -361,4 +377,4 @@ foreach ($before in $mutations.Keys) {
     }
 }
 
-"PASS: 32 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: 33 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
