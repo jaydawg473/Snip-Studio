@@ -91,6 +91,16 @@ namespace SnipStudio
                         Evidence expanded = pixels.Inspect(probe);
                         if (expanded.FoldedDocument && expanded.ColorBounds.IntersectsWith(Rectangle.Ceiling(bounds)))
                         { document = true; evidence = expanded; }
+                        else if (word.Text == "@" && line.Words.Count > 1 && line.Words[1].Text.IndexOf('.') > 0 &&
+                            pixels.TryReadNeutralDocument(probe, out Rectangle neutral) &&
+                            neutral.Height >= height * 1.15f && line.Words[1].Bounds.Left - neutral.Right >= 2 &&
+                            line.Words[1].Bounds.Left - neutral.Right <= height * 2 &&
+                            neutral.IntersectsWith(Rectangle.Ceiling(bounds)))
+                        {
+                            expanded.ColorBounds = neutral;
+                            document = true;
+                            evidence = expanded;
+                        }
                     }
                     // Keep the existing proven-column route even when this
                     // token is ineligible for the independent outline check.
@@ -493,7 +503,11 @@ namespace SnipStudio
                     if (right.Left - left.Right >= threshold &&
                         Math.Min(left.Bottom, right.Bottom) > Math.Max(left.Top, right.Top)) breaks.Add(index);
                 }
-                if (breaks.Count == 0) { result.Add(line); continue; }
+                if (breaks.Count == 0 || !CanSplitColumnsWithoutDroppingText(line, breaks))
+                {
+                    result.Add(line);
+                    continue;
+                }
                 breaks.Add(line.Words.Count);
                 List<TextLineRegion> fragments = new List<TextLineRegion>();
                 int start = 0;
@@ -507,6 +521,29 @@ namespace SnipStudio
                 if (fragments.Count == 0) result.Add(line); else result.AddRange(fragments);
             }
             return result;
+        }
+
+        private static bool CanSplitColumnsWithoutDroppingText(TextLineRegion line, List<int> breaks)
+        {
+            string text = line.Text ?? "";
+            int cursor = 0, nextBreak = 0;
+            for (int index = 0; index < line.Words.Count; index++)
+            {
+                string token = line.Words[index].Text;
+                if (String.IsNullOrEmpty(token)) return false;
+                int start = text.IndexOf(token, cursor, StringComparison.Ordinal);
+                if (start < 0) return false;
+                bool startsColumn = nextBreak < breaks.Count && index == breaks[nextBreak];
+                // Splitting leaves the text outside the first/last mapped
+                // words and between column fragments out of the new lines.
+                // Some recognized text has no surviving word geometry. Keep
+                // the native line when a proposed gutter would discard it.
+                if ((index == 0 || startsColumn) &&
+                    !String.IsNullOrWhiteSpace(text.Substring(cursor, start - cursor))) return false;
+                if (startsColumn) nextBreak++;
+                cursor = start + token.Length;
+            }
+            return String.IsNullOrWhiteSpace(text.Substring(cursor));
         }
 
         private static TextLineRegion CreateFragment(TextLineRegion line, int start, int end)
@@ -573,6 +610,63 @@ namespace SnipStudio
             {
                 bitmap = source;
                 data = source.LockBits(new Rectangle(Point.Empty, source.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            }
+
+            internal bool TryReadNeutralDocument(Rectangle requested, out Rectangle graphic)
+            {
+                graphic = Rectangle.Empty;
+                Rectangle area = Rectangle.Intersect(new Rectangle(Point.Empty, bitmap.Size), requested);
+                if (area.Width < 9 || area.Height < 12 || area.Width > 28 || area.Height > 32) return false;
+                int background = Background(area);
+                int br = (background >> 16) & 255, bg = (background >> 8) & 255, bb = background & 255;
+                if (Math.Min(br, Math.Min(bg, bb)) < 224) return false;
+
+                var ink = new bool[area.Width * area.Height];
+                Rectangle outline = Rectangle.Empty;
+                for (int y = 0; y < area.Height; y++)
+                {
+                    Marshal.Copy(IntPtr.Add(data.Scan0, checked((area.Top + y) * data.Stride + area.Left * 4)), row, 0, area.Width * 4);
+                    for (int x = 0; x < area.Width; x++)
+                    {
+                        int i = x * 4, r = row[i + 2], g = row[i + 1], b = row[i];
+                        if (row[i + 3] < 128 || br + bg + bb - r - g - b < 135) continue;
+                        if (Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) > 24) return false;
+                        ink[y * area.Width + x] = true;
+                        outline = IncludePixel(outline, x, y);
+                    }
+                }
+                if (outline.Width < 9 || outline.Height < 12 || outline.Height < outline.Width * 1.1 ||
+                    outline.Height > outline.Width * 1.75) return false;
+
+                // The sheet has straight sides and bottom, and a stepped
+                // upper-right fold. These edges rule out a literal @ glyph.
+                int start = outline.Left, right = outline.Right - 1;
+                int top = outline.Top, bottom = outline.Bottom - 1;
+                int leftSide = 0, rightSide = 0, topEdge = 0, bottomEdge = 0, markedRows = 0;
+                int topRight = -1;
+                for (int x = start; x <= right; x++)
+                {
+                    if (At(x, top)) { topEdge++; topRight = x; }
+                    if (At(x, bottom)) bottomEdge++;
+                }
+                if (topRight < start + outline.Width / 2 || topRight > right - 2 ||
+                    topEdge < outline.Width * .6 || bottomEdge < outline.Width * .85 ||
+                    At(right, top + 1) || !At(right, top + 4)) return false;
+                for (int y = top; y <= bottom; y++)
+                {
+                    if (At(start, y)) leftSide++;
+                    if (y >= top + 4 && At(right, y)) rightSide++;
+                    if (y < top + 4 || y > bottom - 2) continue;
+                    for (int x = start + 3; x <= right - 2; x++)
+                        if (At(x, y)) { markedRows++; break; }
+                }
+                if (leftSide < outline.Height * .85 || rightSide < (outline.Height - 4) * .85 || markedRows < 3)
+                    return false;
+
+                graphic = new Rectangle(area.Left + outline.Left, area.Top + outline.Top, outline.Width, outline.Height);
+                return true;
+
+                bool At(int x, int y) => ink[y * area.Width + x];
             }
 
             internal bool TryReadNeutralIcon(Rectangle requested, bool allowEditIcon, out Rectangle graphic)

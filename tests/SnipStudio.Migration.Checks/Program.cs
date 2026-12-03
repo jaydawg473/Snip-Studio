@@ -117,7 +117,7 @@ internal static partial class Program
         completedGroups.Add("OCR selection preserves original row indices and duplicate-word character offsets");
         CheckOcrBlankStartSelection();
         completedGroups.Add("Blank-start OCR drags select an area without pulling in neighboring text");
-        CheckRecognizedTextSpotlightLayout();
+        CheckRecognizedTextSpotlightLayout(output);
         completedGroups.Add("Recognized-text reveal bands preserve original ink and dense Explorer spacing");
         await CheckTaskbarDiscardProtocolAsync();
         completedGroups.Add("Taskbar discard protocol requires confirmed consent and rechecks each target");
@@ -134,6 +134,14 @@ internal static partial class Program
         CheckTerminalOcrPromptRecovery();
         CheckTerminalOcrSideLabels();
         CheckSparseOcrColumnRecovery();
+        await CheckSparseOcrBatchesAsync();
+        CheckHighlightedFilenameRecovery();
+        CheckMissingFileSizeRecovery();
+        CheckFileSizeAmountRecovery();
+        CheckCorroboratedFileSizeUnits();
+        CheckVerifiedDllSuffixes();
+        CheckCorroboratedFilenameLetters();
+        CheckClippedTableLabelRecovery();
         await CheckOcrTextResizeAsync();
         await CheckOcrNavigationAfterLineEditAsync();
         CheckCorroboratedInteriorOcrRecovery();
@@ -168,6 +176,8 @@ internal static partial class Program
         completedGroups.Add("Pre-canceled OCR and invalid edits preserve current work");
         await CheckCaptureRequestCancellationAsync();
         completedGroups.Add("Capture request rejection and pre-canceled calls without desktop input");
+        CheckScreenshotModePicker(output);
+        completedGroups.Add("Screenshot mode picker switches capture targets and preserves frozen pixels");
         await CheckCaptureFailureRecoveryAsync();
         CheckRecordingAdjustmentRepaint();
         completedGroups.Add("Recording area moves and resizes repaint the same desktop pixels as a clean render");

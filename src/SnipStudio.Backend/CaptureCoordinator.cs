@@ -36,7 +36,8 @@ public static partial class CaptureCoordinator
             using var options = new CaptureOptionScope(request, token);
             ValidateDesktopSize();
             token.ThrowIfCancellationRequested();
-            using Bitmap? image = global::SnipStudio.CaptureService.CaptureWithWarnings(ToLegacyMode(request.Kind), out string warning);
+            using Bitmap? image = global::SnipStudio.CaptureService.CaptureWithWarnings(
+                ToLegacyMode(request.Kind), out string warning, request.AllowScreenshotModeChange);
             token.ThrowIfCancellationRequested();
             return image is null ? null : await EncodeAsync(image, request, 1, warning, false, token);
         }, cancellationToken);

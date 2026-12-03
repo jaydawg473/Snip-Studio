@@ -187,7 +187,7 @@ public sealed partial class MainWindow
     {
         if (busy || closed || closePending || applicationExitPending) return Task.CompletedTask;
         return recordingCaptureMode ? BeginRecordingCaptureAsync()
-            : CaptureAsync(selectedCaptureKind, scrolling: false, preserveOpenSnip: true);
+            : CaptureAsync(selectedCaptureKind, scrolling: false, preserveOpenSnip: true, allowModeChange: true);
     }
 
     private void OnScreenshotModeClicked(object sender, RoutedEventArgs args)
@@ -310,7 +310,7 @@ public sealed partial class MainWindow
         await CaptureAsync(selectedCaptureKind, scrolling: false, includeOpenSnips: true);
 
     private async Task CaptureAsync(CaptureKind kind, bool scrolling, bool includeOpenSnips = false,
-        int? overrideDelaySeconds = null, bool preserveOpenSnip = false)
+        int? overrideDelaySeconds = null, bool preserveOpenSnip = false, bool allowModeChange = false)
     {
         await RunActionAsync(scrolling ? "Choose the scrolling area…" : "Preparing capture…", async () =>
         {
@@ -331,6 +331,7 @@ public sealed partial class MainWindow
                 KeepOwnerVisible = includeOpenSnips,
                 AdditionalWindowsToHide = hiddenWindows,
                 Kind = kind,
+                AllowScreenshotModeChange = allowModeChange,
                 DelaySeconds = overrideDelaySeconds ?? ScreenshotDelaySeconds,
                 UseHdrColorCorrection = preferences.UseHdrColorCorrection,
                 HideTaskbars = preferences.HideTaskbars,

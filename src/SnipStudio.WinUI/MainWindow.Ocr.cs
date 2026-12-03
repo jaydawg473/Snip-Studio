@@ -37,7 +37,7 @@ public sealed partial class MainWindow
             OcrSnapshot result = await GetCurrentRecognitionAsync(wandActivated: !copyOnly);
             if (copyOnly)
             {
-                if (!SetClipboardText(result.Text, intent))
+                if (!SetClipboardText(session.PrepareRecognizedTextForCopy(result), intent))
                 {
                     SetStatus("Copy skipped because a newer clipboard action is active.");
                     return false;
@@ -188,10 +188,11 @@ public sealed partial class MainWindow
         await RunActionAsync("Opening recognized text…", async () =>
         {
             OcrSnapshot source = await GetCurrentRecognitionAsync();
+            string copyText = session.PrepareRecognizedTextForCopy(source);
             var panel = new StackPanel { Spacing = 8 };
-            AddReviewTextBox("Recognized text", source.Text, 210);
-            if (!string.Equals(source.RawText.ReplaceLineEndings("\r\n"), source.Text, StringComparison.Ordinal) &&
-                !string.Equals(source.RawText, source.Text.Replace("\r\n", " ", StringComparison.Ordinal), StringComparison.Ordinal))
+            AddReviewTextBox("Recognized text", copyText, 210);
+            if (!string.Equals(source.RawText.ReplaceLineEndings("\r\n"), copyText, StringComparison.Ordinal) &&
+                !string.Equals(source.RawText, copyText.Replace("\r\n", " ", StringComparison.Ordinal), StringComparison.Ordinal))
                 AddReviewTextBox("Original recognition output", source.RawText, 130);
             if (source.RecoveryRawText.Length > 0)
                 AddReviewTextBox("Additional recognition output", source.RecoveryRawText, 130);
@@ -206,7 +207,7 @@ public sealed partial class MainWindow
                 PrimaryButtonText = "Copy all text", CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close };
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
             {
-                bool copied = SetClipboardText(source.Text);
+                bool copied = SetClipboardText(copyText);
                 SetStatus(copied ? "All recognized text copied." : "Copy skipped because a newer clipboard action is active.");
                 return copied;
             }
@@ -220,7 +221,7 @@ public sealed partial class MainWindow
         if (busy || !PreviewIsCurrent || applicationExitPending) Viewport.ClearTextNavigationHover();
         bool textActions = selectedTool == PreviewTool.OcrSelect && !applicationExitPending;
         OcrSnapshot? recognition = textActions ? CurrentRecognition() : null;
-        Viewport.SetRecognizedTextHighlights(PreviewIsCurrent ? recognition?.Lines : null);
+        Viewport.SetRecognizedTextHighlights(PreviewIsCurrent ? recognition : null);
         bool active = textActions && !busy;
         bool selected = active && recognition is not null && ocrSelection is { Text.Length: > 0 };
         OcrContextBar.IsEnabled = active;

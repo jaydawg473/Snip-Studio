@@ -298,6 +298,38 @@ internal static partial class Program
         Check(merged.Lines[0].Words.Count == 1 && merged.Lines[0].ExcludedGraphicBounds == new RectangleF(12, 10, 12, 15),
             "The icon and its padded raster bounds are kept outside the selectable filename");
 
+        using var neutralImage = new Bitmap(160, 75, PixelFormat.Format32bppArgb);
+        string[] neutralPixels = ["#########...", "#........#..", "#.........#.", "#..........#",
+            "#.......####", "#..........#", "#..####....#", "#..........#", "#..######..#",
+            "#..........#", "#..#####...#", "#..........#", "#..........#", "#..........#",
+            "#..........#", "############"];
+        using (Graphics graphics = Graphics.FromImage(neutralImage))
+        using (var font = new Font("Segoe UI", 13, FontStyle.Regular, GraphicsUnit.Pixel))
+        {
+            graphics.Clear(Color.White);
+            for (int y = 0; y < neutralPixels.Length; y++)
+                for (int x = 0; x < neutralPixels[y].Length; x++)
+                    if (neutralPixels[y][x] == '#') graphics.FillRectangle(Brushes.DimGray, 12 + x, 10 + y, 1, 1);
+            graphics.TextRenderingHint = TextRenderingHint.SingleBitPerPixelGridFit;
+            graphics.DrawString("Example.dll", font, Brushes.Black, 29, 10);
+            graphics.DrawString("@", font, Brushes.Black, 11, 47);
+            graphics.DrawString("Example.dll", font, Brushes.Black, 29, 47);
+        }
+
+        const string neutralRaw = "@ Example.dll\n@ Example.dll";
+        var neutral = new global::SnipStudio.TextRecognitionResult { Available = true, Text = neutralRaw };
+        neutral.Lines.Add(Line("@ Example.dll", ("@", new RectangleF(12.5f, 11, 11, 13)),
+            ("Example.dll", new RectangleF(30, 13, 70, 13))));
+        neutral.Lines.Add(Line("@ Example.dll", ("@", new RectangleF(12, 49, 12, 13)),
+            ("Example.dll", new RectangleF(30, 49, 70, 13))));
+        refine.Invoke(null, [neutral, neutralImage]);
+        Check(neutral.RawText == neutralRaw && neutral.Lines.Select(line => line.Text).SequenceEqual(["Example.dll", "@ Example.dll"]),
+            "A neutral folded-paper outline is excluded while a genuine black at sign stays in the filename text");
+        Check(neutral.ProtectedGraphics.SequenceEqual([new RectangleF(12, 10, 12, 16)]) &&
+            neutral.Lines[0].Words.Count == 1 && neutral.Lines[1].Words.Count == 2 &&
+            neutralImage.GetPixel(12, 13).ToArgb() == Color.DimGray.ToArgb(),
+            "Only the full gray outline is protected, and raster refinement leaves the source pixels untouched");
+
         var standalone = new global::SnipStudio.TextRecognitionResult { Available = true, Text = "@" };
         standalone.Lines.Add(Line("@", ("@", new RectangleF(12, 10, 12, 15))));
         refine.Invoke(null, [standalone, image]);
@@ -320,7 +352,32 @@ internal static partial class Program
         refine.Invoke(null, [toolbar, image]);
         Check(toolbar.RawText == toolbarRaw && toolbar.Lines.Select(line => line.Text).SequenceEqual(["0008", "@ A1"]) &&
             toolbar.ProtectedGraphics.Count == 2, "Repeated refinement preserves the verified labels and protection");
+
+        using var details = new Bitmap(320, 126, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(details)) graphics.Clear(Color.White);
+        const string filename = "Part007.pdf";
+        const string date = "12/02/2026";
+        var prefix = FileRow("00042_" + filename + "  " + date, 10);
+        var middle = FileRow(filename + " ...  " + date, 34);
+        var suffix = FileRow(filename + "  " + date + " PM", 58);
+        var complete = FileRow(filename + "  " + date, 82);
+        var lines = new[] { prefix, middle, suffix, complete };
+        string detailsRaw = string.Join(Environment.NewLine, lines.Select(line => line.Text));
+        string expectedDetails = string.Join(Environment.NewLine, prefix.Text, middle.Text, suffix.Text, filename, date);
+        var columns = new global::SnipStudio.TextRecognitionResult { Available = true, Text = detailsRaw };
+        columns.Lines.AddRange(lines);
+        refine.Invoke(null, [columns, details]);
+        Check(columns.RawText == detailsRaw && columns.Text == expectedDetails &&
+                columns.Lines.Take(3).SequenceEqual(lines.Take(3)),
+            "Column splitting preserves literal leading zeros, ellipses, and trailing text without word boxes");
+        Check(columns.Lines.Count == 5 && columns.Lines[3].Words.Single() == complete.Words[0] &&
+                columns.Lines[4].Words.Single() == complete.Words[1] &&
+                columns.Lines[3].Bounds == complete.Words[0].Bounds && columns.Lines[4].Bounds == complete.Words[1].Bounds,
+            "A gutter containing only spacing still splits into exact text and source geometry");
         CheckJoinedGraphicPrefixes();
+
+        global::SnipStudio.TextLineRegion FileRow(string text, int y) =>
+            Line(text, (filename, new RectangleF(24, y, 78, 11)), (date, new RectangleF(220, y, 63, 11)));
     }
 
     private static async Task<object> CheckRecognizedLineDraftAsync()

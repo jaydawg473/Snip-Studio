@@ -21,6 +21,12 @@ internal static partial class Program
         Check(table is { RowCount: 3, ColumnCount: 3 } && table.TabSeparatedText ==
             "File\tDate\tCount\r\n00007_Aa.pdf\t11/19/2026\t00008\r\n00007_Aa.pdf\t\t00012",
             "Table uses physical rows and columns, preserves duplicate filenames and leading zeros, and leaves an empty cell");
+        Check(session.PrepareRecognizedTextForCopy(source) ==
+            "File Date Count\r\n00007_Aa.pdf 11/19/2026 00008\r\n00007_Aa.pdf 00012",
+            "Copy all text reads a table left to right on each visible row and preserves duplicate identifiers");
+        OcrSnapshot ordinaryText = Snapshot(firstName, nextName);
+        Check(session.PrepareRecognizedTextForCopy(ordinaryText) == ordinaryText.Text,
+            "Copy all text retains the existing reading order when there is no table");
         Check(table?.Html.Contains("00008</td>", StringComparison.Ordinal) == true &&
             table.Html.Contains("mso-number-format:\"\\@\"", StringComparison.Ordinal) &&
             table.Html.Contains("x:str=\"\"", StringComparison.Ordinal),
@@ -100,6 +106,40 @@ internal static partial class Program
         Check(session.PrepareRecognizedTable(Snapshot(denseHeader, denseDateHeader, continuedPrefix, continuedSuffix,
             shortDenseName, repeatedDenseDate)) is null,
             "A recognized filename continuation makes the apparent narrow gutter ambiguous");
+
+        var statusHeading = ShortRun("Status", 148, 10, 32, 10);
+        var typeHeading = ShortRun("Type", 333, 10, 25, 10);
+        var sizeHeading = ShortRun("Size", 445, 10, 22, 10);
+        var fileHeading = ShortRun("Name", 30, 10, 28, 10);
+        var modifiedHeading = ShortRun("Date modified", 218, 10, 79, 10);
+        var explorerBody = new[]
+        {
+            ShortRun("Report 007.json", 36, 35, 87, 10),
+            ShortRun("12/2/2026 9:56 AM", 218, 35, 100, 10),
+            ShortRun("JSON Source File", 333, 35, 87, 10),
+            TableLine("1 KB", ("1", 475, 35, 7), ("KB", 486, 35, 15)),
+            ShortRun("Report 007.json", 36, 60, 87, 10),
+            ShortRun("12/2/2026 9:56 AM", 218, 60, 100, 10),
+            ShortRun("JSON Source File", 333, 60, 87, 10),
+            TableLine("4,052 KB", ("4,052", 460, 60, 22), ("KB", 486, 60, 15))
+        };
+        var explorerHeadings = new[] { fileHeading, modifiedHeading, typeHeading, sizeHeading };
+        const string explorerTsv = "Name\tStatus\tDate modified\tType\tSize\r\n" +
+            "Report 007.json\t\t12/2/2026 9:56 AM\tJSON Source File\t1 KB\r\n" +
+            "Report 007.json\t\t12/2/2026 9:56 AM\tJSON Source File\t4,052 KB";
+        var statusTable = Snapshot([statusHeading, .. explorerHeadings, .. explorerBody]);
+        Check(session.PrepareRecognizedTable(statusTable) is { RowCount: 3, ColumnCount: 5 } withStatus &&
+            withStatus.TabSeparatedText == explorerTsv,
+            "An Explorer header with icon-only body cells keeps its column blank below the header and preserves literal spaces");
+        OcrSelectionSnapshot explorerRows = session.SelectRecognizedText(statusTable, new(17, 3), new(507, 79));
+        Check(session.PrepareRecognizedTable(statusTable, explorerRows)?.TabSeparatedText == explorerTsv,
+            "Selecting the Explorer table still includes its header-only Status column");
+        var bodySingleton = ShortRun("Sync", 148, 35, 25, 10);
+        Check(session.PrepareRecognizedTable(Snapshot([.. explorerHeadings, .. explorerBody, bodySingleton])) is null,
+            "An isolated body word does not establish a table column");
+        var edgeCaption = ShortRun("Summary", 1, 10, 22, 10);
+        Check(session.PrepareRecognizedTable(Snapshot([edgeCaption, .. explorerHeadings, .. explorerBody])) is null,
+            "An isolated caption outside the established column span does not become a table column");
 
         Check(session.Revision == baseline.Revision && session.AnnotationCount == 0,
             "Preparing table clipboard data leaves the snip and Undo history intact");

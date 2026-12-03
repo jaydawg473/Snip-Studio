@@ -527,11 +527,11 @@ namespace SnipStudio
             Rectangle sourceBounds, int maximumDimension, CancellationToken token)
         {
             var candidate = new TextRecognitionResult { Available = true, TextAngle = primary.TextAngle };
-            int count = Math.Min(24, plan.MissingRows.Count);
-            for (int index = 0; index < count; index++)
+            int recovered = 0;
+            foreach (RectangleF missing in plan.MissingRows)
             {
                 token.ThrowIfCancellationRequested();
-                Rectangle slot = Rectangle.Intersect(sourceBounds, Rectangle.Truncate(plan.MissingRows[index]));
+                Rectangle slot = Rectangle.Intersect(sourceBounds, Rectangle.Truncate(missing));
                 int left = Math.Max(slot.Left, (int)Math.Floor(plan.LabelLeft - plan.LeftTolerance));
                 Rectangle area = Rectangle.FromLTRB(left, slot.Top, slot.Right, slot.Bottom);
                 Rectangle ink;
@@ -549,9 +549,12 @@ namespace SnipStudio
                 var line = new TextLineRegion { Text = first, Bounds = ink, RecognitionClipBounds = slot };
                 line.Words.Add(new TextWordRegion { Text = first, Bounds = ink });
                 candidate.Lines.Add(line);
+                // Retain each agreed row before starting another native read.
+                recovered += RecognizedTextRecovery.MergeSparseColumnRecovery(primary, candidate, plan, sourceBounds, token);
+                candidate.Lines.Clear();
             }
 
-            return RecognizedTextRecovery.MergeSparseColumnRecovery(primary, candidate, plan, sourceBounds, token);
+            return recovered;
         }
 
         private static async Task<int> ReviewSparseLabelsAsync(OcrEngine engine, Bitmap snapshot,

@@ -7,7 +7,8 @@ internal static class RecognizedTextSpotlightLayout
     private const int HorizontalPadding = 3;
     private const int VerticalPadding = 4;
 
-    internal static List<OcrBounds> CreateAreas(IReadOnlyList<OcrLineSnapshot> lines, int width, int height)
+    internal static List<OcrBounds> CreateAreas(IReadOnlyList<OcrLineSnapshot> lines, int width, int height,
+        IReadOnlyList<OcrBounds>? protectedGraphics = null)
     {
         var areas = new List<OcrBounds>();
         if (width <= 0 || height <= 0) return areas;
@@ -68,14 +69,58 @@ internal static class RecognizedTextSpotlightLayout
             double revealHeight = Math.Min(row.RevealHeight, bottomLimit - topLimit);
             double top = Math.Clamp(Math.Floor((row.Top + row.Bottom - revealHeight) / 2),
                 Math.Max(topLimit, row.Bottom - revealHeight), Math.Min(row.Top, bottomLimit - revealHeight));
-            foreach (OcrBounds box in row.Words)
-            {
-                double left = Math.Max(0, box.X - HorizontalPadding);
-                double right = Math.Min(width, box.X + box.Width + HorizontalPadding);
-                areas.Add(new OcrBounds(left, top, right - left, revealHeight));
-            }
+            AddRevealBands(areas, row, width, top, revealHeight, protectedGraphics);
         }
         return areas;
+    }
+
+    private static void AddRevealBands(List<OcrBounds> areas, RevealRow row, int width, double top, double height,
+        IReadOnlyList<OcrBounds>? protectedGraphics)
+    {
+        OcrBounds[] barriers = protectedGraphics is null ? [] : protectedGraphics.Where(graphic =>
+            graphic.Width > 0 && graphic.Height > 0 && double.IsFinite(graphic.X) &&
+            double.IsFinite(graphic.X + graphic.Width) && graphic.Y < top + height && graphic.Y + graphic.Height > top)
+            .ToArray();
+
+        // OCR may return one Explorer cell as several runs. Join nearby runs
+        // at the same height, with a bounded gap that leaves column gutters dim.
+        double joinLimit = Math.Clamp(Math.Ceiling(row.InkHeight * .9) + 5, 9, 20);
+        double left = -1, right = -1;
+        foreach (OcrBounds word in row.Words.OrderBy(word => word.X))
+        {
+            double nextRight = word.X + word.Width;
+            if (left < 0)
+            {
+                left = word.X;
+                right = nextRight;
+                continue;
+            }
+            double gap = word.X - right;
+            if (gap <= 0 || (gap <= joinLimit && !barriers.Any(graphic =>
+                graphic.X < word.X && graphic.X + graphic.Width > right)))
+            {
+                right = Math.Max(right, nextRight);
+                continue;
+            }
+            AddBand(left, right);
+            left = word.X;
+            right = nextRight;
+        }
+        AddBand(left, right);
+
+        void AddBand(double first, double last)
+        {
+            double paddedLeft = Math.Max(0, first - HorizontalPadding);
+            double paddedRight = Math.Min(width, last + HorizontalPadding);
+            foreach (OcrBounds graphic in barriers)
+            {
+                double graphicRight = graphic.X + graphic.Width;
+                if (graphicRight <= first && graphicRight > paddedLeft) paddedLeft = graphicRight;
+                if (graphic.X >= last && graphic.X < paddedRight) paddedRight = graphic.X;
+            }
+            if (paddedRight > paddedLeft)
+                areas.Add(new OcrBounds(paddedLeft, top, paddedRight - paddedLeft, height));
+        }
     }
 
     private static bool SharesVisualRow(OcrBounds first, OcrBounds second)

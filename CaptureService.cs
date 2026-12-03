@@ -46,7 +46,7 @@ namespace SnipStudio
             return CaptureWithWarnings(mode, out warning);
         }
 
-        internal static Bitmap CaptureWithWarnings(CaptureMode mode, out string warning)
+        internal static Bitmap CaptureWithWarnings(CaptureMode mode, out string warning, bool allowModeChange = false)
         {
             warning = null;
             if (!Enum.IsDefined(typeof(CaptureMode), mode))
@@ -57,13 +57,15 @@ namespace SnipStudio
                 throw new InvalidOperationException("No desktop is available to capture.");
 
             List<CaptureWindow> windows;
+            List<CaptureWindow> monitors = null;
             Bitmap desktop = null;
             try
             {
                 using (TaskbarVisibilityScope taskbars = HideTaskbarsDuringCapture ? TaskbarVisibilityScope.HideBestEffort(KeepPrimaryTaskbarVisible) : null)
                 {
-                    windows = mode == CaptureMode.Window ? FindWindows(desktopBounds) :
-                        mode == CaptureMode.FullScreen ? FindMonitors(desktopBounds) : new List<CaptureWindow>();
+                    if (allowModeChange || mode == CaptureMode.FullScreen)
+                        monitors = FindMonitors(desktopBounds);
+                    windows = allowModeChange || mode == CaptureMode.Window ? FindWindows(desktopBounds) : new List<CaptureWindow>();
                     desktop = CaptureDesktop(desktopBounds);
                     if (taskbars != null)
                     {
@@ -82,12 +84,14 @@ namespace SnipStudio
             }
             // Taskbar restoration was attempted before selection, which uses
             // the frozen image and needs no ongoing desktop visibility changes.
-            if (mode == CaptureMode.AllMonitors)
+            if (mode == CaptureMode.AllMonitors && !allowModeChange)
                 return desktop;
 
             try
             {
-                using (CaptureOverlay overlay = new CaptureOverlay(desktop, desktopBounds, mode, windows))
+                using (CaptureOverlay overlay = new CaptureOverlay(desktop, desktopBounds, mode,
+                    mode == CaptureMode.FullScreen && !allowModeChange ? monitors : windows,
+                    CaptureOverlayPurpose.Screenshot, modeMonitors: allowModeChange ? monitors : null))
                 {
                     if (overlay.ShowDialog() != DialogResult.OK)
                         return null;
@@ -324,14 +328,17 @@ namespace SnipStudio
     {
         private readonly Bitmap desktop;
         private readonly Rectangle desktopBounds;
-        private readonly CaptureMode mode;
+        private CaptureMode mode;
         private readonly List<CaptureWindow> windows;
+        private readonly List<CaptureWindow> modeMonitors;
+        private readonly ScreenshotToolbar screenshotToolbar;
+        private readonly Rectangle toolbarMonitor;
         private readonly List<Point> freeformPoints = new List<Point>();
         private readonly Font instructionFont = new Font("Segoe UI", 11f, FontStyle.Regular);
         private readonly Font detailFont = new Font("Segoe UI", 9f, FontStyle.Regular);
         private readonly Color accent = Color.FromArgb(89, 184, 255);
-        private readonly string instructionTitle;
-        private readonly string instructionDetail;
+        private string instructionTitle;
+        private string instructionDetail;
         private Size instructionTitleSize, instructionDetailSize;
         private Rectangle instructionMonitor, instructionBox;
         private float instructionDpiX, instructionDpiY;
@@ -340,13 +347,18 @@ namespace SnipStudio
         private Point start;
         private Point current;
         private bool dragging;
+        private bool wholeTargetPressed;
         private Rectangle selection = Rectangle.Empty;
         private GraphicsPath freeformPath;
         private CaptureWindow hoveredWindow;
         private readonly Button useRecordingArea;
         private Rectangle adjustmentOrigin;
         private AdjustmentEdge adjustmentEdge;
-        private bool SelectsWholeTarget { get { return mode == CaptureMode.Window || mode == CaptureMode.FullScreen; } }
+        private bool SelectsWholeTarget { get { return mode == CaptureMode.Window || mode == CaptureMode.FullScreen || mode == CaptureMode.AllMonitors; } }
+        private static readonly CaptureMode[] screenshotModes =
+        {
+            CaptureMode.Rectangle, CaptureMode.Window, CaptureMode.FullScreen, CaptureMode.Freeform, CaptureMode.AllMonitors
+        };
 
         [Flags]
         private enum AdjustmentEdge { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8, Move = 16 }
@@ -363,18 +375,14 @@ namespace SnipStudio
         }
 
         internal CaptureOverlay(Bitmap desktop, Rectangle desktopBounds, CaptureMode mode, List<CaptureWindow> windows,
-            CaptureOverlayPurpose purpose, Rectangle? existingRecordingRegion = null)
+            CaptureOverlayPurpose purpose, Rectangle? existingRecordingRegion = null, List<CaptureWindow> modeMonitors = null)
         {
             this.desktop = desktop;
             this.desktopBounds = desktopBounds;
             this.mode = mode;
             this.windows = windows;
-            instructionTitle = mode == CaptureMode.FullScreen ? "Click the monitor to capture" :
-                mode == CaptureMode.Window ? "Click a window to capture" :
-                mode == CaptureMode.Freeform ? "Draw around the area to capture" : "Drag to select an area";
-            instructionDetail = mode == CaptureMode.FullScreen ? "One complete monitor    |    Esc or right-click to cancel" :
-                mode == CaptureMode.Window ? "Visible window area    |    Esc or right-click to cancel" :
-                "Release to capture    |    Esc or right-click to cancel";
+            this.modeMonitors = modeMonitors;
+            SetScreenshotInstructions();
             if (purpose == CaptureOverlayPurpose.Recording)
             {
                 instructionTitle = mode == CaptureMode.Window ? "Click a window to record" : "Drag to select a recording area";
@@ -422,8 +430,72 @@ namespace SnipStudio
             instructionTitleSize = TextRenderer.MeasureText(instructionTitle, instructionFont);
             instructionDetailSize = TextRenderer.MeasureText(instructionDetail, detailFont);
             UpdateInstructionLocation();
+            if (modeMonitors != null && purpose == CaptureOverlayPurpose.Screenshot)
+            {
+                CaptureWindow anchor = modeMonitors.Find(target => target.Bounds.Contains(current));
+                toolbarMonitor = anchor != null ? anchor.Bounds :
+                    modeMonitors.Count > 0 ? modeMonitors[0].Bounds : new Rectangle(Point.Empty, desktop.Size);
+                screenshotToolbar = new ScreenshotToolbar();
+                foreach (CaptureMode choice in screenshotModes)
+                    screenshotToolbar.AddCommand(choice, () => ChangeScreenshotMode(choice));
+                screenshotToolbar.AddCommand(null, CancelSelection);
+                screenshotToolbar.SelectMode(mode);
+                Controls.Add(screenshotToolbar);
+                instructionBox = Rectangle.Empty;
+                LayoutScreenshotToolbar();
+            }
             if (SelectsWholeTarget)
                 UpdateHoveredWindow(current);
+        }
+
+        private void SetScreenshotInstructions()
+        {
+            switch (mode)
+            {
+                case CaptureMode.Window: instructionTitle = "Click a window to capture"; break;
+                case CaptureMode.FullScreen: instructionTitle = "Click a monitor to capture"; break;
+                case CaptureMode.Freeform: instructionTitle = "Draw around the area to capture"; break;
+                case CaptureMode.AllMonitors: instructionTitle = "Click the desktop to capture all monitors"; break;
+                default: instructionTitle = "Drag to select an area"; break;
+            }
+            const string cancel = "Esc or right-click to cancel";
+            instructionDetail = mode == CaptureMode.FullScreen ? "One complete monitor    |    " + cancel :
+                mode == CaptureMode.Window ? "Visible window area    |    " + cancel :
+                mode == CaptureMode.AllMonitors ? cancel : "Release to capture    |    " + cancel;
+        }
+
+        private void ChangeScreenshotMode(CaptureMode next)
+        {
+            if (next == mode) return;
+            wholeTargetPressed = false;
+            dragging = false;
+            Capture = false;
+            ResetSelection();
+            mode = next;
+            screenshotToolbar.SelectMode(mode);
+            hoveredWindow = null;
+            Cursor = SelectsWholeTarget ? Cursors.Hand : Cursors.Cross;
+            Point pointer = PointToClient(Cursor.Position);
+            current = ClampPoint(pointer);
+            if (SelectsWholeTarget && ClientRectangle.Contains(pointer) && !screenshotToolbar.Bounds.Contains(pointer))
+                UpdateHoveredWindow(current);
+            Invalidate();
+        }
+
+        private void LayoutScreenshotToolbar()
+        {
+            if (screenshotToolbar == null) return;
+            screenshotToolbar.Place(toolbarMonitor, DeviceDpi);
+        }
+
+        protected override void OnDpiChanged(DpiChangedEventArgs e)
+        {
+            base.OnDpiChanged(e);
+            LayoutScreenshotToolbar();
+            if (screenshotToolbar != null && Visible)
+                CaptureNativeMethods.SetWindowPos(Handle, CaptureNativeMethods.HwndTopmost,
+                    desktopBounds.X, desktopBounds.Y, desktopBounds.Width, desktopBounds.Height,
+                    CaptureNativeMethods.SwpShowWindow);
         }
 
         protected override void OnShown(EventArgs e)
@@ -433,6 +505,7 @@ namespace SnipStudio
             CaptureNativeMethods.SetWindowPos(Handle, CaptureNativeMethods.HwndTopmost,
                 desktopBounds.X, desktopBounds.Y, desktopBounds.Width, desktopBounds.Height,
                 CaptureNativeMethods.SwpShowWindow);
+            LayoutScreenshotToolbar();
             Activate();
             Focus();
         }
@@ -506,7 +579,7 @@ namespace SnipStudio
             }
             if (useRecordingArea != null) DrawAdjustmentHandles(graphics);
 
-            DrawInstructions(graphics);
+            if (screenshotToolbar == null) DrawInstructions(graphics);
             if (!selection.IsEmpty)
                 DrawDimensions(graphics);
             if (adjustmentState != null) graphics.Restore(adjustmentState);
@@ -566,6 +639,7 @@ namespace SnipStudio
 
         private void UpdateInstructionLocation()
         {
+            if (screenshotToolbar != null) return;
             if (instructionMonitor.Width > 0 && instructionMonitor.Contains(current)) return;
             Point screenPoint = new Point(current.X + desktopBounds.Left, current.Y + desktopBounds.Top);
             instructionMonitor = Screen.FromPoint(screenPoint).Bounds;
@@ -747,6 +821,7 @@ namespace SnipStudio
             }
             if (SelectsWholeTarget)
             {
+                wholeTargetPressed = true;
                 UpdateHoveredWindow(current);
                 InvalidateOverlayChange(previousSelection, previousFreeform, previousDimensions, previousInstructions,
                     false, !Object.ReferenceEquals(previousWindow, hoveredWindow));
@@ -928,6 +1003,8 @@ namespace SnipStudio
             }
             if (SelectsWholeTarget)
             {
+                if (!wholeTargetPressed) return;
+                wholeTargetPressed = false;
                 UpdateHoveredWindow(current);
                 if (!selection.IsEmpty)
                     CompleteSelection();
@@ -980,7 +1057,13 @@ namespace SnipStudio
         private void UpdateHoveredWindow(Point point)
         {
             hoveredWindow = null;
-            foreach (CaptureWindow window in windows)
+            if (mode == CaptureMode.AllMonitors)
+            {
+                selection = new Rectangle(Point.Empty, desktop.Size);
+                return;
+            }
+            List<CaptureWindow> targets = mode == CaptureMode.FullScreen && modeMonitors != null ? modeMonitors : windows;
+            foreach (CaptureWindow window in targets)
             {
                 if (window.Bounds.Contains(point))
                 {
@@ -1097,6 +1180,204 @@ namespace SnipStudio
                 return true;
             }
             return base.ProcessCmdKey(ref message, keyData);
+        }
+
+        private sealed class ScreenshotToolbar : Panel
+        {
+            private readonly ToolTip hints = new ToolTip { InitialDelay = 350, ReshowDelay = 100 };
+            internal static Color Surface { get { return SystemInformation.HighContrast ? SystemColors.Window : Color.FromArgb(24, 35, 51); } }
+            private static Color Stroke { get { return SystemInformation.HighContrast ? SystemColors.WindowText : Color.FromArgb(83, 103, 129); } }
+
+            internal ScreenshotToolbar()
+            {
+                Name = "CaptureToolbar";
+                AccessibleName = "Screenshot capture modes";
+                AccessibleRole = AccessibleRole.ToolBar;
+                Cursor = Cursors.Default;
+                SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+                DoubleBuffered = true;
+                BackColor = Color.Transparent;
+            }
+
+            internal void AddCommand(CaptureMode? mode, Action action)
+            {
+                var button = new CaptureCommandButton(mode) { TabIndex = Controls.Count };
+                button.Click += delegate { action(); };
+                hints.SetToolTip(button, button.AccessibleName);
+                Controls.Add(button);
+            }
+
+            internal void SelectMode(CaptureMode mode)
+            {
+                foreach (CaptureCommandButton button in Controls)
+                    button.SetSelected(button.Mode == mode);
+            }
+
+            internal void Place(Rectangle monitor, int dpi)
+            {
+                int horizontalPadding = Math.Max(3, 6 * dpi / 96);
+                int gap = Math.Max(2, 4 * dpi / 96);
+                int buttonWidth = Math.Min(39 * dpi / 96,
+                    Math.Max(1, (monitor.Width - 4 * horizontalPadding - (Controls.Count - 1) * gap) / Controls.Count));
+                int buttonHeight = 33 * dpi / 96;
+                int width = 2 * horizontalPadding + Controls.Count * buttonWidth + (Controls.Count - 1) * gap;
+                int height = buttonHeight + 2 * horizontalPadding;
+                Bounds = new Rectangle(monitor.Left + (monitor.Width - width) / 2,
+                    monitor.Top + 14 * dpi / 96, width, height);
+                int x = horizontalPadding;
+                foreach (Control button in Controls)
+                {
+                    button.Bounds = new Rectangle(x, horizontalPadding, buttonWidth, buttonHeight);
+                    x += buttonWidth + gap;
+                }
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                if (Width < 2 || Height < 2) return;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (GraphicsPath shape = RoundedBox(new Rectangle(0, 0, Width - 1, Height - 1), Math.Max(4, 10 * DeviceDpi / 96)))
+                using (var fill = new SolidBrush(Surface))
+                using (var border = new Pen(Stroke))
+                {
+                    e.Graphics.FillPath(fill, shape);
+                    e.Graphics.DrawPath(border, shape);
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) hints.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
+        private sealed class CaptureCommandButton : Button
+        {
+            internal CaptureMode? Mode { get; private set; }
+            private bool selected;
+            private bool hovered;
+
+            internal CaptureCommandButton(CaptureMode? mode)
+            {
+                Mode = mode;
+                Name = mode.HasValue ? mode.Value.ToString() : "Cancel";
+                AccessibleName = mode == CaptureMode.FullScreen ? "Full screen" :
+                    mode == CaptureMode.AllMonitors ? "All monitors" : mode.HasValue ? Name : "Cancel snip";
+                FlatStyle = FlatStyle.Flat;
+                Cursor = Cursors.Default;
+                DoubleBuffered = true;
+            }
+
+            internal void SetSelected(bool value)
+            {
+                if (selected == value) return;
+                selected = value;
+                if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+                Invalidate();
+            }
+
+            protected override void OnMouseEnter(EventArgs e)
+            {
+                base.OnMouseEnter(e);
+                hovered = true;
+                Invalidate();
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                base.OnMouseLeave(e);
+                hovered = false;
+                Invalidate();
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics graphics = e.Graphics;
+                using (var surface = new SolidBrush(ScreenshotToolbar.Surface))
+                    graphics.FillRectangle(surface, ClientRectangle);
+                if (Width < 3 || Height < 3) return;
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                bool highContrast = SystemInformation.HighContrast;
+                Color foreground = highContrast ? SystemColors.WindowText : Color.FromArgb(222, 232, 245);
+                if (selected || hovered)
+                {
+                    Color background = highContrast ? SystemColors.Highlight :
+                        selected ? Color.FromArgb(14, 88, 159) : Color.FromArgb(45, 62, 84);
+                    foreground = highContrast ? SystemColors.HighlightText : Color.White;
+                    using (var brush = new SolidBrush(background))
+                    using (GraphicsPath shape = RoundedBox(new Rectangle(0, 0, Width - 1, Height - 1), 7 * DeviceDpi / 96))
+                        graphics.FillPath(brush, shape);
+                }
+                GraphicsState state = graphics.Save();
+                float size = Math.Min(Math.Min(Width - 2, Height - 2), 20f * DeviceDpi / 96f);
+                graphics.TranslateTransform((Width - size) / 2, (Height - size) / 2);
+                graphics.ScaleTransform(size / 20, size / 20);
+                using (var pen = new Pen(foreground, 1.55f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    DrawGlyph(graphics, pen, Mode);
+                graphics.Restore(state);
+                if (Focused && ShowFocusCues)
+                    ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(ClientRectangle, -2, -2), foreground, ScreenshotToolbar.Surface);
+            }
+
+            protected override AccessibleObject CreateAccessibilityInstance() { return new CommandAccessibleObject(this); }
+
+            private sealed class CommandAccessibleObject : ControlAccessibleObject
+            {
+                private readonly CaptureCommandButton button;
+                internal CommandAccessibleObject(CaptureCommandButton button) : base(button) { this.button = button; }
+                public override AccessibleRole Role { get { return button.Mode.HasValue ? AccessibleRole.RadioButton : AccessibleRole.PushButton; } }
+                public override AccessibleStates State { get { return base.State | (button.selected ? AccessibleStates.Checked : AccessibleStates.None); } }
+                public override string DefaultAction { get { return button.Mode.HasValue ? "Select" : "Cancel"; } }
+                public override void DoDefaultAction() { button.PerformClick(); }
+            }
+
+            private static void DrawGlyph(Graphics g, Pen pen, CaptureMode? mode)
+            {
+                switch (mode)
+                {
+                    case CaptureMode.Rectangle:
+                        pen.DashStyle = DashStyle.Dash;
+                        g.DrawRectangle(pen, 2.5f, 4f, 15f, 12f);
+                        break;
+                    case CaptureMode.Window:
+                        g.DrawRectangle(pen, 2.5f, 3.5f, 15f, 13f);
+                        g.DrawLine(pen, 2.5f, 7f, 17.5f, 7f);
+                        break;
+                    case CaptureMode.FullScreen:
+                        g.DrawLines(pen, new[] { new Point(2, 7), new Point(2, 2), new Point(7, 2) });
+                        g.DrawLines(pen, new[] { new Point(13, 2), new Point(18, 2), new Point(18, 7) });
+                        g.DrawLines(pen, new[] { new Point(18, 13), new Point(18, 18), new Point(13, 18) });
+                        g.DrawLines(pen, new[] { new Point(7, 18), new Point(2, 18), new Point(2, 13) });
+                        break;
+                    case CaptureMode.Freeform:
+                        g.DrawClosedCurve(pen, new[] { new Point(3, 7), new Point(8, 3), new Point(16, 4),
+                            new Point(15, 10), new Point(17, 16), new Point(8, 17), new Point(4, 14) }, 0.35f, FillMode.Alternate);
+                        break;
+                    case CaptureMode.AllMonitors:
+                        g.DrawLines(pen, new[] { new Point(1, 13), new Point(1, 4), new Point(12, 4), new Point(12, 7) });
+                        g.DrawLine(pen, 1, 13, 6, 13);
+                        g.DrawRectangle(pen, 6, 7, 13, 9);
+                        g.DrawLine(pen, 10, 18, 15, 18);
+                        break;
+                    default:
+                        g.DrawLine(pen, 5, 5, 15, 15);
+                        g.DrawLine(pen, 15, 5, 5, 15);
+                        break;
+                }
+            }
+        }
+
+        private static GraphicsPath RoundedBox(Rectangle bounds, int radius)
+        {
+            int diameter = Math.Max(1, Math.Min(2 * radius, Math.Min(bounds.Width, bounds.Height)));
+            var shape = new GraphicsPath();
+            shape.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
+            shape.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270, 90);
+            shape.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
+            shape.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90, 90);
+            shape.CloseFigure();
+            return shape;
         }
 
         protected override void Dispose(bool disposing)

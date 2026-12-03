@@ -63,29 +63,33 @@ internal static partial class OfflineOcrEngine
                     try
                     {
                         var sparse = NativeRecovery.FindSparseColumnRecovery(primary, snapshot.Size, budget.Token, reviewExisting: true);
-                        Box[]? slots = sparse?.MissingRows.Concat(sparse.ReviewCells.Where(cell => cell.Runs.Count > 1)
-                                .Select(cell => cell.Bounds))
-                            .Take(MaximumSparseRows).OrderBy(slot => slot.Y).Select(slot => ToBox(Rectangle.Truncate(slot))).ToArray();
-                        if (slots is not { Length: > 0 }) sparse = null;
+                        if (sparse is not null && sparse.MissingRows.Count == 0 &&
+                            !sparse.ReviewCells.Any(cell => cell.Runs.Count > 1)) sparse = null;
                         byte[] gray = Luminance(snapshot, budget.Token);
-                        Response? response = await ReadLocalAsync(snapshot.Size, gray, root, host, sparse, slots,
-                            budget.Token).ConfigureAwait(false);
+                        Response? response = null;
+                        if (sparse is not null)
+                        {
+                            await RecoverSparseBatchesAsync(primary, sparse, snapshot.Size,
+                                (batch, slots, cancellation) => ReadLocalAsync(snapshot.Size, gray, root, host,
+                                    batch, slots, cancellation), budget.Token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            response = await ReadLocalAsync(snapshot.Size, gray, root, host, null, null,
+                                budget.Token).ConfigureAwait(false);
+                        }
                         token.ThrowIfCancellationRequested();
                         if (response is not null)
                         {
-                            if (sparse is null)
+                            int previousPasses = primary.RecoveryPasses;
+                            Merge(primary, response, snapshot.Size, gray);
+                            if (TerminalOcrRecovery.Apply(primary, response, gray, snapshot.Size, token))
                             {
-                                int previousPasses = primary.RecoveryPasses;
-                                Merge(primary, response, snapshot.Size, gray);
-                                if (TerminalOcrRecovery.Apply(primary, response, gray, snapshot.Size, token))
-                                {
-                                    if (primary.RecoveryPasses == previousPasses) RecordRecovery(primary, response);
-                                    else primary.Text = string.Join(Environment.NewLine, primary.Lines.Select(line => line.Text));
-                                }
-                                await TerminalOcrRecovery.ReviewSwitchesAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
-                                await TerminalOcrRecovery.ReviewClippedSideLabelAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
+                                if (primary.RecoveryPasses == previousPasses) RecordRecovery(primary, response);
+                                else primary.Text = string.Join(Environment.NewLine, primary.Lines.Select(line => line.Text));
                             }
-                            else MergeSparse(primary, response, sparse, snapshot.Size, budget.Token);
+                            await TerminalOcrRecovery.ReviewSwitchesAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
+                            await TerminalOcrRecovery.ReviewClippedSideLabelAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
                         }
                         if (sparse is null && response?.Kind != "dark" &&
                             !await TryRecoverFragmentedRowsAsync(primary, snapshot.Size, gray, root, host,
@@ -96,6 +100,44 @@ internal static partial class OfflineOcrEngine
                             await TryRecoverInterruptedLineAsync(primary, snapshot.Size, gray, root, host,
                                 budget.Token).ConfigureAwait(false);
                         }
+                        await TryRecoverHighlightedFilenameAsync(primary, snapshot.Size, gray, root, host,
+                            budget.Token).ConfigureAwait(false);
+                        await TryRecoverMissingClocksAsync(primary, snapshot.Size, gray, root, host,
+                            budget.Token).ConfigureAwait(false);
+                        await TryRecoverMissingFileSizesAsync(primary, snapshot.Size, gray, root, host,
+                            budget.Token).ConfigureAwait(false);
+                        RecoverVerifiedDllSuffixes(primary, snapshot.Size, gray, budget.Token);
+                        using var amountBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        amountBudget.CancelAfter(TimeSpan.FromSeconds(5));
+                        try
+                        {
+                            await TryCorrectFileSizeAmountsAsync(primary, snapshot.Size, gray, root, host,
+                                amountBudget.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (amountBudget.IsCancellationRequested && !token.IsCancellationRequested)
+                        {
+                            primary.Message += " File-size review reached its time limit.";
+                        }
+
+                        // The preceding rereads can use nearly all of their time
+                        // on dense captures. Give the bounded filename review its
+                        // own window inside the editor's overall OCR deadline.
+                        using var filenameBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        filenameBudget.CancelAfter(TimeSpan.FromSeconds(10));
+                        try
+                        {
+                            await ReviewFilenameLettersAsync(primary, snapshot.Size, gray, root, host,
+                                filenameBudget.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (filenameBudget.IsCancellationRequested && !token.IsCancellationRequested)
+                        {
+                            primary.Message += " Filename review reached its time limit.";
+                        }
+
+                        using var tableLabelBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        tableLabelBudget.CancelAfter(TimeSpan.FromSeconds(4));
+                        await TryRecoverClippedTableLabelsAsync(primary, snapshot.Size, gray, root, host,
+                            tableLabelBudget.Token).ConfigureAwait(false);
                     }
                     finally { WorkerGate.Release(); }
                 }
@@ -366,6 +408,29 @@ internal static partial class OfflineOcrEngine
                 !reference.SequenceEqual(gray.Slice(row + leading[2].Left, width))) return false;
         }
         return true;
+    }
+
+    internal static async Task RecoverSparseBatchesAsync(NativeResult primary, NativeRecovery.SparseColumnRecovery sparse,
+        Size size, Func<NativeRecovery.SparseColumnRecovery, Box[], CancellationToken, Task<Response?>> read,
+        CancellationToken token)
+    {
+        // The worker accepts at most 24 slots per request. Keep missing cells
+        // ahead of split-cell review, and merge each verified batch immediately.
+        var work = sparse.MissingRows.Select(bounds => (Bounds: bounds, Cell: (NativeRecovery.SparseColumnReviewCell?)null))
+            .Concat(sparse.ReviewCells.Where(cell => cell.Runs.Count > 1)
+                .Select(cell => (cell.Bounds, Cell: (NativeRecovery.SparseColumnReviewCell?)cell)));
+        foreach (var batch in work.Chunk(MaximumSparseRows))
+        {
+            token.ThrowIfCancellationRequested();
+            var batchPlan = new NativeRecovery.SparseColumnRecovery(sparse.Column,
+                batch.Where(entry => entry.Cell is null).Select(entry => entry.Bounds).ToList(),
+                batch.Select(entry => entry.Cell).OfType<NativeRecovery.SparseColumnReviewCell>().ToList(),
+                sparse.LabelLeft, sparse.LeftTolerance);
+            Box[] slots = batch.OrderBy(entry => entry.Bounds.Y)
+                .Select(entry => ToBox(Rectangle.Truncate(entry.Bounds))).ToArray();
+            Response? response = await read(batchPlan, slots, token).ConfigureAwait(false);
+            if (response is not null) MergeSparse(primary, response, batchPlan, size, token);
+        }
     }
 
     internal static void MergeSparse(NativeResult primary, Response response, NativeRecovery.SparseColumnRecovery sparse,

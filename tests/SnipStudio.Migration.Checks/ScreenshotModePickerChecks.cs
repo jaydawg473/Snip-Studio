@@ -1,0 +1,167 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Reflection;
+using System.Windows.Forms;
+using SnipStudio;
+
+internal static partial class Program
+{
+    private static void CheckScreenshotModePicker(string output)
+    {
+        Rectangle desktopBounds = new(-480, -40, 960, 240);
+        using Bitmap desktop = new(desktopBounds.Width, desktopBounds.Height, PixelFormat.Format32bppRgb);
+        for (int y = 0; y < desktop.Height; y++)
+            for (int x = 0; x < desktop.Width; x++)
+                desktop.SetPixel(x, y, Color.FromArgb(110 + x / 15, 135 + y / 4, 188 - x / 15));
+
+        Rectangle windowBounds = new(39, 46, 74, 75);
+        List<CaptureWindow> windows =
+        [
+            new() { Bounds = windowBounds, Title = "Top window" },
+            new() { Bounds = new Rectangle(8, 30, 133, 140), Title = "Behind the top window" }
+        ];
+        Rectangle rightMonitor = new(0, -40, 480, 240);
+        List<CaptureWindow> monitors = CaptureService.CreateMonitorTargets(desktopBounds,
+            [new Rectangle(-480, -40, 480, 240), rightMonitor], primaryIndex: 1);
+
+        using var overlay = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows,
+            CaptureOverlayPurpose.Screenshot, modeMonitors: monitors);
+        Panel toolbar = overlay.Controls.OfType<Panel>().Single(control => control.Name == "CaptureToolbar");
+        Button[] buttons = toolbar.Controls.OfType<Button>().ToArray();
+        Check(!overlay.Visible && buttons.Length == 6 &&
+              buttons.Select(button => button.Name).ToHashSet().SetEquals(
+                  ["Rectangle", "Window", "FullScreen", "Freeform", "AllMonitors", "Cancel"]) &&
+              buttons.Select(button => button.AccessibleName).ToHashSet().SetEquals(
+                  ["Rectangle", "Window", "Full screen", "Freeform", "All monitors", "Cancel snip"]),
+            "The hidden capture toolbar offers each screenshot type and an accessible Cancel button");
+        CheckSelected("Rectangle");
+        SaveToolbarPreview();
+
+        // Drive the same WinForms events that the live overlay receives. The
+        // synthetic fixture keeps the overlay hidden and never moves the mouse.
+        var move = MouseHandler("OnMouseMove");
+        var press = MouseHandler("OnMouseDown");
+        var release = MouseHandler("OnMouseUp");
+
+        SelectMode("Window");
+        press(overlay, Mouse(MouseButtons.Left, 78, 90));
+        CheckCrop(windowBounds, "Window selects the topmost window and copies its exact frozen pixels");
+
+        SelectMode("FullScreen");
+        release(overlay, Mouse(MouseButtons.Left, 567, 140));
+        Check(overlay.DialogResult == DialogResult.None, "Switching snip type clears an earlier window press");
+        move(overlay, Mouse(MouseButtons.None, 571, 142));
+        Check(overlay.SelectedScreenBounds == rightMonitor, "Full screen reports the selected monitor's physical screen coordinates");
+        CheckCrop(new Rectangle(480, 0, 480, 240), "Full screen uses monitor bounds and copies its exact frozen pixels");
+
+        SelectMode("AllMonitors");
+        move(overlay, Mouse(MouseButtons.None, 74, 93));
+        move(overlay, Mouse(MouseButtons.None, 79, 94));
+        Check(overlay.SelectedScreenBounds == desktopBounds, "All monitors selects the whole virtual screen, including negative coordinates");
+        CheckCrop(new Rectangle(Point.Empty, desktop.Size), "All monitors copies the whole frozen desktop");
+
+        SelectMode("Rectangle");
+        move(overlay, Mouse(MouseButtons.None, 113, 135));
+        using (Bitmap? selection = overlay.CopySelection())
+            Check(selection is null && overlay.DialogResult == DialogResult.None,
+                "Switching back to Rectangle clears the old whole-desktop selection until a new drag");
+
+        SelectMode("Freeform");
+        SelectMode("AllMonitors");
+        press(overlay, Mouse(MouseButtons.Left, 78, 90));
+        release(overlay, Mouse(MouseButtons.Left, 78, 90));
+        Check(overlay.DialogResult == DialogResult.OK, "A click after switching to All monitors completes the selection");
+        CheckCrop(new Rectangle(Point.Empty, desktop.Size), "The completed snip still copies the original frozen desktop");
+
+        using var cancelOverlay = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows,
+            CaptureOverlayPurpose.Screenshot, modeMonitors: monitors);
+        Panel cancelToolbar = cancelOverlay.Controls.OfType<Panel>().Single(control => control.Name == "CaptureToolbar");
+        Click(cancelToolbar.Controls.OfType<Button>().Single(button => button.Name == "Cancel"));
+        Check(cancelOverlay.DialogResult == DialogResult.Cancel, "The toolbar Cancel button dismisses the capture");
+
+        using var recording = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows,
+            CaptureOverlayPurpose.Recording, modeMonitors: monitors);
+        using var scrolling = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows,
+            CaptureOverlayPurpose.Scrolling, modeMonitors: monitors);
+        using var fixedScreenshot = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows);
+        Check(!HasToolbar(recording) && !HasToolbar(scrolling) && !HasToolbar(fixedScreenshot),
+            "Recording, scrolling, and legacy fixed-mode screenshot overlays have no capture toolbar");
+
+        void SelectMode(string name)
+        {
+            Click(buttons.Single(button => button.Name == name));
+            CheckSelected(name);
+        }
+
+        void CheckSelected(string name)
+        {
+            Check(buttons.Where(button => (button.AccessibilityObject.State & AccessibleStates.Checked) != 0)
+                    .Select(button => button.Name).SequenceEqual([name]),
+                $"The capture toolbar announces only {name} as selected");
+        }
+
+        void SaveToolbarPreview()
+        {
+            using Bitmap rendered = new(desktop.Width, desktop.Height, PixelFormat.Format32bppArgb);
+            overlay.DrawToBitmap(rendered, new Rectangle(Point.Empty, rendered.Size));
+            // WinForms skips child windows when their parent never becomes
+            // visible. Invoke the actual toolbar painters on the fixture.
+            using (Graphics graphics = Graphics.FromImage(rendered))
+            {
+                graphics.TranslateTransform(toolbar.Left, toolbar.Top);
+                PaintControl(toolbar, graphics);
+                foreach (Button button in buttons)
+                {
+                    var state = graphics.Save();
+                    graphics.TranslateTransform(button.Left, button.Top);
+                    PaintControl(button, graphics);
+                    graphics.Restore(state);
+                }
+            }
+            Rectangle previewBounds = Rectangle.Intersect(Rectangle.Inflate(toolbar.Bounds, 24, 16),
+                new Rectangle(Point.Empty, rendered.Size));
+            using Bitmap preview = rendered.Clone(previewBounds, PixelFormat.Format32bppArgb);
+            foreach (Button button in buttons)
+            {
+                Rectangle tile = button.Bounds;
+                tile.Offset(toolbar.Location);
+                var visibleColors = new HashSet<int>();
+                for (int y = tile.Top + 3; y < tile.Bottom - 3; y++)
+                    for (int x = tile.Left + 3; x < tile.Right - 3; x++)
+                        visibleColors.Add(rendered.GetPixel(x, y).ToArgb());
+                Check(visibleColors.Count > 4, $"The preview includes the painted {button.AccessibleName} icon");
+            }
+            preview.Save(Path.Combine(output, "capture-toolbar-preview.png"), ImageFormat.Png);
+        }
+
+        static void PaintControl(Control control, Graphics graphics)
+        {
+            using var args = new PaintEventArgs(graphics, control.ClientRectangle);
+            control.GetType().GetMethod("OnPaint", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(control, [args]);
+        }
+
+        void CheckCrop(Rectangle expected, string message)
+        {
+            using Bitmap? actual = overlay.CopySelection();
+            Check(actual is not null && actual.Size == expected.Size, message);
+            for (int y = 0; y < expected.Height; y++)
+                for (int x = 0; x < expected.Width; x++)
+                    if (actual!.GetPixel(x, y) != desktop.GetPixel(expected.X + x, expected.Y + y))
+                        Check(false, $"{message}: pixel ({x}, {y}) did not match the original.");
+        }
+
+        static MouseEventArgs Mouse(MouseButtons buttons, int x, int y) => new(buttons, 1, x, y, 0);
+
+        static void Click(Button button) =>
+            typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(button, [EventArgs.Empty]);
+
+        static bool HasToolbar(CaptureOverlay overlay) =>
+            overlay.Controls.OfType<Panel>().Any(control => control.Name == "CaptureToolbar");
+
+        static Action<CaptureOverlay, MouseEventArgs> MouseHandler(string name) =>
+            typeof(CaptureOverlay).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                .CreateDelegate<Action<CaptureOverlay, MouseEventArgs>>();
+    }
+}

@@ -21,6 +21,9 @@ public sealed class OcrTableSnapshot
     public string? TabSeparatedText => cells.All(row => row.All(CanPasteAsPlainText))
         ? string.Join("\r\n", cells.Select(row => string.Join("\t", row))) : null;
 
+    internal string ReadingText => string.Join("\r\n", cells.Select(row =>
+        string.Join(" ", row.Where(cell => cell.Length > 0))));
+
     public string Html
     {
         get
@@ -131,12 +134,36 @@ public sealed partial class EditorSession
         }
         // A shared gutter needs support on multiple rows. A stray word or one
         // indented row is insufficient evidence for a column.
-        if (columnSupport.Any(count => count < 2) || (columnCount > 1 && rowSupport.Count(count => count > 1) < 2))
+        if ((columnCount > 1 && rowSupport.Count(count => count > 1) < 2) ||
+            (columnSupport.Any(count => count < 2) && !SupportsEmptyBodyColumns(result[0], columnSupport, rowSupport)))
             return null;
         foreach (string[] row in result)
             for (int col = 0; col < columnCount; col++)
                 row[col] ??= "";
         return new OcrTableSnapshot(result);
+    }
+
+    /// <summary>Reads detected tables across each visible row for plain-text copy.</summary>
+    public string PrepareRecognizedTextForCopy(OcrSnapshot source) =>
+        PrepareRecognizedTable(source) is { RowCount: >= 3 } table ? table.ReadingText : source.Text;
+
+    private static bool SupportsEmptyBodyColumns(string[] header, int[] columnSupport, int[] rowSupport)
+    {
+        if (rowSupport.Skip(1).Count(count => count > 1) < 2) return false;
+
+        // A label between two established headers can name a column whose
+        // body contains only icons or blanks. Keep that label and empty cells.
+        int[] established = Enumerable.Range(0, header.Length)
+            .Where(column => header[column] is not null && columnSupport[column] >= 3).ToArray();
+        if (established.Length < 2) return false;
+
+        for (int column = 0; column < header.Length; column++)
+        {
+            if (columnSupport[column] < 2 &&
+                (header[column] is null || column <= established[0] || column >= established[^1]))
+                return false;
+        }
+        return true;
     }
 
     private static int AssignTableColumns(List<OcrTableCell> cells, int rowCount)

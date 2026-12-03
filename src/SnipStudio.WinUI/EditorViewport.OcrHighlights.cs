@@ -8,15 +8,15 @@ namespace SnipStudio.WinUI;
 
 public sealed partial class EditorViewport
 {
-    private IReadOnlyList<OcrLineSnapshot>? highlightedTextLines;
+    private OcrSnapshot? highlightedRecognition;
 
-    internal void SetRecognizedTextHighlights(IReadOnlyList<OcrLineSnapshot>? lines)
+    internal void SetRecognizedTextHighlights(OcrSnapshot? recognition)
     {
-        if (!view.HasImage) lines = null;
-        if (ReferenceEquals(highlightedTextLines, lines)) return;
-        highlightedTextLines = lines;
-        RecognizedTextSpotlight.Data = lines is { Count: > 0 }
-            ? CreateRecognizedTextSpotlight(lines, view.ImageWidth, view.ImageHeight)
+        if (!view.HasImage) recognition = null;
+        if (ReferenceEquals(highlightedRecognition, recognition)) return;
+        highlightedRecognition = recognition;
+        RecognizedTextSpotlight.Data = recognition is { Lines.Count: > 0 }
+            ? CreateRecognizedTextSpotlight(recognition, view.ImageWidth, view.ImageHeight)
             : null;
         PositionRecognizedTextHighlights();
     }
@@ -33,20 +33,21 @@ public sealed partial class EditorViewport
         RecognizedTextSpotlightScale.ScaleX = RecognizedTextSpotlightScale.ScaleY = view.Scale;
     }
 
-    private static GeometryGroup? CreateRecognizedTextSpotlight(IReadOnlyList<OcrLineSnapshot> lines, int width, int height)
+    private static GeometryGroup? CreateRecognizedTextSpotlight(OcrSnapshot recognition, int width, int height)
     {
-        List<OcrBounds> wordAreas = RecognizedTextSpotlightLayout.CreateAreas(lines, width, height);
-        if (wordAreas.Count == 0) return null;
+        List<OcrBounds> revealAreas = RecognizedTextSpotlightLayout.CreateAreas(recognition.Lines, width, height,
+            recognition.ProtectedGraphics);
+        if (revealAreas.Count == 0) return null;
 
-        // The image rectangle is the scrim. Consecutive strips of the word-area
+        // The image rectangle is the scrim. Consecutive strips of the reveal-area
         // union cut it out without dimming any overlapping OCR bounds twice.
         var geometry = new GeometryGroup { FillRule = FillRule.EvenOdd };
         geometry.Children.Add(new RectangleGeometry { Rect = new Rect(0, 0, width, height) });
-        wordAreas.Sort((first, second) => first.X.CompareTo(second.X));
-        var edges = new List<(double Y, int Word, bool Enter)>(wordAreas.Count * 2);
-        for (int index = 0; index < wordAreas.Count; index++)
+        revealAreas.Sort((first, second) => first.X.CompareTo(second.X));
+        var edges = new List<(double Y, int Area, bool Enter)>(revealAreas.Count * 2);
+        for (int index = 0; index < revealAreas.Count; index++)
         {
-            OcrBounds area = wordAreas[index];
+            OcrBounds area = revealAreas[index];
             edges.Add((area.Y, index, true));
             edges.Add((area.Y + area.Height, index, false));
         }
@@ -61,20 +62,20 @@ public sealed partial class EditorViewport
                 double left = -1, right = -1;
                 foreach (int index in active)
                 {
-                    OcrBounds word = wordAreas[index];
-                    if (word.X > right)
+                    OcrBounds area = revealAreas[index];
+                    if (area.X > right)
                     {
                         if (right > left) AddStrip(left, right, previousY, edge.Y);
-                        left = word.X;
+                        left = area.X;
                     }
-                    right = Math.Max(right, word.X + word.Width);
+                    right = Math.Max(right, area.X + area.Width);
                 }
                 if (right > left) AddStrip(left, right, previousY, edge.Y);
                 previousY = edge.Y;
             }
 
-            if (edge.Enter) active.Add(edge.Word);
-            else active.Remove(edge.Word);
+            if (edge.Enter) active.Add(edge.Area);
+            else active.Remove(edge.Area);
         }
 
         return geometry;
