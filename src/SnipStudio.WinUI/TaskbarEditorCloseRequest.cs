@@ -17,8 +17,6 @@ internal static class TaskbarEditorCloseRequest
     private const uint SendBlockedAbortIfHung = 0x0003;
     private const uint TokenQuery = 0x0008;
     private const uint SetForeground = 0x00010000;
-    private const uint WarningYesNoDefaultNo = 0x00000134;
-    private const int AnswerYes = 6;
     private static readonly TimeSpan ResponseTimeout = TimeSpan.FromSeconds(6);
 
     internal static void NotifyRunningEditors()
@@ -30,8 +28,7 @@ internal static class TaskbarEditorCloseRequest
         SecurityIdentifier? owner = senderIdentity.User;
         if (owner is null) return;
 
-        // Only the taskbar-launched broker owns the confirmation. Keep simultaneous
-        // requests from presenting several prompts for the same installation.
+        // Serialize explicit discard requests for the same installation.
         string installation = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(executable.ToUpperInvariant())));
         using var mutex = new Mutex(false, @"Local\AutomationForge.SnipStudio.GroupClose." + installation);
         bool acquired;
@@ -80,10 +77,7 @@ internal static class TaskbarEditorCloseRequest
                     connections.RemoveAt(connections.Count - 1);
                 }
             }
-            if (connections.Count == 0 ||
-                MessageBoxW(0, "Close the currently open snips and discard their unsaved edits? Recordings will stay open.",
-                    "Close all without saving?", SetForeground | WarningYesNoDefaultNo) != AnswerYes)
-                return;
+            if (connections.Count == 0) return;
 
             using var commit = new CancellationTokenSource(ResponseTimeout);
             TaskbarDiscardStatus[] replies = await Task.WhenAll(connections.Select(async connection =>
@@ -92,7 +86,7 @@ internal static class TaskbarEditorCloseRequest
                 return await TaskbarDiscardProtocol.ReadStatusAsync(connection.Pipe, commit.Token).ConfigureAwait(false);
             })).ConfigureAwait(false);
             if (replies.Any(reply => reply != TaskbarDiscardStatus.Ready))
-                throw new IOException("A snip changed while you reviewed the close request.");
+                throw new IOException("A snip changed before the close request could finish.");
             discardSent = true;
             bool[] outcomes = await Task.WhenAll(connections.Select(async connection =>
             {

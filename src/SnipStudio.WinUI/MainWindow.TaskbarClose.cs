@@ -103,7 +103,7 @@ public sealed partial class MainWindow
                 reviewed.Any(item => !item.Editor.closed && (item.Editor.session.Revision != item.Revision ||
                     item.Editor.Viewport.CaptureTextDraft() != item.Draft)))
             {
-                active.SetStatus("A snip changed while the close request was open. Your windows are still open.");
+                active.SetStatus("A snip changed during the close request. Your windows are still open.");
                 return false;
             }
             return true;

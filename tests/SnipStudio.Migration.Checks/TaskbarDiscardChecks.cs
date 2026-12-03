@@ -13,7 +13,7 @@ internal static partial class Program
                 rechecks() == 1 && discards() == 0, "Rechecking the snapshot cannot discard an editor");
             await TaskbarDiscardProtocol.ConfirmDiscardAsync(client, token);
             Check(await TaskbarDiscardProtocol.ReadStatusAsync(client, token) == TaskbarDiscardStatus.Ready && discards() == 1,
-                "A confirmed group request discards once and returns the actual close result");
+                "A committed group request discards once and returns the actual close result");
         });
 
         await Exercise(TaskbarDiscardStatus.Ready, unchanged: true, closeSucceeds: true, (client, _, _, _) =>
@@ -72,7 +72,7 @@ internal static partial class Program
                 "The group sees each process's actual preparation result");
             await request(client, token, () => Volatile.Read(ref rechecks), () => Volatile.Read(ref discards));
             await listener;
-            Check(discards == (expectedDiscard ? 1 : 0), "Only a confirmed, rechecked taskbar request reaches the discard operation");
+            Check(discards == (expectedDiscard ? 1 : 0), "Only a committed, rechecked taskbar request reaches the discard operation");
         }
     }
 }

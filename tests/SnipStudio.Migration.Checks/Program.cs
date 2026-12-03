@@ -120,7 +120,7 @@ internal static partial class Program
         CheckRecognizedTextSpotlightLayout(output);
         completedGroups.Add("Recognized-text reveal bands preserve original ink and dense Explorer spacing");
         await CheckTaskbarDiscardProtocolAsync();
-        completedGroups.Add("Taskbar discard protocol requires confirmed consent and rechecks each target");
+        completedGroups.Add("Taskbar discard protocol requires a commit and rechecks each target");
         CheckRecognizedTable();
         completedGroups.Add("OCR table geometry, exact cells, and safe clipboard formats");
         CheckOfflineOcrRecovery();
