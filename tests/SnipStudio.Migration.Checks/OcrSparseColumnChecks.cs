@@ -146,10 +146,12 @@ internal static partial class Program
             using var blue = new SolidBrush(Color.FromArgb(0, 103, 181));
             using var arrow = new Pen(blue);
             const int status = 284;
+            const int wideTail = 85;
+            const int overflowingTail = 132;
             string[] names = ["af-ZA", "am-ET", "ar-SA", "as-IN", "Assets", "az-Latn-AZ", "bg-BG",
                 "bn-IN", "bs-Latn-BA", "ca-ES", "ca-Es-VALENCIA", "cs", "cs-CZ", "cy-GB", "da-DK", "de",
                 "de-DE", "el-GR", "en-GB", "en-us", "es", "es-ES", "es-MX"];
-            int[] missing = [0, 4, 6, 9, 11, 12, 15, 20, 21, 22];
+            int[] missing = [0, 4, 6, 9, 11, 12, 15, 18, 20, 21, 22];
             var primary = new TextRecognitionResult { Available = true, RawText = "Original Explorer text" };
             using (var drawing = Graphics.FromImage(source))
             {
@@ -171,8 +173,10 @@ internal static partial class Program
                 // clipping unsafe, even in an otherwise familiar status lane.
                 drawing.FillRectangle(Brushes.Black, 229, Top(21) + 3, 3, 6);
                 drawing.FillRectangle(blue, status + 6, Top(22) + 2, 6, 5);
-                // Text with a wide internal gap still belongs to the Name cell.
-                drawing.DrawString("additional", font, Brushes.Black, 102, Top(20) - 1);
+                // Preserve wide-spaced text before the gutter, and leave the
+                // whole row intact if text actually reaches into the gutter.
+                drawing.DrawString("additional", font, Brushes.Black, wideTail, Top(20) - 1);
+                drawing.DrawString("additional", font, Brushes.Black, overflowingTail, Top(18) - 1);
             }
 
             var original = RecognizedTextRecovery.FindSparseColumnRecovery(primary, bounds, CancellationToken.None);
@@ -180,11 +184,13 @@ internal static partial class Program
                 snapshot: source);
             Check(original != null && clipped != null && original.MissingRows.Count == missing.Length &&
                   clipped.MissingRows.Count == missing.Length && clipped.Column == original.Column &&
-                  original.MissingRows.All(slot => slot.Right > status) &&
-                  clipped.MissingRows.Take(8).All(slot => slot.Right == status - 3) &&
-                  clipped.MissingRows.Skip(8).All(slot => slot.Right == original.Column.Right) &&
-                  clipped.MissingRows[7].Contains(new RectangleF(102, Top(20), 55, 11)),
-                "Explorer sparse Name crops exclude the repeated blue status glyph while preserving wide text and unrelated ink");
+                  original.MissingRows.All(slot => slot.Right > status),
+                "Explorer sparse Name geometry locates all missing labels beside regularly aligned dates");
+            Check(missing.Select((row, index) => clipped!.MissingRows[index].Right ==
+                  (row is 18 or 21 or 22 ? original!.Column.Right : status - 3)).All(matches => matches) &&
+                  clipped!.MissingRows[Array.IndexOf(missing, 20)].Contains(new RectangleF(wideTail, Top(20), 55, 11)) &&
+                  clipped.MissingRows[Array.IndexOf(missing, 18)].Contains(new RectangleF(overflowingTail, Top(18), 55, 11)),
+                "Explorer sparse Name crops remove repeated blue status icons only where the gutter is clear of unrelated ink");
 
             var panel = new OfflineOcrEngine.Box(clipped!.Column.X, clipped.Column.Y, clipped.Column.Width, clipped.Column.Height);
             var reads = new List<OfflineOcrEngine.Row>();
@@ -200,7 +206,7 @@ internal static partial class Program
             OfflineOcrEngine.MergeSparse(primary, new("sparse-column", panel, reads.ToArray()), clipped,
                 bounds, CancellationToken.None);
             Check(missing.Take(7).All(row => primary.Lines.Any(line => line.Text == names[row] && line.Bounds.Y == Top(row))) &&
-                  primary.Lines.All(line => line.Text is not ("es" or "es additional" or "es-ES" or "es-MX")) &&
+                  primary.Lines.All(line => line.Text is not ("en-GB" or "es" or "es additional" or "es-ES" or "es-MX")) &&
                   primary.Lines.Count(line => line.Text == "File folder") == names.Length &&
                   primary.RawText == "Original Explorer text",
                 "Corroborated isolated Explorer rereads fill exact folder names and preserve recognized neighboring columns");
