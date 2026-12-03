@@ -20,6 +20,7 @@ public sealed partial class MainWindow
             return;
         }
 
+        bool enteredReview = false;
         await RunActionAsync(findSuggestions ? "Finding email addresses and phone numbers…" : "Preparing redaction preview…", async () =>
         {
             OcrSnapshot? snapshot = findSuggestions ? CurrentRecognition() : null;
@@ -34,11 +35,21 @@ public sealed partial class MainWindow
                 ? snapshot is { Available: true } && snapshot.Revision == original.Revision && session.IsOcrSnapshotCurrent(snapshot)
                     ? session.SuggestOcrRedactions(snapshot) : new([], [])
                 : null;
-            var review = new RedactionReview(Root.XamlRoot, AppWindow.Id, original, session.ImageWidth,
+            var review = new RedactionReview(RedactionHost, AppWindow.Id, original, session.ImageWidth,
                 session.ImageHeight, suggestedName, preferences.ScreenshotFolder, suggestions);
-            string? published = await review.ShowAsync(ActionToken);
-            SetStatus(published ?? "Redaction review closed.");
-            return published is not null;
+            enteredReview = true;
+            ImageViewportHost.Visibility = Visibility.Collapsed;
+            BusyRing.IsActive = false;
+            BusyRing.Visibility = Visibility.Collapsed;
+            SetStatus("Editing a redacted copy on the snip.");
+            try
+            {
+                string? published = await review.ShowAsync(ActionToken);
+                if (!closed) SetStatus(published ?? "Redaction review closed.");
+                return published is not null;
+            }
+            finally { ImageViewportHost.Visibility = Visibility.Visible; }
         }, commitDraft: false);
+        if (enteredReview && !closed) Viewport.Focus(FocusState.Programmatic);
     }
 }

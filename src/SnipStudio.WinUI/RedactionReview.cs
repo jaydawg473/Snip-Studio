@@ -3,25 +3,25 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Windows.Storage.Pickers;
 using SnipStudio.WinUI.Backend;
 using Windows.Storage.Streams;
+using Windows.System;
 
 namespace SnipStudio.WinUI;
 
 internal sealed class RedactionReview
 {
-    private readonly XamlRoot root;
+    private readonly Grid host;
     private readonly WindowId owner;
     private readonly PreviewSnapshot original;
     private readonly int imageWidth, imageHeight;
     private readonly string suggestedName;
     private readonly string screenshotFolder;
     private readonly OcrRedactionSuggestions? suggestions;
-    private readonly ContentDialog dialog;
-    private readonly Grid layout = new() { RowSpacing = 8 };
+    private readonly Grid layout = new() { RowSpacing = 4 };
     private readonly EditorViewport canvas = new() { Tool = PreviewTool.Rectangle, InkArgb = 0xFF000000 };
     private readonly StackPanel toolbar = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
     private readonly StackPanel categories = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -30,10 +30,14 @@ internal sealed class RedactionReview
     private readonly Button zoomIn = new() { Content = "+" };
     private readonly ToggleButton pan = new() { Content = "Pan" };
     private readonly Button undoArea = new() { Content = "Undo area" };
-    private readonly Button clearAreas = new() { Content = "Remove all redactions" };
+    private readonly Button clearAreas = new() { Content = "Clear redactions" };
     private readonly CheckBox emails = new();
     private readonly CheckBox phones = new();
     private readonly TextBlock feedback = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button copy = new() { Content = "Copy PNG" };
+    private readonly Button save = new() { Content = "Save PNG" };
+    private readonly Button close = new() { Content = "Close" };
+    private readonly TaskCompletionSource finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ImageRectangle[] manualAreas = [];
     private bool emailsApplied, phonesApplied;
     private RedactedImage? redacted;
@@ -43,10 +47,10 @@ internal sealed class RedactionReview
     private bool working, publishing, ended, reviewReady;
     private string? published;
 
-    internal RedactionReview(XamlRoot root, WindowId owner, PreviewSnapshot original,
+    internal RedactionReview(Grid host, WindowId owner, PreviewSnapshot original,
         int width, int height, string suggestedName, string screenshotFolder, OcrRedactionSuggestions? suggestions = null)
     {
-        this.root = root;
+        this.host = host;
         this.owner = owner;
         this.original = original;
         imageWidth = width;
@@ -57,42 +61,67 @@ internal sealed class RedactionReview
 
         layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        layout.Children.Add(new TextBlock
+        layout.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        toolbar.Margin = new Thickness(8, 4, 8, 0);
+        toolbar.Children.Add(new TextBlock
         {
-            Text = "Drag over what you want to hide. Copy or save the reviewed PNG when it’s ready.",
-            TextWrapping = TextWrapping.Wrap
+            Text = "Redact",
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
         });
         foreach (Control button in new Control[] { zoomOut, fit, zoomIn, pan, undoArea }) toolbar.Children.Add(button);
-        AddRow(toolbar, 1);
+        AddRow(toolbar, 0);
         if (suggestions is not null)
         {
-            emails.Content = $"Email addresses ({suggestions.EmailAddresses.Count})";
-            phones.Content = $"Phone numbers ({suggestions.PhoneNumbers.Count})";
+            emails.Content = $"Emails ({suggestions.EmailAddresses.Count})";
+            phones.Content = $"Phones ({suggestions.PhoneNumbers.Count})";
+            AutomationProperties.SetName(emails, $"Email addresses ({suggestions.EmailAddresses.Count})");
+            AutomationProperties.SetName(phones, $"Phone numbers ({suggestions.PhoneNumbers.Count})");
+            categories.Margin = new Thickness(8, 0, 8, 0);
             categories.Children.Add(emails);
             categories.Children.Add(phones);
             categories.Children.Add(clearAreas);
-            AddRow(categories, 2);
+            AddRow(categories, 1);
+            layout.SizeChanged += (_, args) =>
+                categories.Orientation = args.NewSize.Width < 390 ? Orientation.Vertical : Orientation.Horizontal;
         }
-        AddRow(canvas, 3);
-        AddRow(feedback, 4);
+        AddRow(canvas, 2);
+        feedback.Margin = new Thickness(8, 0, 8, 0);
+        feedback.Text = "Drag on the snip to cover sensitive details.";
+        AddRow(feedback, 3);
+
+        var output = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 6,
+            Margin = new Thickness(8, 0, 8, 6)
+        };
+        output.Children.Add(copy);
+        output.Children.Add(save);
+        output.Children.Add(close);
+        AddRow(output, 4);
+
+        AutomationProperties.SetName(layout, "Redact for sharing");
         AutomationProperties.SetName(canvas, "Redaction preview");
         AutomationProperties.SetName(zoomOut, "Zoom out of redaction preview");
         AutomationProperties.SetName(zoomIn, "Zoom into redaction preview");
         AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite);
 
-        dialog = new ContentDialog
+        copy.Click += async (_, _) => await PublishAsync(saveCopy: false);
+        save.Click += async (_, _) => await PublishAsync(saveCopy: true);
+        close.Click += (_, _) => RequestClose();
+        ToolTipService.SetToolTip(close, "Close redaction (Escape)");
+        layout.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, args) =>
         {
-            XamlRoot = root, Title = "Redact for sharing", Content = layout,
-            PrimaryButtonText = "Copy PNG", SecondaryButtonText = "Save PNG", CloseButtonText = "Close"
-        };
-        dialog.Resources["ContentDialogMaxWidth"] = 940d;
-        dialog.Resources["ContentDialogPadding"] = new Thickness(18, 12, 18, 12);
-        dialog.PrimaryButtonClick += async (_, args) => await PublishAsync(args, save: false);
-        dialog.SecondaryButtonClick += async (_, args) => await PublishAsync(args, save: true);
-        dialog.Closing += (_, args) => { if (publishing) args.Cancel = true; };
+            if (args.Key != VirtualKey.Escape) return;
+            args.Handled = true;
+            RequestClose();
+        }), true);
+        canvas.Loaded += (_, _) => { if (!ended) canvas.Focus(FocusState.Programmatic); };
         canvas.GestureCommitted += OnDrag;
         zoomOut.Click += (_, _) => canvas.ZoomBy(1 / 1.25);
         zoomIn.Click += (_, _) => canvas.ZoomBy(1.25);
@@ -125,33 +154,37 @@ internal sealed class RedactionReview
         else if (suggestions is not null)
             feedback.Text = "No email addresses or phone numbers were suggested. Draw over any details you want to hide.";
         cancellationToken.ThrowIfCancellationRequested();
-        UpdateBounds();
-        root.Changed += OnRootChanged;
-        try { await dialog.ShowAsync(); }
+        host.Children.Add(layout);
+        host.Visibility = Visibility.Visible;
+        try { await finish.Task.WaitAsync(actionToken); }
         finally
         {
             ended = true;
-            root.Changed -= OnRootChanged;
             lifetime.Cancel();
-            if (activeOperation is not null) await activeOperation;
+            try
+            {
+                if (activeOperation is not null) await activeOperation;
+            }
+            finally
+            {
+                host.Children.Remove(layout);
+                host.Visibility = Visibility.Collapsed;
+            }
         }
         return published;
+    }
+
+    private void RequestClose()
+    {
+        if (publishing) return;
+        ended = true;
+        finish.TrySetResult();
     }
 
     private void AddRow(FrameworkElement child, int row)
     {
         Grid.SetRow(child, row);
         layout.Children.Add(child);
-    }
-
-    private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateBounds();
-
-    private void UpdateBounds()
-    {
-        layout.Width = Math.Max(1, Math.Min(856, root.Size.Width - 58));
-        categories.Orientation = layout.Width < 485 ? Orientation.Vertical : Orientation.Horizontal;
-        layout.Height = Math.Max(1, Math.Min(625, root.Size.Height - 140));
-        dialog.MaxHeight = Math.Max(1, root.Size.Height - 14);
     }
 
     private async void OnDrag(object? sender, DrawGestureEventArgs args)
@@ -206,44 +239,42 @@ internal sealed class RedactionReview
         });
     }
 
-    private async Task PublishAsync(ContentDialogButtonClickEventArgs args, bool save)
+    private Task PublishAsync(bool saveCopy)
     {
-        args.Cancel = true;
-        if (working || ended || !reviewReady || redacted is not RedactedImage result) return;
-        var deferral = args.GetDeferral();
-        publishing = true;
-        try
+        if (working || ended || !reviewReady || redacted is not RedactedImage result)
+            return Task.CompletedTask;
+
+        if (saveCopy) return RunAsync("Choose a filename…", async () =>
         {
-            if (save) await RunAsync("Choose a filename…", async () =>
+            var picker = new FileSavePicker(owner)
             {
-                var picker = new FileSavePicker(owner)
-                {
-                    SuggestedStartLocation = PickerLocationId.PicturesLibrary, SuggestedFolder = screenshotFolder,
-                    SuggestedFileName = suggestedName, DefaultFileExtension = ".png", CommitButtonText = "Save PNG"
-                };
-                picker.FileTypeChoices.Add("PNG image", new List<string> { ".png" });
-                var file = await picker.PickSaveFileAsync();
-                if (file is null) { feedback.Text = "Save canceled. The redacted preview is ready."; return; }
-                cancellationToken.ThrowIfCancellationRequested();
-                await result.SaveCopyAsync(file.Path, cancellationToken);
-                feedback.Text = published = "Saved redacted PNG " + Path.GetFileName(file.Path) + ".";
-            });
-            else await RunAsync("Copying redacted PNG…", async () =>
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                long intent = DesktopImageActions.BeginClipboardWrite();
-                bool copied = await DesktopImageActions.CopyPngAsync(result.PngBytes.ToArray(), intent,
-                    () => !cancellationToken.IsCancellationRequested && !ended && ReferenceEquals(redacted, result));
-                if (copied) feedback.Text = published = "Copied the redacted PNG to the clipboard.";
-                else feedback.Text = "Copy did not finish. Use Copy PNG again before pasting.";
-            });
-        }
-        finally { publishing = false; deferral.Complete(); }
+                SuggestedStartLocation = PickerLocationId.PicturesLibrary, SuggestedFolder = screenshotFolder,
+                SuggestedFileName = suggestedName, DefaultFileExtension = ".png", CommitButtonText = "Save PNG"
+            };
+            picker.FileTypeChoices.Add("PNG image", new List<string> { ".png" });
+            var file = await picker.PickSaveFileAsync();
+            if (file is null) { feedback.Text = "Save canceled. The redacted preview is ready."; return; }
+            cancellationToken.ThrowIfCancellationRequested();
+            await result.SaveCopyAsync(file.Path, cancellationToken);
+            feedback.Text = published = "Saved redacted PNG " + Path.GetFileName(file.Path) + ".";
+        }, publish: true);
+
+        return RunAsync("Copying redacted PNG…", async () =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            long intent = DesktopImageActions.BeginClipboardWrite();
+            bool copied = await DesktopImageActions.CopyPngAsync(result.PngBytes.ToArray(), intent,
+                () => !cancellationToken.IsCancellationRequested && !ended && ReferenceEquals(redacted, result));
+            if (copied) feedback.Text = published = "Copied the redacted PNG to the clipboard.";
+            else feedback.Text = "Copy did not finish. Use Copy PNG again before pasting.";
+        }, publish: true);
     }
 
-    private Task RunAsync(string message, Func<Task> action)
+    private Task RunAsync(string message, Func<Task> action, bool publish = false)
     {
+        if (ended) return Task.CompletedTask;
         working = true;
+        publishing = publish;
         feedback.Text = message;
         UpdateControls();
         activeOperation = CompleteAsync(action);
@@ -260,14 +291,15 @@ internal sealed class RedactionReview
         }
         finally
         {
-            working = false;
+            working = publishing = false;
             if (!ended) UpdateControls();
         }
     }
 
     private void UpdateControls()
     {
-        dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = !working && reviewReady;
+        copy.IsEnabled = save.IsEnabled = !working && reviewReady;
+        close.IsEnabled = !publishing;
         canvas.IsEnabled = zoomOut.IsEnabled = zoomIn.IsEnabled = fit.IsEnabled = pan.IsEnabled = !working;
         undoArea.IsEnabled = !working && manualAreas.Length > 0;
         clearAreas.IsEnabled = !working && redacted is not null;
