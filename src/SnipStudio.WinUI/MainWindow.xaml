@@ -172,7 +172,14 @@
                     <AppBarButton Icon="Setting" Label="Settings" Click="OnSettingsClicked" />
                     <AppBarButton Label="Check for updates" Click="OnUpdatesClicked"><AppBarButton.Icon><FontIcon Glyph="" /></AppBarButton.Icon></AppBarButton>
                     <AppBarButton Icon="FullScreen" Label="Full screen (F11)" Click="OnFullScreenClicked" />
-                    <AppBarButton x:Name="HelpButton" Icon="Help" Label="Help (F1)" Click="OnHelpClicked" />
+                    <AppBarButton x:Name="HelpButton" Icon="Help" Label="Help">
+                        <AppBarButton.Flyout>
+                            <MenuFlyout Placement="RightEdgeAlignedTop">
+                                <MenuFlyoutItem Text="User Guide" Click="OnHelpClicked" />
+                                <MenuFlyoutItem Text="About" Click="OnAboutClicked" />
+                            </MenuFlyout>
+                        </AppBarButton.Flyout>
+                    </AppBarButton>
                 </CommandBar.SecondaryCommands>
             </CommandBar>
         </Grid>

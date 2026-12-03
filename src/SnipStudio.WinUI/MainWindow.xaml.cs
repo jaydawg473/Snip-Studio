@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -15,6 +16,8 @@ namespace SnipStudio.WinUI;
 public sealed partial class MainWindow : Window
 {
     private const ulong MaximumClipboardBytes = 128UL * 1024 * 1024;
+    private static DesktopHelpWindow? helpWindow;
+    private static MainWindow? helpOwner;
     private readonly EditorSession session = new();
     private CancellationTokenSource? previewCancellation;
     private CancellationTokenSource? actionCancellation;
@@ -141,7 +144,8 @@ public sealed partial class MainWindow : Window
     private async void OnSaveAsClicked(object sender, RoutedEventArgs args) => await RunActionAsync("Saving image…", SaveWithPickerAsync, commitDraft: false);
     private async void OnUndoClicked(object sender, RoutedEventArgs args) => await ChangeHistoryAsync(false);
     private async void OnRedoClicked(object sender, RoutedEventArgs args) => await ChangeHistoryAsync(true);
-    private async void OnHelpClicked(object sender, RoutedEventArgs args) => await ShowHelpAsync();
+    private void OnHelpClicked(object sender, RoutedEventArgs args) => OpenAfterHelpMenuCloses(OpenHelpWindow);
+    private void OnAboutClicked(object sender, RoutedEventArgs args) => OpenAfterHelpMenuCloses(OpenAbout);
     private async void OnRetryPreviewClicked(object sender, RoutedEventArgs args) => await RunActionAsync("Rendering image preview…", async () =>
     {
         await RefreshPreviewAsync(resetView: false);
@@ -726,26 +730,62 @@ public sealed partial class MainWindow : Window
         ZoomText.Visibility = Visibility.Collapsed;
     }
 
-    private async Task ShowHelpAsync()
+    private Task ShowHelpAsync()
     {
-        await RunActionAsync("Opening Help…", async () =>
+        OpenAfterHelpMenuCloses(OpenHelpWindow);
+        return Task.CompletedTask;
+    }
+
+    private void OpenAfterHelpMenuCloses(DispatcherQueueHandler open)
+    {
+        if (!FileBar.IsOpen)
         {
-            var dialog = new ContentDialog
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, open);
+            return;
+        }
+
+        FileBar.Closed += OnOverflowClosed;
+        FileBar.IsOpen = false;
+
+        void OnOverflowClosed(object? sender, object args)
+        {
+            FileBar.Closed -= OnOverflowClosed;
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, open);
+        }
+    }
+
+    private void OpenHelpWindow()
+    {
+        if (busy || closed || applicationExitPending) return;
+        try
+        {
+            if (helpWindow is null)
             {
-                XamlRoot = Root.XamlRoot,
-                Title = $"Snip Studio {DesktopDialogs.ApplicationVersion}",
-                CloseButtonText = "Close",
-                Content = new ScrollViewer
+                var window = new DesktopHelpWindow(AppWindow.Id);
+                window.Closed += (_, _) =>
                 {
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    Content = new TextBlock
-                    {
-                        TextWrapping = TextWrapping.Wrap,
-                        Text = "Snip Studio · Automation Forge\n\nChoose photo or video mode, then New. Photo mode offers rectangle, freeform, window, full screen, all monitors and scrolling capture. Video mode selects a rectangle or window first, then shows audio choices and Start recording. This capture workflow saves a unique MP4 in the recording folder from Settings; Stop and save opens the video for review, trimming and export. Open video review is a separate file-menu action. Photo mode offers Off or a timed capture delay beside the shape. The timer is unavailable in video mode. Escape cancels selection and keeps the previous snip; the scrolling controller also offers Finish to keep collected frames.\n\nDraw with Pen, Highlighter, Line, Arrow, Rectangle or Ellipse. Highlighter can snap to recognized words; hold Shift for freehand. Hover over a placed outline or stroke to see the four-way arrow and drag it while drawing. The Move tool also selects object interiors and shows resize and rotation handles. Drag the round handle or use Rotate left and Rotate right to turn shapes and stickers. Solid, Dashed, and Dotted are available while drawing a shape and when editing its line style. The color picker shows the stroke with its current width and opacity. Choosing an emoji adds it to the visible snip. Crop begins with the whole image selected. Drag an edge or corner and choose Apply crop. Eraser removes annotations while keeping screenshot pixels. Undo restores edits.\n\nText creates or edits an annotation on the canvas. Select text inside its editor to change font, image-pixel size, color, bold, italic or underline. Ctrl+Enter applies the draft; Escape cancels it. Text actions works directly on the snip. Click a recognized line to edit it, or drag across words and choose Copy selection. F2 edits a selected line. Done closes Text actions and leaves the Text tool selected. The Text actions menu offers Convert to text, Edit text together, and Review recognized text. Edit text together lets you correct selected or all recognized rows in one editor and apply them in place. Conversion keeps recognized strings in order and estimates their original style. Review identifiers, quantities and duplicate rows for OCR errors. Translation is offline by default; a configured server receives text only after you choose it and click Translate. Review translated rows before applying them.\n\nUse Fit to center the image in the visible canvas. At 100%, one image pixel maps to one physical display pixel. Move view or middle-drag pans. Wheel pans and Ctrl+wheel zooms unless changed in Settings. Controls that do not fit move into the toolbar's overflow menu.\n\nCtrl+N: New in selected photo/video mode\nCtrl+Shift+N: Choose recording area\nCtrl+O: Open image or editable snip\nCtrl+V: Paste\nCtrl+C: Copy selected text or image\nCtrl+Shift+C: Recognize and copy all text\nCtrl+S: Save\nCtrl+Shift+S: Save image as\nCtrl+P: Print\nCtrl+Z: Undo\nCtrl+Y or Ctrl+Shift+Z: Redo\nCtrl+F: Fit\nCtrl+0: 100%\nCtrl+plus/minus: Zoom\nDelete: Remove selection\nF11: Full screen\n\nThe file menu includes recent files, Share, Print, signed external-editor copies, new editor windows, Settings and release information. Optional notification-area, Windows startup and global shortcuts are explicit Settings choices for this WinUI build. Stable Snip Studio settings remain separate. Global shortcuts, when enabled, are Ctrl+Alt+Shift+S/R.\n\nSaving produces flattened PNG, JPEG, BMP or PDF files. Choose Save editable snip to reopen the cropped image and continue editing annotations. Redact for sharing lets you preview exactly what will be copied or saved. Your images are processed locally unless you deliberately Share or choose a configured translation server."
-                    }
-                }
-            };
-            await DesktopDialogs.ShowBoundedAsync(dialog, 480);
+                    helpWindow = null;
+                    helpOwner = null;
+                };
+                helpWindow = window;
+            }
+
+            helpOwner = this;
+            helpWindow.Show(AppWindow.Id, Root.RequestedTheme);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException and not AccessViolationException)
+        {
+            ReportUnexpectedFailure(error);
+            ErrorNotice.Title = "User Guide could not open";
+        }
+    }
+
+    private async void OpenAbout()
+    {
+        if (applicationExitPending) return;
+        await RunActionAsync("Opening About…", async () =>
+        {
+            await DesktopDialogs.ShowAboutAsync(Root.XamlRoot);
             SetStatus(session.HasImage ? ToolInstruction() : "Open an image or paste one from the clipboard.");
             return true;
         }, commitDraft: false);
@@ -798,6 +838,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         closed = true;
+        if (ReferenceEquals(helpOwner, this)) helpWindow?.Close();
         ++previewGeneration;
         previewCancellation?.Cancel();
         previewCancellation?.Dispose();

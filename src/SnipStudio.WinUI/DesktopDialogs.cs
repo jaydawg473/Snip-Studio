@@ -1,6 +1,8 @@
 using System.Reflection;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using SnipStudio.WinUI.Backend;
@@ -41,41 +43,69 @@ public static class DesktopDialogs
 
     public static async Task ShowAboutAsync(XamlRoot root)
     {
-        string version = ApplicationVersion;
-        var text = new TextBlock
+        const string website = "https://automation-forge.com";
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(new TextBlock { Text = $"Version {ApplicationVersion}", TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock
         {
-            TextWrapping = TextWrapping.Wrap,
-            Text = $"""
-                Snip Studio {version}
-                Automation Forge LLC
+            Text = "Capture screenshots, annotate images, extract text, and record your screen.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = "Automation Forge LLC builds custom workflow software and Windows tools. Its tools help teams move work between systems, reduce manual handoffs, and make results easier to review.",
+            TextWrapping = TextWrapping.Wrap
+        });
 
-                Capture screenshots, annotate images, extract text, and record your screen. Local capture and OCR keep your images and text on this PC.
-
-                Ctrl+O — Open
-                Ctrl+V — Paste image
-                Ctrl+S — Save
-                Ctrl+Shift+S — Save as
-                Ctrl+Z / Ctrl+Y — Undo / Redo
-                Ctrl+F — Fit
-                Ctrl+0 — 100%
-                Ctrl+wheel — Zoom around the pointer
-                Escape — Cancel the current gesture
-
-                Settings controls global shortcuts, Windows startup, and notification-area behavior. Choose Save editable snip to keep annotations in a .snipstudio project. Standard image exports flatten annotations.
-
-                Check recognized identifiers, quantities, duplicate rows, and selected text against the source image.
-
-                Check for updates downloads and verifies the signed installer for a newer stable release. Open the download folder when you are ready to run Setup.
-
-                Third-party licenses and attribution are included in the release’s licenses folder.
-                """
+        var link = new HyperlinkButton
+        {
+            Content = new TextBlock { Text = website, TextWrapping = TextWrapping.Wrap },
+            NavigateUri = new Uri(website),
+            Padding = new Thickness(0, 4, 0, 4)
         };
+        AutomationProperties.SetName(link, website);
+        body.Children.Add(link);
+
+        var copyLink = new Button { Content = "Copy link" };
+        var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite);
+        copyLink.Click += (_, _) =>
+        {
+            try
+            {
+                feedback.Text = DesktopTextClipboard.Copy(website)
+                    ? "Website link copied."
+                    : "Could not copy the website link. Try again.";
+            }
+            catch (Exception error) when (error is not OutOfMemoryException and not AccessViolationException)
+            {
+                feedback.Text = "Could not copy the website link. Try again.";
+            }
+            feedback.Visibility = Visibility.Visible;
+            feedback.StartBringIntoView();
+            FrameworkElementAutomationPeer.FromElement(feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        };
+        body.Children.Add(copyLink);
+        body.Children.Add(feedback);
+        body.Children.Add(new TextBlock
+        {
+            Text = "Third-party licenses and attribution are included in the release’s licenses folder.",
+            TextWrapping = TextWrapping.Wrap
+        });
+
         await ShowBoundedAsync(new ContentDialog
         {
             XamlRoot = root,
             Title = "About Snip Studio",
             CloseButtonText = "Close",
-            Content = new ScrollViewer { Content = text, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            Content = new ScrollViewer
+            {
+                Content = body,
+                IsTabStop = true,
+                HorizontalScrollMode = ScrollMode.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            }
         }, 520);
     }
 

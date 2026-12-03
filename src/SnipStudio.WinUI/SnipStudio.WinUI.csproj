@@ -36,6 +36,7 @@
     <Compile Include="../../CropFrame.cs" Link="Legacy/CropFrame.cs" />
     <Content Include="../../assets/app-256.png" Link="Assets/app-256.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../assets/SnipStudio.ico" Link="Assets/SnipStudio.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../assets/guide/*.png" Link="Assets/Guide/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../translation-bundle/runtime/**/*" Exclude="../../translation-bundle/runtime/**/*.sh" Link="translation/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../ocr-bundle/runtime/**/*" Link="ocr/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../ocr-bundle/worker.cjs" Link="ocr/worker.cjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
