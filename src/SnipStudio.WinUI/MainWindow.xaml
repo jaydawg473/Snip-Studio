@@ -413,9 +413,9 @@
         <Grid x:Name="ImageViewportHost" Grid.Row="4" Grid.Column="1">
             <local:EditorViewport x:Name="Viewport" MinHeight="32" />
         </Grid>
-        <Grid x:Name="RedactionHost" Grid.Row="4" Grid.Column="1" Visibility="Collapsed"
-              Background="{ThemeResource StudioCanvasBrush}" />
         <TextBlock x:Name="LauncherHint" Grid.Row="4" Grid.Column="1" Text="Press Ctrl+N to take a screenshot." FontSize="14" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24"/>
+        <Grid x:Name="RedactionHost" Grid.RowSpan="7" Grid.ColumnSpan="3" Visibility="Collapsed"
+              Background="{ThemeResource StudioCanvasBrush}" />
         <Grid x:Name="StatusGrid" Grid.Row="7" Grid.ColumnSpan="3" Background="{ThemeResource StudioToolbarBrush}" Padding="12,2,12,2" ColumnSpacing="8" RowSpacing="2">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
