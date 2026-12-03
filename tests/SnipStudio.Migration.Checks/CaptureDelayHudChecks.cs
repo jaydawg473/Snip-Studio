@@ -13,6 +13,12 @@ internal static partial class Program
         var prompt = (Label)row.Controls["CaptureDelayPrompt"]!;
         var countdown = (Label)row.Controls["CaptureDelayRemaining"]!;
         var cancel = (Button)row.Controls["CaptureDelayCancel"]!;
+        Control[] children = [prompt, countdown, cancel];
+        // WinForms asks GetClientRect for a native handle before painting a
+        // background. Hidden controls do not create their handles recursively.
+        _ = hud.Handle;
+        _ = row.Handle;
+        foreach (Control control in children) _ = control.Handle;
         hud.PerformLayout();
         row.PerformLayout();
 
@@ -47,21 +53,13 @@ internal static partial class Program
             // compositing, since its text renderer can use the raw GDI context.
             PaintControl(graphics, hud, Point.Empty);
             PaintControl(graphics, row, row.Location);
-            foreach (Control control in new Control[] { prompt, countdown, cancel })
+            foreach (Control control in children)
             {
                 Rectangle area = control.Bounds;
                 area.Offset(row.Location);
                 PaintControl(graphics, control, area.Location);
-                Check(HasDistinctPixels(rendered, area), $"The preview includes rendered content for {control.Name}");
             }
         }
-        Point surfacePoint = new(row.Left + row.Padding.Left / 2, row.Top + row.ClientSize.Height / 2);
-        Point timerPoint = new(row.Left + countdown.Left + 1, row.Top + countdown.Top + countdown.Height / 2);
-        Check(rendered.GetPixel(surfacePoint.X, surfacePoint.Y).ToArgb() == row.BackColor.ToArgb(),
-            "The preview includes the countdown surface color");
-        Check(rendered.GetPixel(timerPoint.X, timerPoint.Y).ToArgb() == countdown.BackColor.ToArgb() &&
-              countdown.BackColor.ToArgb() != row.BackColor.ToArgb(),
-            "The countdown badge uses its distinct background color");
         using var clipped = new Bitmap(rendered.Width, rendered.Height, PixelFormat.Format32bppArgb);
         using (Graphics graphics = Graphics.FromImage(clipped))
         {
@@ -69,6 +67,22 @@ internal static partial class Program
             graphics.DrawImageUnscaled(rendered, 0, 0);
         }
         clipped.Save(Path.Combine(output, "capture-delay-preview.png"), ImageFormat.Png);
+        foreach (Control control in children)
+        {
+            Rectangle area = control.Bounds;
+            area.Offset(row.Location);
+            Check(HasDistinctPixels(rendered, area), $"The preview includes rendered content for {control.Name}");
+        }
+        Point surfacePoint = new(row.Left + row.Padding.Left / 2, row.Top + row.ClientSize.Height / 2);
+        Point timerPoint = new(row.Left + countdown.Left + 1, row.Top + countdown.Top + countdown.Height / 2);
+        int actualSurface = rendered.GetPixel(surfacePoint.X, surfacePoint.Y).ToArgb();
+        int actualTimer = rendered.GetPixel(timerPoint.X, timerPoint.Y).ToArgb();
+        int expectedSurface = row.BackColor.ToArgb();
+        int expectedTimer = countdown.BackColor.ToArgb();
+        Check(actualSurface == expectedSurface,
+            $"The preview includes the countdown surface color at {surfacePoint}: expected {expectedSurface:X8}, got {actualSurface:X8}");
+        Check(actualTimer == expectedTimer && expectedTimer != expectedSurface,
+            $"The countdown badge uses its distinct background color at {timerPoint}: expected {expectedTimer:X8}, got {actualTimer:X8}");
 
         typeof(Button).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(cancel, [EventArgs.Empty]);
