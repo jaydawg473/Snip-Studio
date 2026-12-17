@@ -123,6 +123,12 @@ internal static partial class Program
         completedGroups.Add("Taskbar discard protocol requires a commit and rechecks each target");
         CheckRecognizedTable();
         completedGroups.Add("OCR table geometry, exact cells, and safe clipboard formats");
+        CheckDarkOcrPreparation();
+        completedGroups.Add("Dark OCR preparation preserves pixel positions and leaves light, mixed, and blank frames intact");
+        await CheckRuledGridRecoveryAsync();
+        completedGroups.Add("Ruled table OCR recovers missed cells and preserves existing identifiers and blank cells");
+        await CheckFileDropAsync(output);
+        completedGroups.Add("Windows file drop data, validation, cancellation and image readback");
         CheckOfflineOcrRecovery();
         CheckOcrFilenameSpacing();
         CheckOcrPunctuationRecovery();

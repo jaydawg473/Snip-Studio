@@ -80,7 +80,7 @@ internal sealed class DesktopHelpWindow : Window
 
             The photo toolbar also offers a capture delay. Use Scrolling capture for a longer snip, then Finish to keep the collected views.
 
-            Use Open or Ctrl+O to open an existing image or editable snip, or Ctrl+V to paste an image from the clipboard. Settings controls whether screenshots and edits are copied automatically.
+            Drag one image or editable snip from File Explorer onto Snip Studio, or press Ctrl+O to open it. Drop a video to review it in a separate window. Ctrl+V pastes an image from the clipboard. Settings controls whether screenshots and edits are copied automatically.
             """, ("capture-mode.png", "From left to right, the snip modes are Rectangle, Window, Full screen, Freeform, and All monitors."));
         AddSection("Record and review video", """
             Select video mode and choose New. Choose a rectangle or window, check the audio options, and select Start recording. Stop and save opens the recording for review, trimming, or export. Recordings are saved as MP4 files in the folder set in Settings. Open video review in the file menu opens an existing video.

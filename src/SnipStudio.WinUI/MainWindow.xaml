@@ -1,5 +1,6 @@
 <Window x:Class="SnipStudio.WinUI.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:SnipStudio.WinUI" Title="Snip Studio">
-    <Grid x:Name="Root" Background="{ThemeResource StudioCanvasBrush}" SizeChanged="OnRootSizeChanged">
+    <Grid x:Name="Root" Background="{ThemeResource StudioCanvasBrush}" SizeChanged="OnRootSizeChanged"
+          AllowDrop="True" DragOver="OnFileDragOver" Drop="OnFileDrop">
         <Grid.Resources>
             <ResourceDictionary>
                 <ResourceDictionary.ThemeDictionaries>
@@ -433,7 +434,7 @@
             <StackPanel x:Name="StatusInfo" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                 <ProgressRing x:Name="BusyRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed" />
                 <Button x:Name="CancelActionButton" Content="Cancel" MinHeight="24" Padding="8,0" Visibility="Collapsed" Click="OnCancelActionClicked" />
-                <TextBlock x:Name="StatusText" Text="Choose New, open an image, or paste from the clipboard." FontSize="12" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="StatusText" Text="Choose New, drop a file, or paste an image." FontSize="12" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
             <StackPanel x:Name="ZoomPanel" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                 <TextBlock x:Name="DimensionsText" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />

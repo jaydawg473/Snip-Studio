@@ -82,16 +82,18 @@ public sealed partial class EditorSession
         if (indices.Count > 4096) return null;
 
         var cells = new List<OcrTableCell>();
+        var detected = selection is null ? source.NativeResult.DetectedGrid : null;
         long characters = 0;
         foreach (int index in indices)
         {
             var line = source.NativeResult.Lines[index];
             if (string.IsNullOrWhiteSpace(line.Text)) continue;
             characters += line.Text.Length;
-            if (characters > 512 * 1024 || !TryAddTableCells(line, index, selection, cells) || cells.Count > 16384)
+            if (characters > 512 * 1024 || !TryAddTableCells(line, index, selection, cells, detected) || cells.Count > 16384)
                 return null;
         }
         if (cells.Count < (selection is null ? 4 : 2)) return null;
+        if (detected != null && ReadRuledTable(cells, detected) is { } ruled) return ruled;
 
         OcrTableCell? rowAnchor = null;
         int rowCount = 0;
@@ -146,6 +148,47 @@ public sealed partial class EditorSession
     /// <summary>Reads detected tables across each visible row for plain-text copy.</summary>
     public string PrepareRecognizedTextForCopy(OcrSnapshot source) =>
         PrepareRecognizedTable(source) is { RowCount: >= 3 } table ? table.ReadingText : source.Text;
+
+    private static OcrTableSnapshot? ReadRuledTable(List<OcrTableCell> cells, global::SnipStudio.OcrGridRecovery.Grid grid)
+    {
+        // Use the actual grid for wrapped headers and entirely blank columns.
+        // A crop or partial selection still uses the general table inference.
+        var result = Enumerable.Range(0, grid.Y.Length - 1)
+            .Select(_ => Enumerable.Repeat("", grid.X.Length - 1).ToArray()).ToArray();
+        foreach (var cell in cells)
+        {
+            (cell.Column, cell.Row) = grid.Locate(cell.Bounds);
+            if (cell.Column < 0 || cell.Row < 0) return null;
+            RectangleF clip = grid.Cell(cell.Column, cell.Row);
+            clip.Inflate(2, 2);
+            if (!clip.Contains(cell.Bounds)) return null;
+        }
+        foreach (var group in cells.GroupBy(cell => (cell.Row, cell.Column)))
+        {
+            var parts = group.OrderBy(cell => cell.Middle).ThenBy(cell => cell.Bounds.Left).ToList();
+            if (parts.Count > 256) return null;
+            var text = new StringBuilder();
+            while (parts.Count > 0)
+            {
+                var anchor = parts[0];
+                var row = parts.Where(part => part == anchor || ShareTableRow(anchor, part))
+                    .OrderBy(part => part.Bounds.Left).ToArray();
+                OcrTableCell? previous = null;
+                foreach (var part in row)
+                {
+                    if (text.Length > 0 && (previous == null ||
+                        !global::SnipStudio.RecognizedTextRecovery.CanJoinAdjacentRuns(previous.Text, previous.Bounds, part.Bounds)))
+                        text.Append(' ');
+                    text.Append(part.Text);
+                    parts.Remove(part);
+                    previous = part;
+                }
+            }
+            result[group.Key.Row][group.Key.Column] = text.ToString();
+        }
+        return result.Count(row => row.Count(value => value.Length > 0) >= 2) >= 2
+            ? new OcrTableSnapshot(result) : null;
+    }
 
     private static bool SupportsEmptyBodyColumns(string[] header, int[] columnSupport, int[] rowSupport)
     {
@@ -217,7 +260,7 @@ public sealed partial class EditorSession
     }
 
     private static bool TryAddTableCells(global::SnipStudio.TextLineRegion line, int lineIndex,
-        OcrSelectionSnapshot? selection, List<OcrTableCell> cells)
+        OcrSelectionSnapshot? selection, List<OcrTableCell> cells, global::SnipStudio.OcrGridRecovery.Grid? grid)
     {
         int cursor = 0, cellStart = -1, cellEnd = 0;
         RectangleF cellBounds = RectangleF.Empty, previous = RectangleF.Empty;
@@ -238,7 +281,8 @@ public sealed partial class EditorSession
             {
                 cellStart = index == 0 ? 0 : start;
             }
-            else if (word.Bounds.Left - previous.Right >= Math.Max(12, Math.Min(previous.Height, word.Bounds.Height) * 1.8f)
+            else if (((grid != null && grid.Locate(previous) != grid.Locate(word.Bounds)) ||
+                word.Bounds.Left - previous.Right >= Math.Max(12, Math.Min(previous.Height, word.Bounds.Height) * 1.8f))
                 && line.Text.AsSpan(priorEnd, start - priorEnd).Trim().IsEmpty)
             {
                 FinishCell();

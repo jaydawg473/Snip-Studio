@@ -171,12 +171,56 @@ public sealed partial class MainWindow : Window
                 SuggestedStartLocation = PickerLocationId.PicturesLibrary,
                 CommitButtonText = "Open"
             };
-            foreach (string extension in new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff" })
+            foreach (string extension in DesktopFileDrop.EditorExtensions)
                 picker.FileTypeFilter.Add(extension);
-            picker.FileTypeFilter.Add(EditableProjectExtension);
             var chosen = await picker.PickSingleFileAsync();
             if (chosen is null) { SetStatus("Open canceled. Your current image is kept."); return false; }
             return await OpenPathCoreAsync(chosen.Path);
+        }, commitDraft: false);
+    }
+
+    private bool CanAcceptFileDrop(DragEventArgs args) =>
+        !busy && !closed && !closePending && !applicationExitPending && !HasPendingTextToolWork &&
+        DesktopFileDrop.Accepts(args.DataView, args.AllowedOperations);
+
+    private void OnFileDragOver(object sender, DragEventArgs args)
+    {
+        if (!CanAcceptFileDrop(args)) return;
+        args.AcceptedOperation = DataPackageOperation.Copy;
+        args.DragUIOverride.Caption = "Open in Snip Studio";
+        args.Handled = true;
+    }
+
+    private async void OnFileDrop(object sender, DragEventArgs args)
+    {
+        if (!CanAcceptFileDrop(args)) return;
+        args.Handled = true;
+        await RunActionAsync("Reading dropped file…", async () =>
+        {
+            string path;
+            var deferral = args.GetDeferral();
+            try
+            {
+                args.AcceptedOperation = DataPackageOperation.None;
+                var result = await DesktopFileDrop.ResolveAsync(args.DataView, ActionToken);
+                if (result.Path == null)
+                {
+                    SetStatus(result.Error!);
+                    return false;
+                }
+                path = result.Path;
+                args.AcceptedOperation = DataPackageOperation.Copy;
+            }
+            finally
+            {
+                // Release the drag source before a save prompt or potentially slow file read.
+                deferral.Complete();
+            }
+
+            if (!IsVideoPath(path)) return await OpenPathCoreAsync(path);
+            if (!OpenRecordingWindow(path)) return false;
+            SetStatus("Video review opened.");
+            return true;
         }, commitDraft: false);
     }
 

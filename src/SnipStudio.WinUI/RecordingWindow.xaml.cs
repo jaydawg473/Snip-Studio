@@ -584,7 +584,7 @@ public sealed partial class RecordingWindow : Window
     {
         var picker = new FileOpenPicker(AppWindow.Id) { SuggestedStartLocation = PickerLocationId.VideosLibrary, CommitButtonText = "Open video" };
         if (!string.IsNullOrWhiteSpace(recordingFolder)) picker.SuggestedFolder = recordingFolder;
-        foreach (string extension in SupportedVideoExtensions) picker.FileTypeFilter.Add(extension);
+        foreach (string extension in DesktopFileDrop.VideoExtensions) picker.FileTypeFilter.Add(extension);
         var chosen = await picker.PickSingleFileAsync();
         if (chosen == null) { SetStatus("Open canceled. The current video is kept."); return; }
         if (!await ConfirmPendingTrimAsync("opening another video"))
@@ -592,10 +592,7 @@ public sealed partial class RecordingWindow : Window
         await LoadVideoAsync(chosen.Path);
     });
 
-    private static readonly string[] SupportedVideoExtensions = [".mp4", ".mov", ".wmv", ".avi", ".m4v", ".webm", ".mkv"];
-
-    internal static bool IsSupportedVideoPath(string path) =>
-        SupportedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+    internal static bool IsSupportedVideoPath(string path) => DesktopFileDrop.IsVideo(path);
 
     private async Task LoadVideoAsync(string path, ReviewCopyType copyType = ReviewCopyType.None, long? exportedBytes = null)
     {

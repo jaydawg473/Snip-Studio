@@ -48,6 +48,9 @@ namespace SnipStudio
         public string RecoveryRawText { get; internal set; }
         public int RecoveryPasses { get; internal set; }
         internal bool HasUncertainClippedText { get; set; }
+#if NET10_0_OR_GREATER
+        internal OcrGridRecovery.Grid DetectedGrid { get; set; }
+#endif
         public string Language { get; set; }
         public double? TextAngle { get; set; }
         public bool WasResized { get; set; }
@@ -149,7 +152,8 @@ namespace SnipStudio
                 budget.CancelAfter(TimeSpan.FromSeconds(30));
                 try
                 {
-                    recognition = await RecognizePassAsync(engine, snapshot, sourceBounds, target, budget.Token).ConfigureAwait(false);
+                    recognition = await RecognizePassAsync(engine, snapshot, sourceBounds, target, budget.Token,
+                        darkTextDimensionLimit: maxDimension).ConfigureAwait(false);
                     RecognizedTextRegions.Refine(recognition, snapshot);
                     bool enlarged = target.Width > snapshot.Width && target.Height > snapshot.Height;
                     if (!recognition.TextAngle.HasValue || Math.Abs(recognition.TextAngle.Value) <= 2)
@@ -159,8 +163,7 @@ namespace SnipStudio
                         {
                             budget.Token.ThrowIfCancellationRequested();
                             native = await RecognizePassAsync(engine, snapshot, sourceBounds, snapshot.Size, budget.Token).ConfigureAwait(false);
-                            recognition.RecoveryPasses++;
-                            recognition.RecoveryRawText = native.RawText ?? "";
+                            RecordRecoveryRead(recognition, native);
                             RecognizedTextRegions.Refine(native, snapshot);
                             KeepProtectedGraphics(recognition, native);
                             recoveredLines += RecognizedTextRecovery.MergeMissing(recognition, native, sourceBounds, budget.Token);
@@ -216,6 +219,10 @@ namespace SnipStudio
                             (crop, size, token) => RecognizePassAsync(engine, snapshot, crop, size, token), budget.Token).ConfigureAwait(false);
                         recoveredLines += await OcrSplitColonRecovery.RecoverAsync(snapshot, recognition, maxDimension,
                             (crop, size, token) => RecognizePassAsync(engine, snapshot, crop, size, token), budget.Token).ConfigureAwait(false);
+                        recoveredLines += await OcrGridRecovery.RecoverAsync(snapshot, recognition, maxDimension,
+                            (image, originalSize, token) => RecognizePixelsAsync(engine, ReadPixels(image), originalSize,
+                                new Rectangle(System.Drawing.Point.Empty, originalSize), image.Size, token),
+                            budget.Token).ConfigureAwait(false);
 #endif
                         recoveredLines += await RecoverColoredCaretAsync(snapshot, recognition,
                             (image, token) => RecognizePassAsync(engine, image, sourceBounds, target, token), budget.Token).ConfigureAwait(false);
@@ -743,7 +750,7 @@ namespace SnipStudio
             }
         }
 
-        private static void RecordRecoveryRead(TextRecognitionResult primary, TextRecognitionResult read)
+        internal static void RecordRecoveryRead(TextRecognitionResult primary, TextRecognitionResult read)
         {
             primary.RecoveryPasses++;
             if (String.IsNullOrEmpty(read.RawText)) return;
@@ -764,71 +771,296 @@ namespace SnipStudio
         }
 
         private static async Task<TextRecognitionResult> RecognizePassAsync(OcrEngine engine, Bitmap snapshot,
-            Rectangle sourceBounds, System.Drawing.Size target, CancellationToken cancellationToken)
+            Rectangle sourceBounds, System.Drawing.Size target, CancellationToken cancellationToken,
+            int darkTextDimensionLimit = 0)
         {
-            int targetWidth = target.Width;
-            int targetHeight = target.Height;
-            bool resized = target != sourceBounds.Size;
-
-            using (Bitmap prepared = new Bitmap(targetWidth, targetHeight, PixelFormat.Format32bppArgb))
+            cancellationToken.ThrowIfCancellationRequested();
+            bool enlarged = target.Width > sourceBounds.Width && target.Height > sourceBounds.Height;
+            TextRecognitionResult contrastRead = null;
+            if (darkTextDimensionLimit > 0 && enlarged)
             {
-                using (Graphics graphics = Graphics.FromImage(prepared))
+                // Detect contrast at source resolution. Resampling can blend the
+                // border with white and suppress the original dark background.
+                byte[] sourcePixels = ReadPixels(snapshot, sourceBounds);
+                if (PrepareTextContrast(sourcePixels, sourceBounds.Size, cancellationToken))
                 {
-                    // Transparent freeform areas become white for recognition only;
-                    // no OCR preprocessing is written back to the screenshot.
-                    graphics.Clear(Color.White);
-                    graphics.InterpolationMode = resized ? InterpolationMode.HighQualityBicubic : InterpolationMode.NearestNeighbor;
-                    graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    graphics.DrawImage(snapshot, new Rectangle(0, 0, targetWidth, targetHeight),
-                        sourceBounds, GraphicsUnit.Pixel);
-                }
-                cancellationToken.ThrowIfCancellationRequested();
-                byte[] pixels = ReadPixels(prepared);
-                using (DataWriter writer = new DataWriter())
-                {
-                    writer.WriteBytes(pixels);
-                    using (SoftwareBitmap bitmap = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Bgra8,
-                        targetWidth, targetHeight, BitmapAlphaMode.Ignore))
-                    {
-                        IAsyncOperation<OcrResult> operation = engine.RecognizeAsync(bitmap);
-                        OcrResult result = await AwaitRecognition(operation, cancellationToken).ConfigureAwait(false);
-                        cancellationToken.ThrowIfCancellationRequested();
+                    System.Drawing.Size contrastSize = target;
+                    if (sourceBounds.Width <= 512 && sourceBounds.Height <= 128 &&
+                        Math.Max(sourceBounds.Width, sourceBounds.Height) <= darkTextDimensionLimit / 4)
+                        contrastSize = new System.Drawing.Size(sourceBounds.Width * 4, sourceBounds.Height * 4);
 
-                        TextRecognitionResult recognition = new TextRecognitionResult();
-                        recognition.Available = true;
-                        recognition.Language = engine.RecognizerLanguage.LanguageTag;
-                        recognition.TextAngle = result.TextAngle;
-                        // This describes the initial pass on the returned result;
-                        // recovery reads retain original source coordinates.
-                        recognition.WasResized = resized;
-                        // Preserve recognized text verbatim; OCR is not a rewrite or
-                        // verification of business identifiers or numeric values.
-                        recognition.Text = result.Text ?? "";
-                        recognition.RawText = recognition.Text;
-                        foreach (OcrLine sourceLine in result.Lines)
+                    using (Bitmap contrast = new Bitmap(sourceBounds.Width, sourceBounds.Height, PixelFormat.Format32bppArgb))
+                    using (Bitmap prepared = new Bitmap(contrastSize.Width, contrastSize.Height, PixelFormat.Format32bppArgb))
+                    {
+                        Rectangle contrastBounds = new Rectangle(System.Drawing.Point.Empty, contrast.Size);
+                        BitmapData data = contrast.LockBits(contrastBounds, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                        try
                         {
-                            TextLineRegion line = new TextLineRegion();
-                            if (sourceBounds != new Rectangle(System.Drawing.Point.Empty, snapshot.Size))
-                                line.RecognitionClipBounds = sourceBounds;
-                            line.Text = sourceLine.Text ?? "";
-                            bool haveBounds = false;
-                            foreach (OcrWord sourceWord in sourceLine.Words)
-                            {
-                                Windows.Foundation.Rect rect = sourceWord.BoundingRect;
-                                TextWordFootprint footprint;
-                                RectangleF bounds = SourceWordGeometry(rect.X, rect.Y, rect.Width, rect.Height,
-                                    target, sourceBounds, recognition.TextAngle, true, out footprint);
-                                if (bounds.Width <= 0 || bounds.Height <= 0) continue;
-                                line.Words.Add(new TextWordRegion { Text = sourceWord.Text ?? "", Bounds = bounds, Footprint = footprint });
-                                line.Bounds = haveBounds ? RectangleF.Union(line.Bounds, bounds) : bounds;
-                                haveBounds = true;
-                            }
-                            if (line.Words.Count > 0) recognition.Lines.Add(line);
+                            int rowBytes = contrast.Width * 4;
+                            for (int row = 0; row < contrast.Height; row++)
+                                Marshal.Copy(sourcePixels, row * rowBytes, IntPtr.Add(data.Scan0, row * data.Stride), rowBytes);
                         }
-                        return recognition;
+                        finally { contrast.UnlockBits(data); }
+                        DrawRecognitionBitmap(contrast, contrastBounds, prepared, extendEdges: true);
+                        contrastRead = await RecognizePixelsAsync(engine, ReadPixels(prepared), snapshot.Size,
+                            sourceBounds, contrastSize, cancellationToken).ConfigureAwait(false);
+                        if (contrastRead.Lines.Count > 0) return contrastRead;
                     }
                 }
             }
+
+            using (Bitmap prepared = new Bitmap(target.Width, target.Height, PixelFormat.Format32bppArgb))
+            {
+                DrawRecognitionBitmap(snapshot, sourceBounds, prepared);
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] pixels = ReadPixels(prepared);
+                if (darkTextDimensionLimit > 0 && !enlarged && PrepareTextContrast(pixels, target, cancellationToken))
+                {
+                    contrastRead = await RecognizePixelsAsync(engine, pixels, snapshot.Size, sourceBounds,
+                        target, cancellationToken).ConfigureAwait(false);
+                    if (contrastRead.Lines.Count > 0) return contrastRead;
+                    pixels = ReadPixels(prepared);
+                }
+                TextRecognitionResult original = await RecognizePixelsAsync(engine, pixels, snapshot.Size, sourceBounds,
+                    target, cancellationToken).ConfigureAwait(false);
+                if (contrastRead != null) RecordRecoveryRead(original, contrastRead);
+                return original;
+            }
+        }
+
+        private static void DrawRecognitionBitmap(Bitmap source, Rectangle sourceBounds, Bitmap prepared, bool extendEdges = false)
+        {
+            using (Graphics graphics = Graphics.FromImage(prepared))
+            {
+                // Fill transparency with white in the recognition copy.
+                graphics.Clear(Color.White);
+                graphics.InterpolationMode = prepared.Size != sourceBounds.Size
+                    ? InterpolationMode.HighQualityBicubic : InterpolationMode.NearestNeighbor;
+                graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                Rectangle destination = new Rectangle(System.Drawing.Point.Empty, prepared.Size);
+                if (extendEdges)
+                {
+                    using (var attributes = new ImageAttributes())
+                    {
+                        attributes.SetWrapMode(WrapMode.TileFlipXY);
+                        graphics.DrawImage(source, destination, sourceBounds.X, sourceBounds.Y,
+                            sourceBounds.Width, sourceBounds.Height, GraphicsUnit.Pixel, attributes);
+                    }
+                }
+                else graphics.DrawImage(source, destination, sourceBounds, GraphicsUnit.Pixel);
+            }
+        }
+
+        private static async Task<TextRecognitionResult> RecognizePixelsAsync(OcrEngine engine, byte[] pixels,
+            System.Drawing.Size snapshotSize, Rectangle sourceBounds, System.Drawing.Size target, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using (DataWriter writer = new DataWriter())
+            {
+                writer.WriteBytes(pixels);
+                using (SoftwareBitmap bitmap = SoftwareBitmap.CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat.Bgra8,
+                    target.Width, target.Height, BitmapAlphaMode.Ignore))
+                {
+                    IAsyncOperation<OcrResult> operation = engine.RecognizeAsync(bitmap);
+                    OcrResult result = await AwaitRecognition(operation, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    TextRecognitionResult recognition = new TextRecognitionResult();
+                    recognition.Available = true;
+                    recognition.Language = engine.RecognizerLanguage.LanguageTag;
+                    recognition.TextAngle = result.TextAngle;
+                    // Recovery reads retain original source coordinates.
+                    recognition.WasResized = target != sourceBounds.Size;
+                    // Keep the provider output verbatim.
+                    recognition.Text = result.Text ?? "";
+                    recognition.RawText = recognition.Text;
+                    bool cropped = sourceBounds != new Rectangle(System.Drawing.Point.Empty, snapshotSize);
+                    foreach (OcrLine sourceLine in result.Lines)
+                    {
+                        TextLineRegion line = new TextLineRegion();
+                        if (cropped) line.RecognitionClipBounds = sourceBounds;
+                        line.Text = sourceLine.Text ?? "";
+                        bool haveBounds = false;
+                        foreach (OcrWord sourceWord in sourceLine.Words)
+                        {
+                            Windows.Foundation.Rect rect = sourceWord.BoundingRect;
+                            TextWordFootprint footprint;
+                            RectangleF bounds = SourceWordGeometry(rect.X, rect.Y, rect.Width, rect.Height,
+                                target, sourceBounds, recognition.TextAngle, true, out footprint);
+                            if (bounds.Width <= 0 || bounds.Height <= 0) continue;
+                            line.Words.Add(new TextWordRegion { Text = sourceWord.Text ?? "", Bounds = bounds, Footprint = footprint });
+                            line.Bounds = haveBounds ? RectangleF.Union(line.Bounds, bounds) : bounds;
+                            haveBounds = true;
+                        }
+                        if (line.Words.Count > 0) recognition.Lines.Add(line);
+                    }
+                    return recognition;
+                }
+            }
+        }
+
+        internal static bool PrepareTextContrast(byte[] pixels, System.Drawing.Size size, CancellationToken token)
+        {
+            if (PrepareDarkText(pixels, size, token)) return true;
+            // A small label on nearly uniform light paper can lose its faint
+            // strokes during scaling. Normalize its negative with the same
+            // contrast curve as white-on-black, before any resampling.
+            if (size.Height > 160 || size.Width > 2048 || pixels.Length == 0) return false;
+            int background = InkLevel(pixels, 0, false);
+            if (background < 195) return false;
+            int matching = 0, darkest = 255;
+            for (int i = 0; i < pixels.Length; i += 4)
+            {
+                if (pixels[i + 3] != 255) return false;
+                int level = InkLevel(pixels, i, false);
+                if (Math.Abs(level - background) <= 3) matching++;
+                darkest = Math.Min(darkest, level);
+            }
+            if (matching < pixels.Length / 4 * .85 || darkest >= background - 7 ||
+                (background - darkest >= 160 && size.Height > 128)) return false;
+            byte[] negative = (byte[])pixels.Clone();
+            for (int i = 0; i < negative.Length; i += 4)
+            {
+                negative[i] ^= 255;
+                negative[i + 1] ^= 255;
+                negative[i + 2] ^= 255;
+            }
+            if (!PrepareDarkText(negative, size, token)) return false;
+            System.Buffer.BlockCopy(negative, 0, pixels, 0, pixels.Length);
+            return true;
+        }
+
+        internal static bool PrepareDarkText(byte[] pixels, System.Drawing.Size size, CancellationToken token)
+        {
+            const int minimumInkContrast = 8;
+            const int minimumStretchRange = 16;
+
+            token.ThrowIfCancellationRequested();
+            bool boostColor = false;
+            int background = FindDarkBackground(pixels, size, boostColor);
+            if (background < 0) return false;
+
+            int brightestInk = DarkInkCutoff(pixels, size, background, boostColor, token);
+            // Preserve deeply colored glyphs when their grayscale contrast is
+            // too weak, without exaggerating ClearType edges on ordinary text.
+            if (brightestInk - background < minimumInkContrast)
+            {
+                boostColor = true;
+                background = FindDarkBackground(pixels, size, boostColor);
+                if (background < 0) return false;
+                brightestInk = DarkInkCutoff(pixels, size, background, boostColor, token);
+                if (brightestInk - background < minimumInkContrast) return false;
+            }
+
+            int paper = background + 1;
+            int range = Math.Max(minimumStretchRange, brightestInk - paper);
+            var invertedLevels = new byte[256];
+            for (int level = 0; level < invertedLevels.Length; level++)
+            {
+                int contrast = Math.Max(0, level - paper);
+                invertedLevels[level] = (byte)(255 - Math.Min(255, (int)Math.Round(contrast * 255.0 / range)));
+            }
+            int stride = size.Width * 4;
+            for (int y = 0; y < size.Height; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int offset = y * stride, end = offset + stride; offset < end; offset += 4)
+                {
+                    byte gray = invertedLevels[InkLevel(pixels, offset, boostColor)];
+                    pixels[offset] = gray;
+                    pixels[offset + 1] = gray;
+                    pixels[offset + 2] = gray;
+                }
+            }
+            return true;
+        }
+
+        private static int FindDarkBackground(byte[] pixels, System.Drawing.Size size, bool boostColor)
+        {
+            const int maximumSamplesPerAxis = 96;
+            const int maximumDarkBackground = 72;
+            const int backgroundTolerance = 6;
+
+            var tones = new int[256];
+            var borderTones = new int[256];
+            int columns = Math.Min(size.Width, maximumSamplesPerAxis);
+            int rows = Math.Min(size.Height, maximumSamplesPerAxis);
+            int borderSamples = 0;
+            for (int row = 0; row < rows; row++)
+            {
+                int y = (int)((long)row * (size.Height - 1) / Math.Max(1, rows - 1));
+                for (int column = 0; column < columns; column++)
+                {
+                    int x = (int)((long)column * (size.Width - 1) / Math.Max(1, columns - 1));
+                    int offset = (y * size.Width + x) * 4;
+                    if (pixels[offset + 3] != 255) return -1;
+                    int level = InkLevel(pixels, offset, boostColor);
+                    tones[level]++;
+                    if (row == 0 || row == rows - 1 || column == 0 || column == columns - 1)
+                    {
+                        borderTones[level]++;
+                        borderSamples++;
+                    }
+                }
+            }
+
+            int background = 0;
+            for (int level = 1; level <= maximumDarkBackground; level++)
+                if (tones[level] > tones[background]) background = level;
+
+            int backgroundSamples = 0, backgroundBorderSamples = 0;
+            int lastBackgroundTone = background + backgroundTolerance;
+            for (int level = Math.Max(0, background - backgroundTolerance); level <= lastBackgroundTone; level++)
+            {
+                backgroundSamples += tones[level];
+                backgroundBorderSamples += borderTones[level];
+            }
+            // A dark border and a dominant background tone distinguish a dark
+            // text surface from light documents or mixed panels.
+            return backgroundSamples * 10 >= rows * columns * 7 &&
+                backgroundBorderSamples * 5 >= borderSamples * 4 ? background : -1;
+        }
+
+        private static int DarkInkCutoff(byte[] pixels, System.Drawing.Size size, int background,
+            bool boostColor, CancellationToken token)
+        {
+            int minimumInkTone = background + 4;
+            var tones = new int[256];
+            int inkCount = 0;
+            int stride = size.Width * 4;
+            for (int y = 0; y < size.Height; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int offset = y * stride, end = offset + stride; offset < end; offset += 4)
+                {
+                    if (pixels[offset + 3] == 0) continue;
+                    int level = InkLevel(pixels, offset, boostColor);
+                    if (level < minimumInkTone) continue;
+                    tones[level]++;
+                    inkCount++;
+                }
+            }
+            if (inkCount == 0) return background;
+
+            // Use an upper ink percentile so a few saturated pixels cannot
+            // keep otherwise readable gray text close to the background. Count
+            // every ink pixel so small ClearType strokes are represented.
+            int rank = (int)((inkCount * 94L + 99) / 100);
+            for (int level = minimumInkTone; level < tones.Length; level++)
+            {
+                rank -= tones[level];
+                if (rank <= 0) return level;
+            }
+            return 255;
+        }
+
+        private static int InkLevel(byte[] bgra, int offset, bool boostColor)
+        {
+            int blue = bgra[offset], green = bgra[offset + 1], red = bgra[offset + 2];
+            int luminance = (3 * red + 6 * green + blue) / 10;
+            if (!boostColor) return luminance;
+            int peak = Math.Max(blue, Math.Max(green, red));
+            return (luminance + peak) / 2;
         }
 
         internal static RectangleF SourceWordBounds(double x, double y, double width, double height,
@@ -900,7 +1132,7 @@ namespace SnipStudio
                 Math.Max(1, (int)Math.Floor(source.Height * scale)));
         }
 
-        private static byte[] ReadPixels(Bitmap bitmap)
+        internal static byte[] ReadPixels(Bitmap bitmap)
         {
             return ReadPixels(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
         }

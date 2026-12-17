@@ -479,6 +479,7 @@ internal static partial class Program
         OcrSnapshot? recognized = null;
         OcrSelectionSnapshot? selection = null;
         OcrConversionResult? conversion = null;
+        OcrTableSnapshot? table = null;
         string[] actualLines = Array.Empty<string>(), annotationText = Array.Empty<string>();
         string[] missing = Array.Empty<string>(), unexpected = Array.Empty<string>();
         bool exactOrder = false, selectionIndicesMatch = false, undoPixelsMatch = false, redoPixelsMatch = false, convertedTextMatches = false, convertedTextAligned = false;
@@ -499,6 +500,7 @@ internal static partial class Program
             try { recognized = await session.RecognizeTextAsync(cancellation.Token); }
             finally { step.Stop(); recognitionMilliseconds = step.Elapsed.TotalMilliseconds; }
             actualLines = recognized.Lines.Select(line => line.Text).ToArray();
+            table = session.PrepareRecognizedTable(recognized);
             exactOrder = fixture.ExpectedLines.SequenceEqual(actualLines, StringComparer.Ordinal);
             missing = MissingRows(fixture.ExpectedLines, actualLines);
             unexpected = MissingRows(actualLines, fixture.ExpectedLines);
@@ -555,6 +557,8 @@ internal static partial class Program
             OriginalRevision = originalRevision,
             ExpectedLines = fixture.ExpectedLines,
             ActualLines = actualLines,
+            Table = table is null ? null : new { table.RowCount, table.ColumnCount, table.Html },
+            LineBounds = recognized?.Lines.Select(line => line.Bounds).ToArray(),
             MissingExpectedRows = missing,
             UnexpectedActualRows = unexpected,
             ExactOrdinalLineOrder = exactOrder,

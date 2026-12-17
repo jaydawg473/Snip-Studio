@@ -90,7 +90,8 @@ public sealed class OcrSnapshot
         {
             Available = Available, RawText = RawText, RecoveryRawText = RecoveryRawText,
             Language = Language, Message = Message, TextAngle = TextAngle,
-            RecoveryPasses = RecoveryPasses, WasResized = WasResized, HasUncertainClippedText = HasUncertainClippedText
+            RecoveryPasses = RecoveryPasses, WasResized = WasResized, HasUncertainClippedText = HasUncertainClippedText,
+            DetectedGrid = result.DetectedGrid
         };
         native.ProtectedGraphics.AddRange(result.ProtectedGraphics);
         var lines = new List<OcrLineSnapshot>(result.Lines.Count);

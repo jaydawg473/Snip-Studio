@@ -67,6 +67,9 @@ internal static partial class OfflineOcrEngine
                         if (sparse is not null && sparse.MissingRows.Count == 0 &&
                             !sparse.ReviewCells.Any(cell => cell.Runs.Count > 1)) sparse = null;
                         byte[] gray = Luminance(snapshot, budget.Token);
+                        if (primary.DetectedGrid != null)
+                            await ReviewGridCellsAsync(primary, snapshot.Size, gray, root, host, budget.Token)
+                                .ConfigureAwait(false);
                         Response? response = null;
                         if (sparse is not null)
                         {

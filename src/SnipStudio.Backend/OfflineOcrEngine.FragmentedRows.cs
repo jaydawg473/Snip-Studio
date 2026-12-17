@@ -19,13 +19,16 @@ internal static partial class OfflineOcrEngine
 
     private static Task<bool> TryRecoverFragmentedRowsAsync(NativeResult primary, Size size, byte[] gray,
         string root, string host, CancellationToken token) => RecoverFragmentedRowsBatchAsync(primary, size, gray,
-            async (crops, cancel) =>
-            {
-                byte[] request = JsonSerializer.SerializeToUtf8Bytes(new { anchorBatch = crops }, Json);
-                AnchorBatchResponse? result = await ReadLocalResponseAsync<AnchorBatchResponse>(
-                    root, host, request, cancel).ConfigureAwait(false);
-                return result is { Kind: "gap-anchor-batch" } ? result.Results : null;
-            }, token);
+            (crops, cancel) => ReadAnchorBatchAsync(root, host, crops, cancel), token);
+
+    private static async Task<Response?[]?> ReadAnchorBatchAsync(string root, string host, AnchorCrop[] crops,
+        CancellationToken token)
+    {
+        byte[] request = JsonSerializer.SerializeToUtf8Bytes(new { anchorBatch = crops }, Json);
+        AnchorBatchResponse? result = await ReadLocalResponseAsync<AnchorBatchResponse>(
+            root, host, request, token).ConfigureAwait(false);
+        return result is { Kind: "gap-anchor-batch" } ? result.Results : null;
+    }
 
     internal static async Task<bool> RecoverFragmentedRowsBatchAsync(NativeResult primary, Size size, byte[] gray,
         Func<AnchorCrop[], CancellationToken, Task<Response?[]?>> readBatch, CancellationToken token)
