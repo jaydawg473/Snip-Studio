@@ -46,6 +46,24 @@ internal static partial class OfflineOcrEngine
             !proposed.Any(char.IsLetter) || proposed.Any(char.IsControl)) return false;
         string a = original.Replace(" ", ""), b = proposed.Replace(" ", "");
         if (a.Length != b.Length || a.Length == 0) return false;
+        // Several readers can all lose a small space between prose and a
+        // reference number. Do not fuse whole alphanumeric tokens into an
+        // identifier. Still allow corrections adjacent to filename dots,
+        // hyphens, and other separators or within a fragmented lowercase word.
+        int source = 0;
+        foreach (string word in proposed.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            bool containsDigits = word.Any(char.IsDigit);
+            for (int i = 0; i < word.Length; i++)
+            {
+                if (i > 0 && original[source] == ' ' &&
+                    char.IsLetterOrDigit(word[i - 1]) && char.IsLetterOrDigit(word[i]) &&
+                    (containsDigits || char.IsUpper(word[i]))) return false;
+                // a and b have equal non-space lengths, so a character remains.
+                while (original[source] == ' ') source++;
+                source++;
+            }
+        }
         if (a == b) return true;
         int changed = 0;
         for (int i = 0; i < a.Length; i++)

@@ -6,6 +6,12 @@ internal static partial class Program
 {
     private static void CheckOcrEnsemble()
     {
+        Check(!Engine.CanRecheckSpan("Reference for AX-009", "Reference forAX-009") &&
+            !Engine.CanRecheckSpan("read  37 KB", "read  37KB") &&
+            !Engine.CanRecheckSpan("Go West", "GoWest") &&
+            Engine.CanRecheckSpan("Reference for AX- 009", "Reference for AX-009") &&
+            Engine.CanRecheckSpan("  Item. List2.dll", "Item.List2.dll"),
+            "Protect whitespace around identifiers and units without blocking punctuation repairs");
         Check(Engine.CanRecheckSpan("fr ag ment", "fragment") &&
             Engine.CanRecheckSpan("Class.lndex.xml", "Class.Index.xml") &&
             Engine.CanRecheckSpan("Code 1S", "Code 15") &&
