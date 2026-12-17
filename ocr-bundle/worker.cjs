@@ -24,7 +24,11 @@ async function readRequest() {
     if (bytes > maximumInputBytes) throw new Error("OCR input exceeds the request limit.");
     chunks.push(chunk);
   }
-  const request = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
+  return parseRequest(Buffer.concat(chunks, bytes));
+}
+
+function parseRequest(bytes) {
+  const request = JSON.parse(bytes.toString("utf8"));
   if (request && Object.hasOwn(request, "anchorBatch")) {
     const { anchorBatch } = request;
     if (Object.keys(request).length !== 1 || !Array.isArray(anchorBatch) ||
@@ -488,8 +492,8 @@ async function recognizeFocusedRow(image, sharedSession = null) {
   return response;
 }
 
-async function recognizeAnchorBatch(images) {
-  const context = await openFocusedSession(false);
+async function recognizeAnchorBatch(images, shared = null) {
+  const context = shared ?? await openFocusedSession(false);
   try {
     const results = [];
     for (const image of images) {
@@ -497,23 +501,19 @@ async function recognizeAnchorBatch(images) {
     }
     return { kind: "gap-anchor-batch", results };
   } finally {
-    await context.session.release();
+    if (!shared) await context.session.release();
   }
 }
 
-async function recognize(image) {
-  if (image.gapRow || image.gapAnchor) return await recognizeFocusedRow(image);
+async function recognize(image, shared = null) {
+  if (image.gapRow || image.gapAnchor) return await recognizeFocusedRow(image, shared);
   const { sparse } = image;
   const panel = sparse ? sparse.panel : findPanel(image);
   if (panel === null) return unsupported;
   const bands = sparse ? sparse.slots.map(slot => sparseRowBand(image, slot)).filter(Boolean) : rowBands(image, panel);
   if (bands.length === 0 || (!sparse && !simpleGeometry(bands, panel))) return unsupported;
 
-  const ort = require("./ort/dist/ort.node.min.js");
-  ort.env.wasm.numThreads = 1;
-  const model = fs.readFileSync(modelPath);
-  const characters = characterMap(model);
-  const session = await ort.InferenceSession.create(model, { executionProviders: ["wasm"] });
+  const { ort, characters, session } = shared ?? await openFocusedSession(false);
   const variants = panel.dark ? [
     { invert: true, normalize: true, padding: 2 },
     { invert: false, normalize: false, padding: 2 },
@@ -531,20 +531,26 @@ async function recognize(image) {
       const bounds = { x: band.x, y: band.y, width: band.width, height: band.height };
       for (const variant of variants) {
         const input = makeInput(ort, image, band.clip ?? panel, band, variant);
-        const result = await session.run({ [session.inputNames[0]]: input.tensor });
-        const output = result[session.outputNames[0]];
-        const tokens = decode(output, characters);
-        if (tokens.length === 0 || tokens.length > 1024) continue;
-        const text = tokens.map(token => token.text).join("");
-        const words = describeWords(tokens, band, input, output.dims[1], image, panel);
-        if (words.length === 0) continue;
-        const confidence = Math.min(1, tokens.reduce((sum, token) => sum + token.confidence, 0) / tokens.length);
-        const existing = alternatives.get(text);
-        const agreement = (existing?.agreement ?? 0) + 1;
-        if (!existing || confidence > existing.confidence) {
-          alternatives.set(text, { text, bounds, words, confidence, agreement });
-        } else {
-          existing.agreement = agreement;
+        let output;
+        try {
+          const result = await session.run({ [session.inputNames[0]]: input.tensor });
+          output = result[session.outputNames[0]];
+          const tokens = decode(output, characters);
+          if (tokens.length === 0 || tokens.length > 1024) continue;
+          const text = tokens.map(token => token.text).join("");
+          const words = describeWords(tokens, band, input, output.dims[1], image, panel);
+          if (words.length === 0) continue;
+          const confidence = Math.min(1, tokens.reduce((sum, token) => sum + token.confidence, 0) / tokens.length);
+          const existing = alternatives.get(text);
+          const agreement = (existing?.agreement ?? 0) + 1;
+          if (!existing || confidence > existing.confidence) {
+            alternatives.set(text, { text, bounds, words, confidence, agreement });
+          } else {
+            existing.agreement = agreement;
+          }
+        } finally {
+          output?.dispose();
+          input.tensor.dispose();
         }
       }
       const limit = Math.floor((maximumCandidates - rows.length) / (bands.length - index));
@@ -552,7 +558,7 @@ async function recognize(image) {
       rows.push(...(sparse ? ranked.filter(row => row.agreement >= 2) : ranked.slice(0, limit)));
     }
   } finally {
-    await session.release();
+    if (!shared) await session.release();
   }
   return {
     kind: sparse ? "sparse-column" : panel.dark ? "dark" : "light",
@@ -561,13 +567,48 @@ async function recognize(image) {
   };
 }
 
+// The parent waits for each reply before sending the next request. Keep only
+// the v5 model warm. Interrupted lines use the original separate v6 process.
+async function serve() {
+  let shared;
+  let chunks = [], length = 0;
+  try {
+    for await (const chunk of process.stdin) {
+      length += chunk.length;
+      if (length > maximumInputBytes + 1) throw new Error("Oversized frame");
+      chunks.push(chunk);
+      if (chunk[chunk.length - 1] !== 10) continue;
+      const bytes = Buffer.concat(chunks, length);
+      chunks = [];
+      length = 0;
+      const request = parseRequest(bytes);
+      bytes.fill(0);
+      if (request.gapRow) throw new Error("Separate model required");
+      shared ??= await openFocusedSession(false);
+      const result = request.anchorBatch ? await recognizeAnchorBatch(request.anchorBatch, shared)
+        : await recognize(request, shared);
+      const reply = Buffer.from(JSON.stringify(result));
+      if (!reply.length || reply.length > 1048576) throw new Error("Oversized result");
+      const header = Buffer.alloc(4);
+      header.writeUInt32LE(reply.length);
+      process.stdout.write(header);
+      process.stdout.write(reply);
+    }
+    if (length) throw new Error("Incomplete frame");
+  } finally {
+    if (shared) await shared.session.release();
+  }
+}
+
 async function main() {
+  if (process.argv[2] === "--session") return serve();
   const request = await readRequest();
   const result = request.anchorBatch ? await recognizeAnchorBatch(request.anchorBatch) : await recognize(request);
   process.stdout.write(JSON.stringify(result));
 }
 
 main().catch(() => {
+  process.stdin.destroy();
   process.stderr.write("Offline screenshot OCR failed.\n");
   process.exitCode = 1;
 });

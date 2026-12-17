@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "worker.cjs",
+      "sha256": "0661450E9A8B7165882D28B5A92E5ECFFA42709D3707B92C159093946C9FA026"
+    },
+    {
+      "path": "licenses/onnxruntime-LICENSE.txt",
+      "sha256": "C250D6278F0B47A6439FB7592B08B58A55EB9F535AA49A1DB63211C3F982B674"
+    },
+    {
+      "path": "licenses/onnxruntime-ThirdPartyNotices.txt",
+      "sha256": "C53A76501EF60DB6F865F20599F220761201AC4057683ACEFDAB37D861B86622"
+    },
+    {
+      "path": "licenses/PaddleOCR-LICENSE.txt",
+      "sha256": "3840C5C0C61C294264D2DD77B8777BE6DDD90121EF4E0E64ABCD22EDEA581D6E"
+    },
+    {
+      "path": "licenses/RapidOCR-LICENSE.txt",
+      "sha256": "3E0AF25FDD06AA9586AE97ADB00EA927EBE5A3805AC77D2D3A81CE5F55693333"
+    },
+    {
+      "path": "licenses/SOURCES.md",
+      "sha256": "98C21A6AB3BDB35E2166A2F3D0295F7B7285E61DC77A54D3C8DF2E118DE73E53"
+    },
+    {
+      "path": "models/en_PP-OCRv5_rec_mobile.onnx",
+      "sha256": "C3461ADD59BB4323ECBA96A492AB75E06DDA42467C9E3D0C18DB5D1D21924BE8"
+    },
+    {
+      "path": "models/PP-OCRv6_rec_small.onnx",
+      "sha256": "6F327246B50388F3C176AE304BD95767EA6DC0C9AE92153EF8CBE210B3C14884"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/backend-impl.js",
+      "sha256": "7EC5D5B37145F23FB776D11CB8DAB749CAA162FADE9EDDAB100D8EDFE56C3DE4"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/backend.js",
+      "sha256": "325AAEE7A2649EA27629666F3CA01C0D80B9751E704CE502E43A8352390749B4"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/env-impl.js",
+      "sha256": "35CD8CAC33973538EAB471B68622C86C35A6896F4307D1A74C9CA0EDA7ABBAC6"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/env.js",
+      "sha256": "22C7647F8CA1C1B83B437A92B95FEE1457FCB72866FA029616B8F146DC609BE8"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/index.js",
+      "sha256": "4C532C6B100D176594E0175757FE373D09E12ABD5277695C376A40AFFDDFAACE"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/inference-session-impl.js",
+      "sha256": "80455E8B5278E66721C1F680765FB430502771EDB2854683652CEC696474D971"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/inference-session.js",
+      "sha256": "458BE26F316C5068D32A56DDBC30CA0AA687C636E079B3D161A69F0F14A683F1"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/lora-adapter-impl.js",
+      "sha256": "490C28348AE9681D8B73F5C15E31C093A3A27CB90AF3D77E9A284B28899D4CAD"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/lora-adapter.js",
+      "sha256": "18C3F4B891C2A9F758FD223061F006B40B36CFF39AED46C42CDA50E9546D8668"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/onnx-model.js",
+      "sha256": "667F5FDAC4B6DF25E17F8A864D4DC619507F541F9FA0AAFB6D3572FCCA1E25E5"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/onnx-value.js",
+      "sha256": "8446854766F4955CE438A7338216F49223767ECC508BB502B73A3DC1A1F1998E"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/package.json",
+      "sha256": "091A04FA67C7907B98E106FCFF8B964E13129754FCE72D24F3025B97C4887FA3"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor-conversion-impl.js",
+      "sha256": "9815E72C0BB91896035DE93B3113A2256A1A998BC53C7B5E6BF5FB4E93714766"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor-conversion.js",
+      "sha256": "28CC462D4A9EA556ECC86C0E6D16A51D61B58D5BC5B4B7B48976B14BC8035BDC"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor-factory-impl.js",
+      "sha256": "A3204838A2C14416E4E61C968DC17C663AB3C9B8B2C4A8B7F2A1C5B06E3E5173"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor-factory.js",
+      "sha256": "13B8D735350B828A49BDA8AEEC50B1DAC888CF42268006EFC4312F50A88B6906"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor-impl-type-mapping.js",
+      "sha256": "333110EDBBFFDB7575EA340CB341BCAF691862D6594A649DB28097F7D8CB19B7"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor-impl.js",
+      "sha256": "11645352BA5D08971344717D3339F86AAC560F84F29229B2EBE07F1EC8AA8905"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor-utils-impl.js",
+      "sha256": "E7B1DB989D33D54BDD1807B080A0989FF0B10D5F7DD8C93B92BBF293103AA4D5"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor-utils.js",
+      "sha256": "D3F577E90DC2257C72AC728E5E6355C34AF0342D971158D9F22B69D22AA97B8D"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/tensor.js",
+      "sha256": "9097114DE356750F36F28776FA6CCD08D13694F0F9AAC9E7669C30B6C43153F7"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/trace.js",
+      "sha256": "FAECD0DF94998D786E2085D56AA6003449F1AC3B35C350E0D2762498604E5D72"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/type-helper.js",
+      "sha256": "7F786DA8D2A611AD751C70A74EDF4D9ACFCCD26BE8E5C6B1CB730F982892BF32"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/dist/cjs/version.js",
+      "sha256": "D83CA5483DBA1D108EC2CAC1B6D0F3E11D865546E897683A6EC825C93193723C"
+    },
+    {
+      "path": "node_modules/onnxruntime-common/package.json",
+      "sha256": "C8E59240260CD3D230F1417765E0DBE098323EF65A5785991059DE1BD5D7CDE0"
+    },
+    {
+      "path": "ort/dist/ort-wasm-simd-threaded.mjs",
+      "sha256": "30ED0B5CD1182EDE931FEA448AFB567D4DC705EC957AF09F108A2BE5F770DAC3"
+    },
+    {
+      "path": "ort/dist/ort-wasm-simd-threaded.wasm",
+      "sha256": "4B884C203B0FA48D057BE3332C65513FF85AA3C5BDDD6946ACC0FAB7ECDA001D"
+    },
+    {
+      "path": "ort/dist/ort.node.min.js",
+      "sha256": "C42472BFA6C72844228246C58BE7F2F11CAFB8F3FA1B7DDF366BC9318CB1DA89"
+    }
+  ]
+}

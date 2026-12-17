@@ -39,6 +39,7 @@ internal static partial class OfflineOcrEngine
 
     internal static Task<NativeResult> RecognizeAsync(Bitmap image, CancellationToken token)
     {
+        var elapsed = Stopwatch.StartNew();
         Task<NativeResult> windows = global::SnipStudio.TextRecognition.RecognizeAsync(image, token);
         string root = Path.Combine(AppContext.BaseDirectory, "ocr");
         if (image.Width < 8 || image.Height < 6 ||
@@ -50,10 +51,21 @@ internal static partial class OfflineOcrEngine
             using (snapshot)
             {
                 NativeResult primary = await windows.ConfigureAwait(false);
+                long nativeMs = elapsed.ElapsedMilliseconds, panelMs = 0, regionMs = 0;
                 token.ThrowIfCancellationRequested();
                 if ((primary.Available && !primary.Language.StartsWith("en", StringComparison.OrdinalIgnoreCase)) ||
                     primary.TextAngle is double angle && Math.Abs(angle) > 2)
                     return primary;
+                // A full pixel match already supplies an independent read of every
+                // visible code row. Skip the model worker only on complete matches.
+                var verified = OcrMonospace.TryRead(primary, snapshot, token);
+                if (verified != null)
+                {
+                    token.ThrowIfCancellationRequested();
+                    ApplyCode(primary, verified);
+                    primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-grid";
+                    return primary;
+                }
                 string host = Path.Combine(AppContext.BaseDirectory, "translation", "runtime", "node.exe");
                 try
                 {
@@ -62,6 +74,7 @@ internal static partial class OfflineOcrEngine
                     await WorkerGate.WaitAsync(budget.Token).ConfigureAwait(false);
                     try
                     {
+                        long start = elapsed.ElapsedMilliseconds;
                         byte[] gray = Luminance(snapshot, budget.Token);
                         Response? panel = null;
                         if (snapshot.Width is >= 80 and <= 1800 && snapshot.Height is >= 38 and <= 900 &&
@@ -70,12 +83,14 @@ internal static partial class OfflineOcrEngine
                             panel = await ReviewPanelAsync(primary, snapshot, gray, root, host, budget, token)
                                 .ConfigureAwait(false);
                         }
+                        panelMs = elapsed.ElapsedMilliseconds - start;
                         using var review = CancellationTokenSource.CreateLinkedTokenSource(token);
                         review.CancelAfter(TimeSpan.FromSeconds(6));
                         await ReviewRegionsAsync(primary, snapshot.Size, gray, panel, root, host, review.Token)
                             .ConfigureAwait(false);
+                        regionMs = elapsed.ElapsedMilliseconds - start - panelMs;
                     }
-                    finally { WorkerGate.Release(); }
+                    finally { ReleaseWorker(); }
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested)
                 {
@@ -90,11 +105,29 @@ internal static partial class OfflineOcrEngine
                 }
                 // A second read can supply a new word split. Verify its separator
                 // against the same source pixels before exposing the final text.
+                token.ThrowIfCancellationRequested();
                 NativeRecovery.RecoverSpacedFilenameExtensions(primary, snapshot, token);
                 global::SnipStudio.OcrPunctuationRecovery.Recover(primary, snapshot, token);
+                var reading = OcrMonospace.TryRead(primary, snapshot, token);
+                if ((reading ?? OcrCodeLayout.TryArrange(primary)) is { } code)
+                {
+                    ApplyCode(primary, code);
+                    if (reading == null) OcrCodeGlyphs.Recover(primary, snapshot, token);
+                }
+                else OcrNumericPunctuation.Recover(primary, snapshot, token);
+                primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
+                    $"layout={(reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
                 return primary;
             }
         });
+    }
+
+    private static void ApplyCode(NativeResult primary, List<NativeLine> code)
+    {
+        primary.Lines.Clear();
+        primary.Lines.AddRange(code);
+        primary.Text = string.Join(Environment.NewLine, code.Select(line => line.Text));
+        primary.IsCodeLayout = true;
     }
 
     private static async Task<Response?> ReviewPanelAsync(NativeResult primary, Bitmap snapshot, byte[] gray,
@@ -202,20 +235,10 @@ internal static partial class OfflineOcrEngine
     private static async Task<T?> ReadLocalResponseAsync<T>(string root, string host, byte[] request,
         CancellationToken token, bool interruptedLine = false) where T : class
     {
-        using IDisposable lease = interruptedLine
-            ? TranslationRuntimeTrust.VerifyAndLockInterruptedLineOcr(root, host, token)
-            : TranslationRuntimeTrust.VerifyAndLockOcr(root, host, token);
-        var start = new ProcessStartInfo(host)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WorkingDirectory = root,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        OfflineWorkerEnvironment.Configure(start);
-        start.ArgumentList.Add(Path.Combine(root, "worker.cjs"));
+        if (!interruptedLine)
+            return await ReadSessionAsync<T>(root, host, request, token).ConfigureAwait(false);
+        using IDisposable lease = TranslationRuntimeTrust.VerifyAndLockInterruptedLineOcr(root, host, token);
+        var start = WorkerStart(root, host);
         using Process process = Process.Start(start) ?? throw new IOException("The local OCR worker did not start.");
         try
         {

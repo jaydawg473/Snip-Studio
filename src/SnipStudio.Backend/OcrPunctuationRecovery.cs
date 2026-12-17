@@ -64,7 +64,7 @@ internal static partial class OcrPunctuationRecovery
 
         Rectangle frame = new(Point.Empty, source.Size);
         var planned = new List<LineEdit>();
-        int reviewedRows = 0;
+        int reviewedRows = 0, contractionRows = 0;
         GlyphCanvas? reusableCanvas = null;
         try
         {
@@ -72,8 +72,19 @@ internal static partial class OcrPunctuationRecovery
             {
                 token.ThrowIfCancellationRequested();
                 if (line.Text is not { Length: > 0 and <= 512 } ||
-                    line.Words.Count is < 3 or > MaximumWordsPerLine ||
-                    !line.Text.Any(IsStraightMark)) continue;
+                    line.Words.Count is < 3 or > MaximumWordsPerLine) continue;
+
+                if (!line.Text.Any(IsStraightMark))
+                {
+                    if (contractionRows < MaximumRows && line.Words.Any(w => SuffixPosition(w.Text) > 0) &&
+                        TryFindWordOffsets(line, out int[] positions))
+                    {
+                        contractionRows++;
+                        var corrected = RecoverContractions(line, positions, result, source, frame, ref reusableCanvas, token);
+                        if (corrected != null) planned.Add(corrected);
+                    }
+                    continue;
+                }
 
                 var targets = line.Words.Where(word => IsTarget(word.Text)).ToArray();
                 if (targets.Length is < 1 or > MaximumTargetWordsPerLine ||
@@ -135,6 +146,96 @@ internal static partial class OcrPunctuationRecovery
         }
         result.Text = String.Join(Environment.NewLine, result.Lines.Select(line => line.Text));
         return planned.Sum(row => row.Words.Count);
+    }
+
+    private static int SuffixPosition(string text)
+    {
+        if (text.Length is < 3 or > 12 || !text.All(IsAsciiLetter)) return -1;
+        if (text.EndsWith("nt", StringComparison.OrdinalIgnoreCase)) return text.Length - 1;
+        if (text.EndsWith("ve", StringComparison.OrdinalIgnoreCase) ||
+            text.EndsWith("ll", StringComparison.OrdinalIgnoreCase) ||
+            text.EndsWith("re", StringComparison.OrdinalIgnoreCase)) return text.Length - 2;
+        return -1;
+    }
+
+    // A suffix merely proposes a position. Require a separate raised stroke and
+    // an independent match of the entire word, including the punctuation.
+    private static LineEdit? RecoverContractions(TextLineRegion line, int[] offsets, TextRecognitionResult result,
+        Bitmap source, Rectangle frame, ref GlyphCanvas? reusableCanvas, CancellationToken token)
+    {
+        var edits = new List<WordEdit>();
+        var text = new StringBuilder(line.Text);
+        int attempts = 0;
+        for (int i = line.Words.Count - 1; i >= 0; i--)
+        {
+            var word = line.Words[i];
+            int at = SuffixPosition(word.Text);
+            if (at < 1 || word.Bounds.Height is < 6 or > 26) continue;
+            var ink = ReadWord(source, result, line, word, frame, token, out _);
+            if (ink == null || ++attempts > MaximumTargetWordsPerLine) continue;
+            if (!HasRaisedStroke(ink)) continue;
+            GlyphCanvas canvas = reusableCanvas ??= new GlyphCanvas();
+            string? replacement = MatchContraction(word.Text, at, ink, canvas, token);
+            if (replacement == null) continue;
+            text.Remove(offsets[i], word.Text.Length).Insert(offsets[i], replacement);
+            edits.Add(new WordEdit(word, replacement));
+        }
+        return edits.Count > 0 ? new LineEdit(line, text.ToString(), edits) : null;
+    }
+
+    private static bool HasRaisedStroke(Ink ink)
+    {
+        // A tiny mark can touch the crossbar of the following t. Look for
+        // a raised column with clear space beneath it, not a disconnected blob.
+        for (int x = ink.Bounds.Left + 1; x < ink.Bounds.Right - 1; x++)
+        {
+            int limit = ink.Bounds.Top + (int)Math.Ceiling(ink.Bounds.Height * .46);
+            int count = 0;
+            for (int y = ink.Bounds.Top; y < limit; y++)
+                if (ink.At(x, y) >= .32) count++;
+            if (count >= 2 && !HasInkBelow(ink, Rectangle.FromLTRB(x, ink.Bounds.Top, x + 1, limit)))
+                return true;
+        }
+        return false;
+    }
+
+    private static string? MatchContraction(string original, int at, Ink observed, GlyphCanvas canvas, CancellationToken token)
+    {
+        string? best = null;
+        double bestError = .095, otherError = double.MaxValue;
+        foreach (string variant in new[] { original, original.Insert(at, "'"), original.Insert(at, "’") })
+        {
+            double variantError = double.MaxValue;
+            foreach (var name in Families.Take(6))
+            {
+                if (!canvas.InstalledFonts.Contains(name)) continue;
+                for (int size = Math.Max(9, observed.Bounds.Height); size <= Math.Min(32, observed.Bounds.Height * 1.6); size++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    using var font = new Font(name, size, GraphicsUnit.Pixel);
+                    if (Math.Abs(canvas.MeasureWidth(variant, font) - observed.Bounds.Width) > 4) continue;
+                    foreach (var hint in new[] { TextRenderingHint.AntiAliasGridFit, TextRenderingHint.ClearTypeGridFit })
+                    {
+                        var model = canvas.Draw(variant, font, hint, token);
+                        if (model == null || model.Bounds.Size != observed.Bounds.Size) continue;
+                        double error = 0;
+                        for (int y = 0; y < observed.Bounds.Height; y++)
+                            for (int x = 0; x < observed.Bounds.Width; x++)
+                                error += Math.Abs(observed.At(x + observed.Bounds.Left, y + observed.Bounds.Top) -
+                                    model.At(x + model.Bounds.Left, y + model.Bounds.Top) / model.Peak);
+                        variantError = Math.Min(variantError, error / observed.Mass);
+                    }
+                }
+            }
+            if (variantError < bestError)
+            {
+                otherError = bestError;
+                bestError = variantError;
+                best = variant;
+            }
+            else otherError = Math.Min(otherError, variantError);
+        }
+        return best != original && otherError - bestError > .012 ? best : null;
     }
 
     private static bool TryFindWordOffsets(TextLineRegion line, out int[] offsets)

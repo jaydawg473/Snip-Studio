@@ -52,6 +52,8 @@ namespace SnipStudio
         internal OcrGridRecovery.Grid DetectedGrid { get; set; }
         internal int IndependentRegions { get; set; }
         internal int RetriedRegions { get; set; }
+        internal bool IsCodeLayout { get; set; }
+        internal string TimingBreakdown { get; set; }
 #endif
         public string Language { get; set; }
         public double? TextAngle { get; set; }

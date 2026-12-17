@@ -67,6 +67,8 @@ public sealed class OcrSnapshot
     public int RecoveryPasses { get; }
     public int IndependentRegions { get; }
     public int RetriedRegions { get; }
+    internal bool IsCodeLayout { get; }
+    public string? TimingBreakdown { get; }
     public bool HasUncertainClippedText { get; }
     public bool WasResized { get; }
     public IReadOnlyList<OcrLineSnapshot> Lines { get; }
@@ -88,6 +90,8 @@ public sealed class OcrSnapshot
         RecoveryPasses = result.RecoveryPasses;
         IndependentRegions = result.IndependentRegions;
         RetriedRegions = result.RetriedRegions;
+        IsCodeLayout = result.IsCodeLayout;
+        TimingBreakdown = result.TimingBreakdown;
         HasUncertainClippedText = result.HasUncertainClippedText;
         WasResized = result.WasResized;
         var native = new global::SnipStudio.TextRecognitionResult

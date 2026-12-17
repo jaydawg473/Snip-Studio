@@ -6,6 +6,15 @@ internal static partial class Program
 {
     private static void CheckOcrEnsemble()
     {
+        Check(Engine.ReplyLength([1, 0, 0, 0]) == 1 && Engine.ReplyLength([0, 0, 16, 0]) == 1048576,
+            "Worker frame accepts only bounded positive lengths");
+        foreach (int invalid in new[] { -1, 0, 1048577 })
+        {
+            bool rejected = false;
+            try { Engine.ReplyLength(BitConverter.GetBytes(invalid)); }
+            catch (IOException) { rejected = true; }
+            Check(rejected, "Reject invalid worker frame before allocating output");
+        }
         Check(!Engine.CanRecheckSpan("Reference for AX-009", "Reference forAX-009") &&
             !Engine.CanRecheckSpan("read  37 KB", "read  37KB") &&
             !Engine.CanRecheckSpan("Go West", "GoWest") &&

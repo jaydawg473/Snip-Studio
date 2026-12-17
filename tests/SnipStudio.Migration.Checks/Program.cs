@@ -22,6 +22,11 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--ocr-worker-checks" && args[1] == "--output")
+        {
+            try { return CheckWorkerLifecycle(args[2]).GetAwaiter().GetResult(); }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if (args.Length == 3 && args[0] == "--replace-baseline" && args[1] == "--output") return RunReplaceBaseline(args[2]);
         if (args.Length == 3 && args[0] == "--settings-recovery" && args[1] == "--output") return RunSettingsRecoveryChecks(args[2]);
         if (args.Length == 4 && args[0] == "--translation-smoke" && args[2] == "--output") return RunTranslationSmoke(args[1], args[3]);
@@ -134,6 +139,10 @@ internal static partial class Program
         CheckOcrRegionDetector();
         CheckOcrConsensus();
         CheckOcrEnsemble();
+        CheckOcrCodeLayout();
+        CheckOcrCodeGlyphs();
+        CheckOcrMonospace();
+        CheckOcrNumericPunctuation();
         await CheckDirectCaptureAsync();
         completedGroups.Add("Ruled table OCR recovers missed cells and preserves existing identifiers and blank cells");
         await CheckFileDropAsync(output);

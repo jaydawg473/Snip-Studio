@@ -146,8 +146,13 @@ public sealed partial class EditorSession
     }
 
     /// <summary>Reads detected tables across each visible row for plain-text copy.</summary>
-    public string PrepareRecognizedTextForCopy(OcrSnapshot source) =>
-        PrepareRecognizedTable(source) is { RowCount: >= 3 } table ? table.ReadingText : source.Text;
+    public string PrepareRecognizedTextForCopy(OcrSnapshot source)
+    {
+        VerifyAccess();
+        RequireCurrentOcr(source);
+        if (source.IsCodeLayout) return OcrCodeLayout.WithIndentation(source.Lines) ?? source.Text;
+        return PrepareRecognizedTable(source) is { RowCount: >= 3 } table ? table.ReadingText : source.Text;
+    }
 
     private static OcrTableSnapshot? ReadRuledTable(List<OcrTableCell> cells, global::SnipStudio.OcrGridRecovery.Grid grid)
     {
