@@ -1,0 +1,301 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using SnipStudio.WinUI.Backend;
+
+internal static partial class Program
+{
+    // Use the same single-threaded editor context as the image fixture suite.
+    // Every result has its source PNG and reference text. Reusing the same seed
+    // in a separate evidence directory compares the exact same set of inputs.
+    internal static Task<int> RunOcrBenchmarkAsync(string output, int seed, int count)
+    {
+        if (count is < 1 or > 2000 || seed < 0) return Task.FromResult(2);
+        using StaContext context = new();
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            return Task.FromResult(context.RunWithResult(OcrBenchmark.Run(Path.GetFullPath(output), seed, count)));
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error);
+            return Task.FromResult(1);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private static class OcrBenchmark
+    {
+        private static readonly string[] Families =
+            ["chat", "terminal", "files", "table", "low-contrast", "code", "receipt", "identifiers"];
+        private sealed record Input(string Family, string Font, int Pixels, bool Dark, string[] Expected, byte[] Png);
+        private sealed record Result(int Index, string Family, string Font, int Pixels, bool Dark, string ImageHash,
+            string[] Expected, string[] Actual, string[] Regions, string RawText, string Message, double Milliseconds, string? Error,
+            int Characters, int CharacterErrors, int Words, int WordErrors, int MatchedLines, bool Exact,
+            int? IndependentRegions, int? RetriedRegions);
+
+        internal static async Task<int> Run(string output, int seed, int count)
+        {
+            Directory.CreateDirectory(output);
+            string identity = JsonSerializer.Serialize(new
+            {
+                Seed = seed, Count = count, Harness = typeof(Program).Module.ModuleVersionId,
+                Backend = typeof(EditorSession).Module.ModuleVersionId
+            });
+            string config = Path.Combine(output, "run.json");
+            string journal = Path.Combine(output, "results.jsonl");
+            if (Directory.EnumerateFileSystemEntries(output).Any())
+            {
+                if (!File.Exists(config) || File.ReadAllText(config) != identity)
+                    throw new ArgumentException("Choose an empty directory or resume the same seed, count and build.");
+            }
+            else File.WriteAllText(config, identity);
+
+            var results = new List<Result>();
+            if (File.Exists(journal))
+                foreach (string line in File.ReadLines(journal))
+                    results.Add(JsonSerializer.Deserialize<Result>(line) ?? throw new InvalidDataException());
+
+            if (Distance("abcd".ToCharArray(), "acbd".ToCharArray()) != 2 ||
+                Distance(new[] { "01", "01" }, new[] { "01" }) != 1 ||
+                Distance(new[] { "ABC" }, new[] { "abc" }) != 1)
+                throw new InvalidOperationException("Invalid edit-distance score.");
+
+            for (int i = 0; i < count; i++)
+            {
+                Input input = Draw(seed, i);
+                string hash = Convert.ToHexString(SHA256.HashData(input.Png));
+                string file = Path.Combine(output, $"{i:D4}-{input.Family}.png");
+                if (File.Exists(file))
+                {
+                    if (!File.ReadAllBytes(file).AsSpan().SequenceEqual(input.Png))
+                        throw new InvalidDataException("The generated image differs from the previous run.");
+                }
+                else File.WriteAllBytes(file, input.Png);
+                if (i < results.Count)
+                {
+                    if (results[i].Index != i || results[i].ImageHash != hash ||
+                        !results[i].Expected.SequenceEqual(input.Expected))
+                        throw new InvalidDataException("Mismatched benchmark journal.");
+                    continue;
+                }
+
+                string[] actual = [];
+                string[] regions = [];
+                string raw = "", message = "";
+                string? error = null;
+                int? independent = null, retries = null;
+                bool timeout = false;
+                using EditorSession session = new();
+                session.OpenImageBytes(input.Png);
+                using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+                Stopwatch watch = Stopwatch.StartNew();
+                try
+                {
+                    OcrSnapshot snapshot = await session.RecognizeTextAsync(cancellation.Token);
+                    watch.Stop();
+                    raw = snapshot.RawText;
+                    message = snapshot.Message;
+                    // The published backend predates both counters. A missing
+                    // metric is unknown and must not be counted as a zero.
+                    independent = snapshot.GetType().GetProperty("IndependentRegions")?.GetValue(snapshot) as int?;
+                    retries = snapshot.GetType().GetProperty("RetriedRegions")?.GetValue(snapshot) as int?;
+                    if (!snapshot.Available) error = "Unavailable";
+                    else
+                    {
+                        regions = snapshot.Lines.Select(line => line.Text).ToArray();
+                        actual = session.PrepareRecognizedTextForCopy(snapshot).ReplaceLineEndings("\n").Split('\n');
+                    }
+                }
+                catch (Exception e) when (e is not OutOfMemoryException and not AccessViolationException)
+                {
+                    watch.Stop();
+                    error = e.GetType().Name;
+                    timeout = e is OperationCanceledException or TimeoutException;
+                }
+                // Never omit failed reads from the error denominators.
+                string[] expectedWords = Words(input.Expected), actualWords = Words(actual);
+                string expectedText = string.Join(' ', expectedWords), actualText = string.Join(' ', actualWords);
+                var result = new Result(i, input.Family, input.Font, input.Pixels, input.Dark, hash, input.Expected,
+                    actual, regions, raw, message, watch.Elapsed.TotalMilliseconds, error, expectedText.Length,
+                    Distance(expectedText.ToCharArray(), actualText.ToCharArray()), expectedWords.Length,
+                    Distance(expectedWords, actualWords), MatchingLines(input.Expected, actual), expectedText == actualText,
+                    independent, retries);
+                results.Add(result);
+                File.AppendAllText(journal, JsonSerializer.Serialize(result) + Environment.NewLine);
+                if (timeout) break; // The native provider may still own a pending operation.
+            }
+            var summary = new
+            {
+                Seed = seed, Requested = count, Completed = results.Count, Skipped = count - results.Count,
+                Failures = results.Count(r => r.Error != null),
+                UniqueImages = results.Select(r => r.ImageHash).Distinct().Count(),
+                IndependentScreens = results.Count(r => r.IndependentRegions > 0),
+                RetriedScreens = results.Count(r => r.RetriedRegions > 0),
+                MissingCounters = results.Count(r => r.IndependentRegions == null || r.RetriedRegions == null),
+                Scope = "Synthetic PNGs through EditorSession and Copy all text. Whitespace collapsed for edit scores. ExactLines respects line boundaries and order. Score is ten times the mean of corpus word and character accuracy. Regions preserves the editor's separate word runs.",
+                RegionScore = 10 - 5.0 * (results.Sum(r => Distance(Words(r.Expected), Words(r.Regions))) / (double)results.Sum(r => r.Words) +
+                    results.Sum(r => Distance(string.Join(' ', Words(r.Expected)).ToCharArray(), string.Join(' ', Words(r.Regions)).ToCharArray())) / (double)results.Sum(r => r.Characters)),
+                Score = Score(results), CharacterAccuracy = CharacterAccuracy(results), WordAccuracy = WordAccuracy(results),
+                ExactScreens = results.Count(r => r.Exact), ExactLayoutScreens = results.Count(r => r.Expected.SequenceEqual(r.Actual)),
+                ExactLines = results.Sum(r => r.MatchedLines), Lines = results.Sum(r => r.Expected.Length),
+                MedianMilliseconds = Median(results),
+                Families = results.GroupBy(r => r.Family).Select(g => new
+                {
+                    Family = g.Key, Count = g.Count(), Score = Score(g), WordAccuracy = WordAccuracy(g),
+                    CharacterAccuracy = CharacterAccuracy(g), ExactScreens = g.Count(r => r.Exact),
+                    MedianMilliseconds = Median(g), Failures = g.Count(r => r.Error != null)
+                }).ToArray()
+            };
+            string json = JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(Path.Combine(output, "summary.json"), json);
+            Console.WriteLine(json);
+            return summary.Skipped == 0 && summary.Failures == 0 && summary.UniqueImages == count ? 0 : 1;
+        }
+
+        private static string[] Words(string[] lines) =>
+            string.Join(' ', lines).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        private static double Score(IEnumerable<Result> rows) => 5 * (CharacterAccuracy(rows) + WordAccuracy(rows));
+        private static double CharacterAccuracy(IEnumerable<Result> rows) =>
+            Math.Max(0, 1 - (double)rows.Sum(r => r.CharacterErrors) / rows.Sum(r => r.Characters));
+        private static double WordAccuracy(IEnumerable<Result> rows) =>
+            Math.Max(0, 1 - (double)rows.Sum(r => r.WordErrors) / rows.Sum(r => r.Words));
+        private static double Median(IEnumerable<Result> rows)
+        {
+            double[] times = rows.Select(r => r.Milliseconds).Order().ToArray();
+            return (times[(times.Length - 1) / 2] + times[times.Length / 2]) / 2;
+        }
+
+        private static int Distance<T>(T[] expected, T[] actual) where T : IEquatable<T>
+        {
+            int[] row = Enumerable.Range(0, expected.Length + 1).ToArray();
+            for (int y = 1; y <= actual.Length; y++)
+            {
+                int diagonal = row[0];
+                row[0] = y;
+                for (int x = 1; x <= expected.Length; x++)
+                {
+                    int old = row[x];
+                    row[x] = Math.Min(Math.Min(old, row[x - 1]) + 1,
+                        diagonal + (actual[y - 1].Equals(expected[x - 1]) ? 0 : 1));
+                    diagonal = old;
+                }
+            }
+            return row[^1];
+        }
+
+        // Longest common subsequence counts an extra or missing row once
+        // without giving credit for moving content into a different order.
+        private static int MatchingLines(string[] expected, string[] actual)
+        {
+            int[,] matches = new int[expected.Length + 1, actual.Length + 1];
+            for (int y = 1; y <= actual.Length; y++)
+            for (int x = 1; x <= expected.Length; x++)
+                matches[x, y] = expected[x - 1] == actual[y - 1] ? matches[x - 1, y - 1] + 1 :
+                    Math.Max(matches[x - 1, y], matches[x, y - 1]);
+            return matches[expected.Length, actual.Length];
+        }
+
+        private static Input Draw(int seed, int index)
+        {
+            var rng = new Random(unchecked(seed * 65537 + index));
+            string family = Families[index % Families.Length];
+            string Pick(params string[] choices) => choices[rng.Next(choices.Length)];
+            string Topic() => Pick("Inventory", "Ledger", "Status", "Package", "Archive", "Invoice",
+                "Shipment", "Reports", "Display", "Workstation", "Support", "Customer", "Product", "Preview");
+            string Item() => Pick("Steel bracket", "Fastener kit", "Copper pipe", "Cable set", "Drive belt",
+                "Optical sensor", "Air filter", "Storage bin", "Mounting plate", "Fuse holder", "Valve cover");
+            string Id() => $"{Pick("MB", "AX", "QX", "TR", "KJ", "BO")}-{rng.Next(10000):D4}-{rng.Next(10)}";
+            string Amount() => rng.Next(100, 120000).ToString("0", CultureInfo.InvariantCulture);
+            string Price() => (rng.Next(100, 190000) / 100m).ToString("C2", CultureInfo.GetCultureInfo("en-US"));
+            string topic = Topic(), id = Id(), key = topic.ToLowerInvariant();
+            int n = rng.Next(3, 6);
+            string[][] rows = family switch
+            {
+                "chat" => [
+                    [$"Did the {key} update finish on {Pick("Friday", "Tuesday", "Monday", "Thursday")}?"],
+                    [$"Yes, I checked {rng.Next(12, 80)} records and saved the results."],
+                    [$"Created {key}-{Pick("summary", "notes", "changes")}.md +{rng.Next(3, 34)} -{rng.Next(5)}"],
+                    [$"Please review {id} before the next meeting."]],
+                "terminal" => [
+                    [@"C:\Tools\Build> check " + key + ".json"],
+                    [$"Scanning {rng.Next(100, 3200)} files in {topic}"],
+                    [$"Version {rng.Next(1, 9)}.{rng.Next(12)}.{rng.Next(200, 888)}"],
+                    [$"Completed in {rng.Next(12, 90)} seconds with {rng.Next(3)} warnings"]],
+                "files" => Enumerable.Range(0, n).Select(i => new[] {
+                    $"{Topic()}.{Pick("Core", "Index", "Model", "Client")}.{Pick("dll", "txt", "json", "xml")}",
+                    $"{rng.Next(1, 13)}/{rng.Next(1, 29)}/2026", $"{rng.Next(1, 1500)} KB" }).ToArray(),
+                "table" => new[] { new[] { "Part", "Description", "Quantity" } }.Concat(
+                    Enumerable.Range(1, n).Select(i => new[] { Id(), Item(), rng.Next(1, 55).ToString(CultureInfo.InvariantCulture) })).ToArray(),
+                "low-contrast" => [
+                    [$"{topic} preferences"],
+                    [$"Saved {rng.Next(3, 60)} minutes ago"],
+                    [$"Last change recorded for {id}"],
+                    [$"Next sync at {rng.Next(1, 13)}:{rng.Next(60):D2} {Pick("AM", "PM")}"]],
+                "code" => [
+                    [$"const {key} = {Amount()};"],
+                    [$"let count = {key} + {rng.Next(5, 75)};"],
+                    [$"if (count > {rng.Next(80, 202)}) {{"],
+                    [$"    console.log('{id}', count);"], ["}"]],
+                "receipt" => Enumerable.Range(0, n).Select(i => new[] { Item(), $"{rng.Next(1, 31)} units", Price() }).ToArray(),
+                _ => [[$"{topic} request {id}"], [$"Reference number {rng.Next(1000000):D8}"],
+                    [$"Batch {Id()}"], [$"Items received today {rng.Next(1, 80):D4}"]]
+            };
+
+            bool dark = family == "terminal" || rng.Next(2) == 0;
+            int dpi = new[] { 96, 120, 144 }[rng.Next(3)];
+            int px = (int)Math.Round(rng.Next(12, 16) * dpi / 96d);
+            string face = family is "code" or "terminal" ? "Consolas" : Pick("Segoe UI", "Arial", "Calibri", "Tahoma");
+            using var font = new Font(face, px, GraphicsUnit.Pixel);
+            using var heading = new Font(face, px, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+            int pad = px + rng.Next(3, 10), pitch = (int)Math.Ceiling(px * (1.65 + rng.NextDouble() * .55));
+            int[] columns = new int[rows[0].Length];
+            using (var probe = new Bitmap(1, 1))
+            using (var measure = Graphics.FromImage(probe))
+                foreach (var row in rows)
+                for (int c = 0; c < row.Length; c++)
+                    columns[c] = Math.Max(columns[c], (int)Math.Ceiling(Math.Max(
+                        measure.MeasureString(row[c], font, 4096, format).Width,
+                        measure.MeasureString(row[c], heading, 4096, format).Width)) + 2 * pad);
+            int width = columns.Sum() + rng.Next(4, px * 3);
+            using var bitmap = new Bitmap(width, pitch * rows.Length + 2 * pad, PixelFormat.Format32bppArgb);
+            bitmap.SetResolution(dpi, dpi);
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.TextRenderingHint = rng.Next(2) == 0 ? TextRenderingHint.ClearTypeGridFit : TextRenderingHint.AntiAliasGridFit;
+                g.Clear(dark ? (family == "terminal" ? Color.Black : Color.FromArgb(27, 33, 43)) : Color.White);
+                using var normal = new SolidBrush(dark ? Color.WhiteSmoke : Color.FromArgb(25, 31, 42));
+                using var muted = new SolidBrush(dark ? Color.FromArgb(157, 162, 173) : Color.FromArgb(142, 145, 150));
+                using var selected = new SolidBrush(dark ? Color.FromArgb(48, 69, 91) : Color.FromArgb(220, 235, 252));
+                using var rule = new Pen(dark ? Color.DimGray : Color.Silver);
+                for (int r = 0; r < rows.Length; r++)
+                {
+                    int top = pad + r * pitch, x = 0;
+                    bool header = r == 0 && family is "table" or "low-contrast";
+                    if (family == "table" && r == 0 || family == "files" && r == 1 || family == "chat" && r == 0)
+                        g.FillRectangle(selected, 0, top, width, pitch);
+                    if (family == "table") g.DrawLine(rule, 0, top, width, top);
+                    int y = top + (pitch - font.Height) / 2;
+                    for (int c = 0; c < columns.Length; c++)
+                    {
+                        if (family == "table" && c > 0) g.DrawLine(rule, x, top, x, top + pitch);
+                        var ink = family == "low-contrast" && !header || family == "chat" && r == 2 ? muted : normal;
+                        g.DrawString(rows[r][c], header ? heading : font, ink, x + pad, y, format);
+                        x += columns[c];
+                    }
+                }
+            }
+            using var stream = new MemoryStream();
+            bitmap.Save(stream, ImageFormat.Png);
+            return new Input(family, face, px, dark, rows.Select(row => string.Join(' ', row)).ToArray(), stream.ToArray());
+        }
+    }
+}

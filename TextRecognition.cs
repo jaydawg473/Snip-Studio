@@ -50,6 +50,8 @@ namespace SnipStudio
         internal bool HasUncertainClippedText { get; set; }
 #if NET10_0_OR_GREATER
         internal OcrGridRecovery.Grid DetectedGrid { get; set; }
+        internal int IndependentRegions { get; set; }
+        internal int RetriedRegions { get; set; }
 #endif
         public string Language { get; set; }
         public double? TextAngle { get; set; }
@@ -857,7 +859,7 @@ namespace SnipStudio
             }
         }
 
-        private static async Task<TextRecognitionResult> RecognizePixelsAsync(OcrEngine engine, byte[] pixels,
+        internal static async Task<TextRecognitionResult> RecognizePixelsAsync(OcrEngine engine, byte[] pixels,
             System.Drawing.Size snapshotSize, Rectangle sourceBounds, System.Drawing.Size target, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -65,6 +65,8 @@ public sealed class OcrSnapshot
     public string Message { get; }
     public double? TextAngle { get; }
     public int RecoveryPasses { get; }
+    public int IndependentRegions { get; }
+    public int RetriedRegions { get; }
     public bool HasUncertainClippedText { get; }
     public bool WasResized { get; }
     public IReadOnlyList<OcrLineSnapshot> Lines { get; }
@@ -84,6 +86,8 @@ public sealed class OcrSnapshot
         Message = result.Message ?? "";
         TextAngle = result.TextAngle;
         RecoveryPasses = result.RecoveryPasses;
+        IndependentRegions = result.IndependentRegions;
+        RetriedRegions = result.RetriedRegions;
         HasUncertainClippedText = result.HasUncertainClippedText;
         WasResized = result.WasResized;
         var native = new global::SnipStudio.TextRecognitionResult
@@ -91,7 +95,7 @@ public sealed class OcrSnapshot
             Available = Available, RawText = RawText, RecoveryRawText = RecoveryRawText,
             Language = Language, Message = Message, TextAngle = TextAngle,
             RecoveryPasses = RecoveryPasses, WasResized = WasResized, HasUncertainClippedText = HasUncertainClippedText,
-            DetectedGrid = result.DetectedGrid
+            DetectedGrid = result.DetectedGrid, IndependentRegions = IndependentRegions, RetriedRegions = RetriedRegions
         };
         native.ProtectedGraphics.AddRange(result.ProtectedGraphics);
         var lines = new List<OcrLineSnapshot>(result.Lines.Count);
@@ -152,9 +156,16 @@ public sealed class OcrSnapshot
                 inverted |= MidpointY(bounds) < MidpointY(previous) && !SameTextRow(bounds, previous);
             }
         }
-        if (!inverted || !HasSingleVerticalFlow(lines)) return lines;
+        if (!inverted) return lines;
 
         int[] order = Enumerable.Range(0, lines.Count).OrderBy(index => MidpointY(lines[index].Bounds)).ToArray();
+        if (!HasSingleVerticalFlow(lines))
+        {
+            // Only reorder recurring, fully aligned data rows. Preserve the
+            // provider's reading order for prose columns and wrapped cells.
+            if (result.DetectedGrid != null || !TryOrderDataRows(lines, order)) return lines;
+            return order.Select(index => lines[index]);
+        }
         for (int start = 0; start < order.Length;)
         {
             RectangleF anchor = lines[order[start]].Bounds;
@@ -165,6 +176,29 @@ public sealed class OcrSnapshot
             start = end;
         }
         return order.Select(index => lines[index]);
+    }
+
+    private static bool TryOrderDataRows(List<NativeLine> lines, int[] order)
+    {
+        int columns = 0;
+        for (int start = 0; start < order.Length; start += columns)
+        {
+            var anchor = lines[order[start]].Bounds;
+            int end = start + 1;
+            while (end < order.Length && SameTextRow(anchor, lines[order[end]].Bounds)) end++;
+            if (columns == 0) columns = end - start;
+            if (columns is < 3 or > 32 || end - start != columns || order.Length < 3 * columns) return false;
+            Array.Sort(order, start, columns, Comparer<int>.Create((a,b) =>
+                lines[a].Bounds.Left.CompareTo(lines[b].Bounds.Left)));
+            for (int col = 0; col < columns; col++)
+            {
+                var cell = lines[order[start + col]].Bounds;
+                var first = lines[order[col]].Bounds;
+                if (Math.Min(Math.Abs(first.Left - cell.Left), Math.Abs(first.Right - cell.Right)) > 5 ||
+                    (col > 0 && cell.Left - lines[order[start + col - 1]].Bounds.Right < 6)) return false;
+            }
+        }
+        return true;
     }
 
     private static bool HasSingleVerticalFlow(List<NativeLine> lines)

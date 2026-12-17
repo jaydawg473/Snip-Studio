@@ -41,8 +41,8 @@ internal static partial class OfflineOcrEngine
     {
         Task<NativeResult> windows = global::SnipStudio.TextRecognition.RecognizeAsync(image, token);
         string root = Path.Combine(AppContext.BaseDirectory, "ocr");
-        if (image.Width is < 80 or > 1800 || image.Height is < 38 or > 900 ||
-            (long)image.Width * image.Height > 1_600_000 || !File.Exists(Path.Combine(root, "bundle.json")))
+        if (image.Width < 8 || image.Height < 6 ||
+            (long)image.Width * image.Height > 16_777_216 || !File.Exists(Path.Combine(root, "bundle.json")))
             return windows;
         Bitmap snapshot = image.Clone(new Rectangle(Point.Empty, image.Size), PixelFormat.Format32bppArgb);
         return Task.Run(async () =>
@@ -62,91 +62,18 @@ internal static partial class OfflineOcrEngine
                     await WorkerGate.WaitAsync(budget.Token).ConfigureAwait(false);
                     try
                     {
-                        var sparse = NativeRecovery.FindSparseColumnRecovery(primary, snapshot.Size, budget.Token,
-                            reviewExisting: true, snapshot: snapshot);
-                        if (sparse is not null && sparse.MissingRows.Count == 0 &&
-                            !sparse.ReviewCells.Any(cell => cell.Runs.Count > 1)) sparse = null;
                         byte[] gray = Luminance(snapshot, budget.Token);
-                        if (primary.DetectedGrid != null)
-                            await ReviewGridCellsAsync(primary, snapshot.Size, gray, root, host, budget.Token)
+                        Response? panel = null;
+                        if (snapshot.Width is >= 80 and <= 1800 && snapshot.Height is >= 38 and <= 900 &&
+                            gray.Length <= 1_600_000)
+                        {
+                            panel = await ReviewPanelAsync(primary, snapshot, gray, root, host, budget, token)
                                 .ConfigureAwait(false);
-                        Response? response = null;
-                        byte[] panelCopy = gray;
-                        if (sparse is not null)
-                        {
-                            await RecoverSparseBatchesAsync(primary, sparse, snapshot.Size,
-                                (batch, slots, cancellation) => ReadLocalAsync(snapshot.Size, gray, root, host,
-                                    batch, slots, cancellation), budget.Token).ConfigureAwait(false);
                         }
-                        else
-                        {
-                            panelCopy = SmallLabelPolarity(snapshot.Size, gray);
-                            response = await ReadLocalAsync(snapshot.Size, panelCopy, root, host, null, null,
-                                budget.Token).ConfigureAwait(false);
-                        }
-                        token.ThrowIfCancellationRequested();
-                        if (response is not null)
-                        {
-                            int previousPasses = primary.RecoveryPasses;
-                            Merge(primary, response, snapshot.Size, gray, caseOnly: panelCopy != gray);
-                            if (panelCopy == gray && TerminalOcrRecovery.Apply(primary, response, gray, snapshot.Size, token))
-                            {
-                                if (primary.RecoveryPasses == previousPasses) RecordRecovery(primary, response);
-                                else primary.Text = string.Join(Environment.NewLine, primary.Lines.Select(line => line.Text));
-                            }
-                            if (panelCopy == gray)
-                            {
-                                await TerminalOcrRecovery.ReviewSwitchesAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
-                                await TerminalOcrRecovery.ReviewClippedSideLabelAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
-                            }
-                        }
-                        if (sparse is null && response?.Kind != "dark" &&
-                            !await TryRecoverFragmentedRowsAsync(primary, snapshot.Size, gray, root, host,
-                                budget.Token).ConfigureAwait(false))
-                        {
-                            await TryRecoverClippedEdgeTextAsync(primary, snapshot.Size, gray, root, host,
-                                budget.Token).ConfigureAwait(false);
-                            await TryRecoverInterruptedLineAsync(primary, snapshot.Size, gray, root, host,
-                                budget.Token).ConfigureAwait(false);
-                        }
-                        await TryRecoverHighlightedFilenameAsync(primary, snapshot.Size, gray, root, host,
-                            budget.Token).ConfigureAwait(false);
-                        await TryRecoverMissingClocksAsync(primary, snapshot.Size, gray, root, host,
-                            budget.Token).ConfigureAwait(false);
-                        await TryRecoverMissingFileSizesAsync(primary, snapshot.Size, gray, root, host,
-                            budget.Token).ConfigureAwait(false);
-                        RecoverVerifiedDllSuffixes(primary, snapshot.Size, gray, budget.Token);
-                        using var amountBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
-                        amountBudget.CancelAfter(TimeSpan.FromSeconds(5));
-                        try
-                        {
-                            await TryCorrectFileSizeAmountsAsync(primary, snapshot.Size, gray, root, host,
-                                amountBudget.Token).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException) when (amountBudget.IsCancellationRequested && !token.IsCancellationRequested)
-                        {
-                            primary.Message += " File-size review reached its time limit.";
-                        }
-
-                        // The preceding rereads can use nearly all of their time
-                        // on dense captures. Give the bounded filename review its
-                        // own window inside the editor's overall OCR deadline.
-                        using var filenameBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
-                        filenameBudget.CancelAfter(TimeSpan.FromSeconds(10));
-                        try
-                        {
-                            await ReviewFilenameLettersAsync(primary, snapshot.Size, gray, root, host,
-                                filenameBudget.Token).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException) when (filenameBudget.IsCancellationRequested && !token.IsCancellationRequested)
-                        {
-                            primary.Message += " Filename review reached its time limit.";
-                        }
-
-                        using var tableLabelBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
-                        tableLabelBudget.CancelAfter(TimeSpan.FromSeconds(4));
-                        await TryRecoverClippedTableLabelsAsync(primary, snapshot.Size, gray, root, host,
-                            tableLabelBudget.Token).ConfigureAwait(false);
+                        using var review = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        review.CancelAfter(TimeSpan.FromSeconds(6));
+                        await ReviewRegionsAsync(primary, snapshot.Size, gray, panel, root, host, review.Token)
+                            .ConfigureAwait(false);
                     }
                     finally { WorkerGate.Release(); }
                 }
@@ -168,6 +95,96 @@ internal static partial class OfflineOcrEngine
                 return primary;
             }
         });
+    }
+
+    private static async Task<Response?> ReviewPanelAsync(NativeResult primary, Bitmap snapshot, byte[] gray,
+        string root, string host, CancellationTokenSource budget, CancellationToken token)
+    {
+        var sparse = NativeRecovery.FindSparseColumnRecovery(primary, snapshot.Size, budget.Token,
+            reviewExisting: true, snapshot: snapshot);
+        if (sparse is not null && sparse.MissingRows.Count == 0 &&
+            !sparse.ReviewCells.Any(cell => cell.Runs.Count > 1)) sparse = null;
+        if (primary.DetectedGrid != null)
+            await ReviewGridCellsAsync(primary, snapshot.Size, gray, root, host, budget.Token)
+                .ConfigureAwait(false);
+        Response? response = null;
+        byte[] panelCopy = gray;
+        if (sparse is not null)
+        {
+            await RecoverSparseBatchesAsync(primary, sparse, snapshot.Size,
+                (batch, slots, cancellation) => ReadLocalAsync(snapshot.Size, gray, root, host,
+                    batch, slots, cancellation), budget.Token).ConfigureAwait(false);
+        }
+        else
+        {
+            panelCopy = SmallLabelPolarity(snapshot.Size, gray);
+            response = await ReadLocalAsync(snapshot.Size, panelCopy, root, host, null, null,
+                budget.Token).ConfigureAwait(false);
+        }
+        token.ThrowIfCancellationRequested();
+        if (response is not null)
+        {
+            int previousPasses = primary.RecoveryPasses;
+            Merge(primary, response, snapshot.Size, gray, caseOnly: panelCopy != gray);
+            if (panelCopy == gray && TerminalOcrRecovery.Apply(primary, response, gray, snapshot.Size, token))
+            {
+                if (primary.RecoveryPasses == previousPasses) RecordRecovery(primary, response);
+                else primary.Text = string.Join(Environment.NewLine, primary.Lines.Select(line => line.Text));
+            }
+            if (panelCopy == gray)
+            {
+                await TerminalOcrRecovery.ReviewSwitchesAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
+                await TerminalOcrRecovery.ReviewClippedSideLabelAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
+            }
+        }
+        if (sparse is null && response?.Kind != "dark" &&
+            !await TryRecoverFragmentedRowsAsync(primary, snapshot.Size, gray, root, host,
+                budget.Token).ConfigureAwait(false))
+        {
+            await TryRecoverClippedEdgeTextAsync(primary, snapshot.Size, gray, root, host,
+                budget.Token).ConfigureAwait(false);
+            await TryRecoverInterruptedLineAsync(primary, snapshot.Size, gray, root, host,
+                budget.Token).ConfigureAwait(false);
+        }
+        await TryRecoverHighlightedFilenameAsync(primary, snapshot.Size, gray, root, host,
+            budget.Token).ConfigureAwait(false);
+        await TryRecoverMissingClocksAsync(primary, snapshot.Size, gray, root, host,
+            budget.Token).ConfigureAwait(false);
+        await TryRecoverMissingFileSizesAsync(primary, snapshot.Size, gray, root, host,
+            budget.Token).ConfigureAwait(false);
+        RecoverVerifiedDllSuffixes(primary, snapshot.Size, gray, budget.Token);
+        using var amountBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        amountBudget.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            await TryCorrectFileSizeAmountsAsync(primary, snapshot.Size, gray, root, host,
+                amountBudget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (amountBudget.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            primary.Message += " File-size review reached its time limit.";
+        }
+
+        // The preceding rereads can use nearly all of their time
+        // on dense captures. Give the bounded filename review its
+        // own window inside the editor's overall OCR deadline.
+        using var filenameBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        filenameBudget.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            await ReviewFilenameLettersAsync(primary, snapshot.Size, gray, root, host,
+                filenameBudget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (filenameBudget.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            primary.Message += " Filename review reached its time limit.";
+        }
+
+        using var tableLabelBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        tableLabelBudget.CancelAfter(TimeSpan.FromSeconds(4));
+        await TryRecoverClippedTableLabelsAsync(primary, snapshot.Size, gray, root, host,
+            tableLabelBudget.Token).ConfigureAwait(false);
+        return response;
     }
 
     private static async Task<Response?> ReadLocalAsync(Size size, byte[] gray, string root, string host,

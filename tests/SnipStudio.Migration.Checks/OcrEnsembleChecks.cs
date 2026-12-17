@@ -1,0 +1,53 @@
+using System.Drawing;
+using SnipStudio.WinUI.Backend;
+using Engine = SnipStudio.WinUI.Backend.OfflineOcrEngine;
+
+internal static partial class Program
+{
+    private static void CheckOcrEnsemble()
+    {
+        var size = new Size(2048, 1000);
+        var gray = new byte[size.Width * size.Height];
+        Array.Fill(gray, (byte)23);
+        var area = new Rectangle(1900, 960, 80, 12);
+        for (int y = area.Top; y < area.Bottom; y++)
+        for (int x = area.Left; x < area.Right; x += 5)
+            gray[y * size.Width + x] = 95;
+        var copy = gray.ToArray();
+        var gaps = Engine.UncoveredInk([area], [], [], size, gray, default);
+        Check(gaps.Count == 1 && gaps[0].Left == 1900 && gaps[0].Right == 1976, "Dark uncovered glyphs on large screens");
+        Check(Engine.UncoveredInk([area], [area], [], size, gray, default).Count == 0 &&
+            Engine.UncoveredInk([area], [], [area], size, gray, default).Count == 0, "Exclude text and graphics already accounted for");
+        var sheet = Engine.MakeReviewSheet(size, gray, [area], default);
+        Check(sheet.Gray.Min() == 0 && sheet.Gray.Max() == 255 && gray.SequenceEqual(copy),
+            "Invert faint dark regions and preserve original image");
+        var box = new Engine.Box(5, 5, 80, 12);
+        var row = new Engine.Row("Valid", box, [new Engine.Word("Valid", box)], .99, 3);
+        var response = new Engine.Response("sparse-column", new(0,0, sheet.Size.Width, sheet.Size.Height), [row]);
+        var mapped = Engine.MapReviewRows(sheet, response).Single();
+        Check(mapped.Words.Single().Bounds.ToRectangle() == area &&
+            !Engine.MapReviewRows(sheet, response with { Panel = null }).Any(), "Map worker coordinates into source pixels only for a matching sheet");
+        var primary = new SnipStudio.TextRecognitionResult { Available = true };
+        var another = mapped with { Agreement = 1 };
+        Check(!Engine.InsertVerifiedRegion(primary, area, [mapped], [another, another]),
+            "One repeated object cannot vote twice");
+        Check(Engine.InsertVerifiedRegion(primary, area, [mapped], [another, another with { }]) &&
+            primary.Text == "Valid" && !Engine.InsertVerifiedRegion(primary, area, [mapped], [another, another with { }]),
+            "Independent word and transformed reads agree, with no duplicate insertion");
+
+        using var session = new EditorSession();
+        session.OpenImageBytes(CreateImage(600, 230));
+        var source = session.GetCaptureBaseline();
+        var table = new SnipStudio.TextRecognitionResult { Available = true };
+        for (int col = 0; col < 3; col++)
+        for (int r = 0; r < 4; r++)
+        {
+            var bounds = new RectangleF(col * 100 + 5, r * 30 + 5, 58, 12);
+            string value = $"{r}-{col}";
+            table.Lines.Add(InterruptedLine(value, bounds, (value, bounds)));
+        }
+        var snapshot = new OcrSnapshot(session, source.ImageIdentity, source.Revision, table);
+        Check(snapshot.Lines.Select(l => l.Text).SequenceEqual(Enumerable.Range(0, 12).Select(i => $"{i / 3}-{i % 3}")),
+            "Read repeated three-column data across each row before moving down");
+    }
+}
