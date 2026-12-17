@@ -10,9 +10,9 @@ using SnipStudio.WinUI.Backend;
 internal static partial class Program
 {
     // Use the same single-threaded editor context as the image fixture suite.
-    // Every result has its source PNG and reference text. Reusing the same seed
-    // in a separate evidence directory compares the exact same set of inputs.
-    internal static Task<int> RunOcrBenchmarkAsync(string output, int seed, int count)
+    // Font rasterization can vary even with a fixed seed. Use --replay <previous
+    // output folder> to compare the original PNGs against regenerated references.
+    internal static Task<int> RunOcrBenchmarkAsync(string output, int seed, int count, string? replay)
     {
         if (count is < 1 or > 2000 || seed < 0) return Task.FromResult(2);
         using StaContext context = new();
@@ -20,7 +20,7 @@ internal static partial class Program
         SynchronizationContext.SetSynchronizationContext(context);
         try
         {
-            return Task.FromResult(context.RunWithResult(OcrBenchmark.Run(Path.GetFullPath(output), seed, count)));
+            return Task.FromResult(context.RunWithResult(OcrBenchmark.Run(Path.GetFullPath(output), seed, count, replay)));
         }
         catch (Exception error)
         {
@@ -40,8 +40,17 @@ internal static partial class Program
             int Characters, int CharacterErrors, int Words, int WordErrors, int MatchedLines, bool Exact,
             int? IndependentRegions, int? RetriedRegions);
 
-        internal static async Task<int> Run(string output, int seed, int count)
+        internal static async Task<int> Run(string output, int seed, int count, string? replay)
         {
+            Result[] originals = [];
+            if (replay != null)
+            {
+                string source = Path.Combine(replay, "results.jsonl");
+                if (new FileInfo(source).Length > 32 * 1024 * 1024) throw new InvalidDataException("Oversized replay journal.");
+                originals = File.ReadLines(source).Take(count + 1)
+                    .Select(line => JsonSerializer.Deserialize<Result>(line) ?? throw new InvalidDataException()).ToArray();
+                if (originals.Length != count) throw new InvalidDataException("Replay count differs.");
+            }
             Directory.CreateDirectory(output);
             string identity = JsonSerializer.Serialize(new
             {
@@ -70,7 +79,20 @@ internal static partial class Program
             for (int i = 0; i < count; i++)
             {
                 Input input = Draw(seed, i);
+                if (replay != null)
+                {
+                    var reference = originals[i];
+                    if (reference.Index != i || reference.Family != input.Family ||
+                        !input.Expected.SequenceEqual(reference.Expected))
+                        throw new InvalidDataException($"Replay reference differs at {i}.");
+                    string original = Path.Combine(replay, $"{i:D4}-{input.Family}.png");
+                    if (new FileInfo(original).Length is <= 0 or > 4194304)
+                        throw new InvalidDataException($"Invalid replay size at {i}.");
+                    input = input with { Png = File.ReadAllBytes(original) };
+                }
                 string hash = Convert.ToHexString(SHA256.HashData(input.Png));
+                if (replay != null && hash != originals[i].ImageHash)
+                    throw new InvalidDataException($"Replay PNG differs at {i}.");
                 string file = Path.Combine(output, $"{i:D4}-{input.Family}.png");
                 if (File.Exists(file))
                 {

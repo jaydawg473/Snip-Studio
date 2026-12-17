@@ -27,9 +27,10 @@ internal static partial class Program
         if (args.Length == 4 && args[0] == "--translation-smoke" && args[2] == "--output") return RunTranslationSmoke(args[1], args[3]);
         if (args.Length == 4 && args[0] == "--video-smoke" && args[2] == "--output") return RunVideoSmoke(args[1], args[3]);
         if (args.Length == 4 && args[0] == "--ocr-fixtures" && args[2] == "--output") return RunOcrFixtures(args[1], args[3]);
-        if (args.Length == 4 && args[0] == "--ocr-benchmark" && int.TryParse(args[2], out int seed) &&
+        if ((args.Length == 4 || (args.Length == 6 && args[4] == "--replay")) &&
+            args[0] == "--ocr-benchmark" && int.TryParse(args[2], out int seed) &&
             int.TryParse(args[3], out int count) && count is >= 1 and <= 1000)
-            return RunOcrBenchmarkAsync(args[1], seed, count).GetAwaiter().GetResult();
+            return RunOcrBenchmarkAsync(args[1], seed, count, args.Length == 6 ? args[5] : null).GetAwaiter().GetResult();
         if (args.Length == 4 && args[0] == "--update-installer-smoke" && args[2] == "--output")
             return RunUpdateInstallerSmokeAsync(args[1], args[3]).GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--settings-worker") return RunSettingsWorker(args[1]);
