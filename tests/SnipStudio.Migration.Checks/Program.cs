@@ -136,6 +136,7 @@ internal static partial class Program
         completedGroups.Add("Dark OCR preparation preserves pixel positions and leaves light, mixed, and blank frames intact");
         await CheckRuledGridRecoveryAsync();
         await CheckInlineLinkRecoveryAsync();
+        await CheckPathRecoveryAsync();
         CheckOcrRegionDetector();
         CheckOcrConsensus();
         CheckOcrEnsemble();

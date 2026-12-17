@@ -233,6 +233,9 @@ namespace SnipStudio
                         recoveredLines += await OcrInlineLinkRecovery.RecoverAsync(snapshot, recognition, maxDimension,
                             (image, crop, token) => RecognizePixelsAsync(engine, ReadPixels(image), snapshot.Size,
                                 crop, image.Size, token), budget.Token).ConfigureAwait(false);
+                        recoveredLines += await OcrPathRecovery.RecoverAsync(snapshot, recognition, maxDimension,
+                            (image, crop, token) => RecognizePixelsAsync(engine, ReadPixels(image), snapshot.Size,
+                                crop, image.Size, token), budget.Token).ConfigureAwait(false);
 #endif
                         recoveredLines += await RecoverColoredCaretAsync(snapshot, recognition,
                             (image, token) => RecognizePassAsync(engine, image, sourceBounds, target, token), budget.Token).ConfigureAwait(false);
@@ -1160,7 +1163,7 @@ namespace SnipStudio
             return ReadPixels(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
         }
 
-        private static byte[] ReadPixels(Bitmap bitmap, Rectangle area)
+        internal static byte[] ReadPixels(Bitmap bitmap, Rectangle area)
         {
             int rowBytes = checked(area.Width * 4);
             byte[] pixels = new byte[checked(rowBytes * area.Height)];
