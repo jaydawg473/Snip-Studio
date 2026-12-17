@@ -34,11 +34,16 @@ internal static partial class Program
     {
         private static readonly string[] Families =
             ["chat", "terminal", "files", "table", "low-contrast", "code", "receipt", "identifiers"];
+        // --ocr-benchmark <output> 56392017 32 renders four samples of each
+        // family in the separate code suite. No change to the mixed suite.
+        private const int CodeSeed = 56392017;
+        private static readonly string[] CodeFamilies =
+            ["csharp", "python", "typescript", "sql", "json", "powershell", "cpp", "punctuation"];
         private sealed record Input(string Family, string Font, int Pixels, bool Dark, string[] Expected, byte[] Png);
         private sealed record Result(int Index, string Family, string Font, int Pixels, bool Dark, string ImageHash,
             string[] Expected, string[] Actual, string[] Regions, string RawText, string Message, double Milliseconds, string? Error,
             int Characters, int CharacterErrors, int Words, int WordErrors, int MatchedLines, bool Exact,
-            int? IndependentRegions, int? RetriedRegions);
+            int? IndependentRegions, int? RetriedRegions, string? TimingBreakdown = null);
 
         internal static async Task<int> Run(string output, int seed, int count, string? replay)
         {
@@ -113,6 +118,7 @@ internal static partial class Program
                 string raw = "", message = "";
                 string? error = null;
                 int? independent = null, retries = null;
+                string? timing = null;
                 bool timeout = false;
                 using EditorSession session = new();
                 session.OpenImageBytes(input.Png);
@@ -128,6 +134,7 @@ internal static partial class Program
                     // metric is unknown and must not be counted as a zero.
                     independent = snapshot.GetType().GetProperty("IndependentRegions")?.GetValue(snapshot) as int?;
                     retries = snapshot.GetType().GetProperty("RetriedRegions")?.GetValue(snapshot) as int?;
+                    timing = snapshot.GetType().GetProperty("TimingBreakdown")?.GetValue(snapshot) as string;
                     if (!snapshot.Available) error = "Unavailable";
                     else
                     {
@@ -148,11 +155,12 @@ internal static partial class Program
                     actual, regions, raw, message, watch.Elapsed.TotalMilliseconds, error, expectedText.Length,
                     Distance(expectedText.ToCharArray(), actualText.ToCharArray()), expectedWords.Length,
                     Distance(expectedWords, actualWords), MatchingLines(input.Expected, actual), expectedText == actualText,
-                    independent, retries);
+                    independent, retries, timing);
                 results.Add(result);
                 File.AppendAllText(journal, JsonSerializer.Serialize(result) + Environment.NewLine);
                 if (timeout) break; // The native provider may still own a pending operation.
             }
+            var punctuation = results.Select(r => (Expected: Symbols(r.Expected), Actual: Symbols(r.Actual))).ToArray();
             var summary = new
             {
                 Seed = seed, Requested = count, Completed = results.Count, Skipped = count - results.Count,
@@ -165,6 +173,8 @@ internal static partial class Program
                 RegionScore = 10 - 5.0 * (results.Sum(r => Distance(Words(r.Expected), Words(r.Regions))) / (double)results.Sum(r => r.Words) +
                     results.Sum(r => Distance(string.Join(' ', Words(r.Expected)).ToCharArray(), string.Join(' ', Words(r.Regions)).ToCharArray())) / (double)results.Sum(r => r.Characters)),
                 Score = Score(results), CharacterAccuracy = CharacterAccuracy(results), WordAccuracy = WordAccuracy(results),
+                PunctuationAndOperators = punctuation.Sum(r => r.Expected.Length),
+                PunctuationAndOperatorErrors = punctuation.Sum(r => Distance(r.Expected, r.Actual)),
                 ExactScreens = results.Count(r => r.Exact), ExactLayoutScreens = results.Count(r => r.Expected.SequenceEqual(r.Actual)),
                 ExactLines = results.Sum(r => r.MatchedLines), Lines = results.Sum(r => r.Expected.Length),
                 MedianMilliseconds = Median(results),
@@ -183,6 +193,8 @@ internal static partial class Program
 
         private static string[] Words(string[] lines) =>
             string.Join(' ', lines).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        private static char[] Symbols(string[] lines) =>
+            string.Concat(lines).Where(c => char.IsPunctuation(c) || char.IsSymbol(c)).ToArray();
         private static double Score(IEnumerable<Result> rows) => 5 * (CharacterAccuracy(rows) + WordAccuracy(rows));
         private static double CharacterAccuracy(IEnumerable<Result> rows) =>
             Math.Max(0, 1 - (double)rows.Sum(r => r.CharacterErrors) / rows.Sum(r => r.Characters));
@@ -224,10 +236,64 @@ internal static partial class Program
             return matches[expected.Length, actual.Length];
         }
 
+        private static string[][] CodeRows(string family, string key, string id, int number)
+        {
+            string[] lines = family switch
+            {
+                "csharp" => [
+                    $"var item = {key}.Find(\"{id}\");",
+                    $"if (item != null && item.Count <= {number})",
+                    "{",
+                    "    pending.Add(item.Name.Trim());",
+                    "}"],
+                "python" => [
+                    $"def load_{key}(items, limit={number}):",
+                    "    for row in items[:limit]:",
+                    "        if row.get('active', False):",
+                    "            yield row['name'].strip()"],
+                "typescript" => [
+                    $"function filter(items: {key}[]): {key}[] {{",
+                    $"  const ready = items.filter(x => x.qty >= {number});",
+                    "  return ready.slice(0, 10);",
+                    "}"],
+                "sql" => [
+                    "SELECT part_id, SUM(qty) AS available",
+                    $"FROM {key}_items",
+                    $"WHERE status <> 'hold' AND qty >= {number}",
+                    "GROUP BY part_id",
+                    "ORDER BY available DESC;"],
+                "json" => [
+                    "{",
+                    $"  \"{key}_id\": \"{id}\",",
+                    $"  \"limits\": [0, {number}],",
+                    "  \"enabled\": true",
+                    "}"],
+                "powershell" => [
+                    $"$rows = Import-Csv '.\\{key}.csv'",
+                    $"$valid = $rows | Where-Object {{ $_.Qty -gt {number} }}",
+                    "foreach ($row in $valid) {",
+                    "    Write-Output $row.Name",
+                    "}"],
+                "cpp" => [
+                    $"auto count = {key}.size();",
+                    $"for (size_t i = 0; i < count; ++i) {{",
+                    $"    total += {key}[i].value * {number};",
+                    "}"],
+                "punctuation" => [
+                    $"Subject: \"{key}\" (ref. {id})",
+                    $"Can't open {key}.zip? Try again at 10:45.",
+                    $"Limit: {number}.50 USD + tax (7.5%).",
+                    "Status: ready, reviewed & approved!"],
+                _ => throw new ArgumentOutOfRangeException(nameof(family))
+            };
+            return lines.Select(line => new[] { line }).ToArray();
+        }
+
         private static Input Draw(int seed, int index)
         {
             var rng = new Random(unchecked(seed * 65537 + index));
-            string family = Families[index % Families.Length];
+            bool codeSuite = seed == CodeSeed;
+            string family = codeSuite ? CodeFamilies[index % CodeFamilies.Length] : Families[index % Families.Length];
             string Pick(params string[] choices) => choices[rng.Next(choices.Length)];
             string Topic() => Pick("Inventory", "Ledger", "Status", "Package", "Archive", "Invoice",
                 "Shipment", "Reports", "Display", "Workstation", "Support", "Customer", "Product", "Preview");
@@ -238,7 +304,7 @@ internal static partial class Program
             string Price() => (rng.Next(100, 190000) / 100m).ToString("C2", CultureInfo.GetCultureInfo("en-US"));
             string topic = Topic(), id = Id(), key = topic.ToLowerInvariant();
             int n = rng.Next(3, 6);
-            string[][] rows = family switch
+            string[][] rows = codeSuite ? CodeRows(family, key, id, rng.Next(11, 400)) : family switch
             {
                 "chat" => [
                     [$"Did the {key} update finish on {Pick("Friday", "Tuesday", "Monday", "Thursday")}?"],
@@ -274,7 +340,17 @@ internal static partial class Program
             int dpi = new[] { 96, 120, 144 }[rng.Next(3)];
             int px = (int)Math.Round(rng.Next(12, 16) * dpi / 96d);
             string face = family is "code" or "terminal" ? "Consolas" : Pick("Segoe UI", "Arial", "Calibri", "Tahoma");
+            if (codeSuite)
+            {
+                int variant = index / CodeFamilies.Length;
+                dark = (variant + index / 2) % 2 == 0;
+                px = new[] { 13, 15, 18, 21 }[(index + variant) % 4];
+                face = (family == "punctuation"
+                    ? new[] { "Segoe UI", "Arial", "Calibri", "Tahoma" }
+                    : new[] { "Consolas", "Courier New", "Cascadia Mono", "Lucida Console" })[variant % 4];
+            }
             using var font = new Font(face, px, GraphicsUnit.Pixel);
+            if (codeSuite) face = font.Name;
             using var heading = new Font(face, px, FontStyle.Bold, GraphicsUnit.Pixel);
             using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
             format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
