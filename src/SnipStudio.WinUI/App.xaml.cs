@@ -42,18 +42,12 @@ public partial class App : Application
                 _ = DispatchTaskbarCloseRequestAsync();
                 return;
             }
-            Task<DesktopJumpList.RefreshResult> taskbarRefresh = DesktopJumpList.Initialize();
-            if (DesktopJumpList.IsTaskbarRefreshRequest(arguments))
-            {
-                startupCompleted = true;
-                _ = FinishTaskbarRefreshAsync(taskbarRefresh);
-                return;
-            }
             if (DirectCapture.TryParse(arguments, out var action))
             {
                 // The selection overlay owns its own message pump. Leave the
                 // desktop untouched until a snip is ready or needs an error UI.
                 StartupDiagnostics.Stage("OnLaunched.DirectCapture.begin");
+                DesktopJumpList.TryInitializeIdentity(out _);
                 var store = new DesktopPreferencesStore();
                 bool opened = await action.RunAsync(store.Load,
                     request => CaptureCoordinator.CaptureAsync(request),
@@ -63,6 +57,13 @@ public partial class App : Application
                     failure => OpenEditor().ReportUnexpectedFailure(failure));
                 startupCompleted = true;
                 if (!opened) Exit();
+                return;
+            }
+            Task<DesktopJumpList.RefreshResult> taskbarRefresh = DesktopJumpList.Initialize();
+            if (DesktopJumpList.IsTaskbarRefreshRequest(arguments))
+            {
+                startupCompleted = true;
+                _ = FinishTaskbarRefreshAsync(taskbarRefresh);
                 return;
             }
             var mainWindow = OpenEditor();

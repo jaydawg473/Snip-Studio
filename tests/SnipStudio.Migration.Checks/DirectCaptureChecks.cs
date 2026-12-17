@@ -94,5 +94,20 @@ internal static partial class Program
             _ => throw new InvalidOperationException(), (_, _, _) => throw new InvalidOperationException(),
             failure => reported = failure);
         Check(shown && ReferenceEquals(reported, error), "Show the actual failure without opening a fake capture");
+        Check(DirectCapture.CanDiscardSetup(true, true, false, false) &&
+            !DirectCapture.CanDiscardSetup(false, true, false, false) &&
+            !DirectCapture.CanDiscardSetup(true, false, false, false) &&
+            !DirectCapture.CanDiscardSetup(true, true, true, false) &&
+            !DirectCapture.CanDiscardSetup(true, true, false, true),
+            "Group discard closes only unused standalone bars and keeps busy sessions and video reviews");
+        Check(DirectCapture.IsOutlineWindow(0x080800A8) &&
+            !DirectCapture.IsOutlineWindow(0x00000008) && !DirectCapture.IsOutlineWindow(0x08080088),
+            "Transparent boundary strips cannot consume recorder close requests or suppress real topmost controls");
+
+        reported = null;
+        bool handled = await new DirectCapture(true, 0).RunAsync(() => settings,
+            _ => throw new InvalidOperationException(), _ => Task.FromResult<CaptureRectangle?>(region),
+            _ => throw new InvalidOperationException(), (_, _, _) => throw error, failure => reported = failure);
+        Check(handled && ReferenceEquals(reported, error), "A failed recorder handoff shows a recoverable error");
     }
 }

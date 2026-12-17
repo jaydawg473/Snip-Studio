@@ -163,6 +163,11 @@ internal static class TaskbarEditorCloseRequest
                 inspected.Add(pid, eligible);
             }
             if (!eligible) return true;
+            // The four always-on-top recording outline strips may all
+            // precede the recorder HWND. They have no application hook and
+            // must not consume the four bounded listener attempts.
+            const int extendedStyle = -20;
+            if (DirectCapture.IsOutlineWindow(GetWindowLongW(hwnd, extendedStyle))) return true;
             attempts.TryGetValue(pid, out int priorAttempts);
             if (priorAttempts == 4) return true;
             attempts[pid] = priorAttempts + 1;
@@ -210,6 +215,8 @@ internal static class TaskbarEditorCloseRequest
     private static extern bool EnumWindows(EnumerateWindow callback, nint parameter);
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int GetWindowLongW(nint hwnd, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int MessageBoxW(nint hwnd, string text, string caption, uint type);
     [DllImport("user32.dll", ExactSpelling = true)]

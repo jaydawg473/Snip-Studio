@@ -499,24 +499,39 @@ public sealed partial class MainWindow
     internal static void OpenTaskbarRecording(DesktopPreferencesStore store, DesktopPreferences settings,
         CaptureRectangle area, int seconds)
     {
-        var window = CreateRecordingWindow(settings, null, new(area.X, area.Y, area.Width, area.Height), true, seconds);
+        var window = CreateRecordingWindow(settings, null, new(area.X, area.Y, area.Width, area.Height), true, seconds,
+            fromTaskbar: true);
         window.RecordingSaved += (_, savedPath) =>
         {
             // RecordingWindow reports history errors itself if no editor exists.
             store.AddRecent(savedPath);
             DesktopJumpList.AddRecent(savedPath);
         };
-        window.Activate();
+        try { window.Activate(); }
+        catch
+        {
+            if (window.IsIdleTaskbarSetup) window.Close();
+            throw;
+        }
     }
 
     private static RecordingWindow CreateRecordingWindow(DesktopPreferences settings, string? path,
-        RecordingRegion? initialRegion, bool captureWorkflow, int seconds)
+        RecordingRegion? initialRegion, bool captureWorkflow, int seconds, bool fromTaskbar = false)
     {
-        var window = new RecordingWindow(path, initialRegion, captureWorkflow, seconds);
-        window.ConfigureDefaults(settings.DefaultMicrophone, settings.DefaultSystemAudio, settings.RecordingFolder,
-            settings.DefaultMicrophoneDeviceId, settings.DefaultSystemAudioDeviceId, settings.AutoCopyRecordingChanges,
-            settings.AutoSaveOriginalRecordings, settings.AskSaveEditedRecordings,
-            hideTaskbars: settings.HideTaskbars, keepPrimaryTaskbarVisible: settings.KeepPrimaryTaskbarVisible);
+        var window = new RecordingWindow(path, initialRegion, captureWorkflow, seconds) { FromTaskbar = fromTaskbar };
+        try
+        {
+            window.ConfigureDefaults(settings.DefaultMicrophone, settings.DefaultSystemAudio, settings.RecordingFolder,
+                settings.DefaultMicrophoneDeviceId, settings.DefaultSystemAudioDeviceId, settings.AutoCopyRecordingChanges,
+                settings.AutoSaveOriginalRecordings, settings.AskSaveEditedRecordings,
+                hideTaskbars: settings.HideTaskbars, keepPrimaryTaskbarVisible: settings.KeepPrimaryTaskbarVisible);
+        }
+        catch
+        {
+            // This window has never been activated or used for a recording.
+            window.Close();
+            throw;
+        }
         allRecordingWindows.Add(window);
         window.Closed += (_, _) => allRecordingWindows.Remove(window);
         return window;

@@ -55,6 +55,10 @@ public sealed partial class RecordingWindow : Window
     public bool IsRecording => recorder.IsActive;
     public bool IsClosed => closed;
     internal bool CanCloseWithoutPrompt => !busy && !closePending && !recorder.IsActive && stopTask is null && !RequiresTrimConfirmation;
+    internal bool FromTaskbar { get; init; }
+    internal bool IsIdleTaskbarSetup => !closed && captureWorkflow && DirectCapture.CanDiscardSetup(
+        FromTaskbar, CanCloseWithoutPrompt, recordingGeneration != 0 || recordingCountdown != null,
+        videoPath != null || candidateCopyPath != null || pendingVideoOpen != null);
 
     private enum ReviewCopyType { None, Trimmed, Exported }
 

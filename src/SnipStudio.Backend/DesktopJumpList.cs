@@ -76,24 +76,28 @@ public static class DesktopJumpList
     private static readonly PropertyKey SeparatorKey = new(AppUserModelPropertySet, 6);
     private static readonly Guid UserPinnedFolderId = new("9E3995AB-1F9C-4F13-B827-48B24B6C7174");
 
-    // Assign the AppUserModelID before creating the first WinUI window.
-    public static Task<RefreshResult> Initialize()
+    // Quick actions need the same shell identity for grouping and recent
+    // items. They must not republish shortcuts while starting a capture.
+    public static bool TryInitializeIdentity(out int result)
     {
         try
         {
-            int result;
             lock (Gate)
             {
                 result = SetCurrentProcessExplicitAppUserModelID(ApplicationId);
                 identityReady = result >= 0;
+                return identityReady;
             }
-            return result >= 0 ? RefreshAsync() : Task.FromResult(new RefreshResult(RefreshStatus.IdentityUnavailable, result));
         }
         catch (Exception exception) when (Recoverable(exception))
         {
-            return Task.FromResult(new RefreshResult(RefreshStatus.IdentityUnavailable, exception.HResult));
+            result = exception.HResult;
+            return false;
         }
     }
+
+    public static Task<RefreshResult> Initialize() => TryInitializeIdentity(out int result)
+        ? RefreshAsync() : Task.FromResult(new RefreshResult(RefreshStatus.IdentityUnavailable, result));
 
     public static bool TryGetCaptureDelay(string[] arguments, out int delaySeconds)
     {

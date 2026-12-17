@@ -78,4 +78,17 @@ internal readonly record struct DirectCapture(bool Recording, int Seconds)
         HideTaskbars = preferences.HideTaskbars,
         KeepPrimaryTaskbarVisible = preferences.KeepPrimaryTaskbarVisible
     };
+
+    // Only a standalone, unused setup bar participates in group discard.
+    // Never close a live session or a review just because it has no editor.
+    internal static bool CanDiscardSetup(bool fromTaskbar, bool canCloseWithoutPrompt, bool started, bool hasVideo) =>
+        fromTaskbar && canCloseWithoutPrompt && !started && !hasVideo;
+
+    internal static bool IsOutlineWindow(int extendedStyle)
+    {
+        // RecordingBoundary.BoundaryStrip uses NOACTIVATE, TOOLWINDOW,
+        // TRANSPARENT and LAYERED together. Recorder controls can be topmost.
+        const int outline = 0x08000000 | 0x00000080 | 0x00000020 | 0x00080000;
+        return (extendedStyle & outline) == outline;
+    }
 }

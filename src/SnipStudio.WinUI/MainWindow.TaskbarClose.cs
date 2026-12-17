@@ -59,6 +59,7 @@ public sealed partial class MainWindow
     {
         MainWindow? owner = null;
         TaskbarCloseSnapshot[] reviewed = [];
+        RecordingWindow[] reviewedSetups = [];
         DesktopSettingsView? reviewedSettings = null;
         bool holdingEditors = false;
         try
@@ -95,8 +96,9 @@ public sealed partial class MainWindow
         {
             MainWindow[] editors = editorWindows.Where(editor => !editor.closed).ToArray();
             owner = source is { closed: false } ? source : editors.FirstOrDefault();
-            if (owner is null && settingsWindow is null) return TaskbarDiscardStatus.NoEditors;
             if (applicationExitPending || ShowTaskbarCloseBlocker(owner, editors)) return TaskbarDiscardStatus.Blocked;
+            reviewedSetups = allRecordingWindows.Where(window => window.IsIdleTaskbarSetup).ToArray();
+            if (owner is null && settingsWindow is null && reviewedSetups.Length == 0) return TaskbarDiscardStatus.NoEditors;
             reviewedSettings = settingsWindow;
             reviewed = editors.Select(editor => new TaskbarCloseSnapshot(editor, editor.session.Revision,
                 editor.Viewport.CaptureTextDraft(), editor.passiveEditorAction)).ToArray();
@@ -119,6 +121,12 @@ public sealed partial class MainWindow
                 .Select(item => item.Editor.DismissPassiveEditorSurfaceAsync()));
             if (drained.Any(completed => !completed) || !ReviewStillApplies()) return false;
 
+            foreach (var setup in reviewedSetups)
+            {
+                if (setup.IsClosed) continue;
+                if (!setup.IsIdleTaskbarSetup || !await setup.RequestCloseAsync(silent: true)) return false;
+            }
+            if (!ReviewStillApplies()) return false;
             settingsWindow?.Close();
             foreach (TaskbarCloseSnapshot item in reviewed)
             {
@@ -139,7 +147,8 @@ public sealed partial class MainWindow
                     }
                 }
             }
-            return settingsWindow is null && reviewed.All(item => item.Editor.closed);
+            return settingsWindow is null && reviewedSetups.All(window => window.IsClosed) &&
+                reviewed.All(item => item.Editor.closed);
         }
 
         bool ReviewStillApplies()
@@ -148,6 +157,8 @@ public sealed partial class MainWindow
             MainWindow? active = owner is { closed: false } ? owner : editors.FirstOrDefault();
             if (ShowTaskbarCloseBlocker(active, editors)) return false;
             if ((settingsWindow is not null && !ReferenceEquals(settingsWindow, reviewedSettings)) ||
+                reviewedSetups.Any(window => !window.IsClosed && !window.IsIdleTaskbarSetup) ||
+                allRecordingWindows.Any(window => window.IsIdleTaskbarSetup && !reviewedSetups.Contains(window)) ||
                 editors.Any(editor => !reviewed.Any(item => item.Editor == editor)) ||
                 reviewed.Any(item => !item.Editor.closed && (item.Editor.session.Revision != item.Revision ||
                     item.Editor.Viewport.CaptureTextDraft() != item.Draft ||
