@@ -317,7 +317,7 @@ public sealed partial class MainWindow
         await CaptureAsync(selectedCaptureKind, scrolling: false, includeOpenSnips: true);
 
     private async Task CaptureAsync(CaptureKind kind, bool scrolling, bool includeOpenSnips = false,
-        int? overrideDelaySeconds = null, bool preserveOpenSnip = false)
+        bool preserveOpenSnip = false)
     {
         await RunActionAsync(scrolling ? "Choose the scrolling area…" : "Preparing capture…", async () =>
         {
@@ -332,19 +332,8 @@ public sealed partial class MainWindow
             if (!includeOpenSnips)
                 foreach (MainWindow editor in editorWindows)
                     if (editor != this && !editor.closed) hiddenWindows.Add(editor.WindowHandle);
-            var request = new CaptureRequest
-            {
-                OwnerWindow = WindowHandle,
-                KeepOwnerVisible = includeOpenSnips,
-                AdditionalWindowsToHide = hiddenWindows,
-                Kind = kind,
-                DelaySeconds = overrideDelaySeconds ?? ScreenshotDelaySeconds,
-                UseHdrColorCorrection = preferences.UseHdrColorCorrection,
-                HideTaskbars = preferences.HideTaskbars,
-                KeepPrimaryTaskbarVisible = preferences.KeepPrimaryTaskbarVisible,
-                ScreenshotBorderArgb = preferences.AddScreenshotBorder ? preferences.ScreenshotBorderArgb : null,
-                ScreenshotBorderWidth = preferences.ScreenshotBorderWidth
-            };
+            var request = DirectCapture.CreateRequest(preferences, kind, ScreenshotDelaySeconds,
+                WindowHandle, includeOpenSnips, hiddenWindows);
             CapturedImage? capture;
             try
             {
@@ -357,60 +346,69 @@ public sealed partial class MainWindow
             }
             finally { if (!closed) { AppWindow.Show(); Activate(); } }
             if (capture is null) { SetStatus("Capture canceled. Your previous snip is kept."); return false; }
-            string captureName = "Screenshot " + DateTime.Now.ToString("yyyy-MM-dd HHmmss");
-            MainWindow capturedEditor = this;
-            EditorSession.CaptureBaseline baseline;
-            long clipboardIntent = preferences.AutoCopyCaptures ? DesktopImageActions.BeginClipboardWrite() : 0;
-            if (newWindow)
-            {
-                capturedEditor = new MainWindow();
-                capturedEditor.Activate();
-                if (await capturedEditor.OpenCapturedImageAsync(capture.PngBytes, captureName) is not { } opened) return false;
-                baseline = opened;
-            }
-            else
-            {
-                baseline = OpenCaptureDocument(capture.PngBytes, captureName);
-                await RefreshPreviewAsync(resetView: true);
-            }
-            string feedback = capture.Warning ?? "";
-            if (clipboardIntent != 0 && !capturedEditor.closed)
-            {
-                try
-                {
-                    if (await DesktopImageActions.CopyPngAsync(capture.PngBytes, clipboardIntent, () =>
-                        !capturedEditor.closed && capturedEditor.preferences.AutoCopyCaptures && capturedEditor.session.Revision == baseline.Revision))
-                        feedback += " Copied to the clipboard.";
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
-                {
-                    capturedEditor.ShowAutomaticCopyWarning(exception);
-                    feedback += " Automatic copy could not finish. Use Copy image to retry.";
-                }
-            }
-            if (preferences.AutoSaveOriginalCaptures)
-            {
-                try
-                {
-                    string folder = preferences.ScreenshotFolder;
-                    string destination = Path.Combine(folder, captureName + "-" + Guid.NewGuid().ToString("N")[..6] + ".png");
-                    await Task.Run(() => WriteOriginalCapture(destination, capture.PngBytes));
-                    AddRecentSafely(destination);
-                    if (!capturedEditor.closed && capturedEditor.displayPath is null &&
-                        capturedEditor.session.TryRecordSavedCapture(baseline))
-                    {
-                        capturedEditor.displayPath = destination;
-                        capturedEditor.UpdateCommands();
-                    }
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException) { feedback += " Original capture could not be saved automatically: " + exception.Message; }
-            }
-            if (newWindow) SetStatus("New capture opened in a separate window. Your current snip is kept.");
-            if (!capturedEditor.closed)
-                capturedEditor.SetStatus((scrolling ? $"Captured {capture.FrameCount} scrolling frames. " : "Capture ready. ") +
-                    feedback + " " + capturedEditor.ToolInstruction());
-            return true;
+            return await CompleteCaptureAsync(capture, newWindow, scrolling);
         }, commitDraft: false);
+    }
+
+    internal Task OpenTaskbarCaptureAsync(CapturedImage capture) =>
+        RunActionAsync("Opening capture…", () => CompleteCaptureAsync(capture, newWindow: false, scrolling: false),
+            commitDraft: false);
+
+    private async Task<bool> CompleteCaptureAsync(CapturedImage capture, bool newWindow, bool scrolling)
+    {
+        string captureName = "Screenshot " + DateTime.Now.ToString("yyyy-MM-dd HHmmss");
+        MainWindow capturedEditor = this;
+        EditorSession.CaptureBaseline baseline;
+        long clipboardIntent = preferences.AutoCopyCaptures ? DesktopImageActions.BeginClipboardWrite() : 0;
+        if (newWindow)
+        {
+            capturedEditor = new MainWindow();
+            capturedEditor.Activate();
+            if (await capturedEditor.OpenCapturedImageAsync(capture.PngBytes, captureName) is not { } opened) return false;
+            baseline = opened;
+        }
+        else
+        {
+            baseline = OpenCaptureDocument(capture.PngBytes, captureName);
+            await RefreshPreviewAsync(resetView: true);
+        }
+        string feedback = capture.Warning ?? "";
+        if (clipboardIntent != 0 && !capturedEditor.closed)
+        {
+            try
+            {
+                if (await DesktopImageActions.CopyPngAsync(capture.PngBytes, clipboardIntent, () =>
+                    !capturedEditor.closed && capturedEditor.preferences.AutoCopyCaptures && capturedEditor.session.Revision == baseline.Revision))
+                    feedback += " Copied to the clipboard.";
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
+            {
+                capturedEditor.ShowAutomaticCopyWarning(exception);
+                feedback += " Automatic copy could not finish. Use Copy image to retry.";
+            }
+        }
+        if (preferences.AutoSaveOriginalCaptures)
+        {
+            try
+            {
+                string folder = preferences.ScreenshotFolder;
+                string destination = Path.Combine(folder, captureName + "-" + Guid.NewGuid().ToString("N")[..6] + ".png");
+                await Task.Run(() => WriteOriginalCapture(destination, capture.PngBytes));
+                AddRecentSafely(destination);
+                if (!capturedEditor.closed && capturedEditor.displayPath is null &&
+                    capturedEditor.session.TryRecordSavedCapture(baseline))
+                {
+                    capturedEditor.displayPath = destination;
+                    capturedEditor.UpdateCommands();
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException) { feedback += " Original capture could not be saved automatically: " + exception.Message; }
+        }
+        if (newWindow) SetStatus("New capture opened in a separate window. Your current snip is kept.");
+        if (!capturedEditor.closed)
+            capturedEditor.SetStatus((scrolling ? $"Captured {capture.FrameCount} scrolling frames. " : "Capture ready. ") +
+                feedback + " " + capturedEditor.ToolInstruction());
+        return true;
     }
 
     private static List<nint> CaptureTransientWindowHandles()
@@ -440,9 +438,7 @@ public sealed partial class MainWindow
         SetStatus("Video mode. Select New to choose an area, then Start recording.");
     }
 
-    private Task BeginRecordingCaptureAsync() => BeginRecordingCaptureAsync(RecordingWindow.DefaultStartDelaySeconds);
-
-    internal async Task BeginRecordingCaptureAsync(int recordingStartDelaySeconds)
+    private async Task BeginRecordingCaptureAsync()
     {
         if (busy || closed || applicationExitPending) return;
         if (TryActivateRecordingCapture()) return;
@@ -459,13 +455,9 @@ public sealed partial class MainWindow
                 // Keep the editor out of the handoff to the recorder. The coordinator
                 // preserves the visibility of the capture owner it receives.
                 if (editorWasVisible) AppWindow.Hide();
-                selectedRegion = await CaptureCoordinator.SelectRecordingRegionAsync(new CaptureRequest
-                {
-                    OwnerWindow = WindowHandle, Kind = selectedRecordingCaptureKind,
-                    AdditionalWindowsToHide = CaptureTransientWindowHandles(),
-                    DelaySeconds = 0, HideTaskbars = preferences.HideTaskbars,
-                    KeepPrimaryTaskbarVisible = preferences.KeepPrimaryTaskbarVisible
-                }, ActionToken);
+                selectedRegion = await CaptureCoordinator.SelectRecordingRegionAsync(
+                    DirectCapture.CreateRecordingRequest(preferences, selectedRecordingCaptureKind,
+                        WindowHandle, CaptureTransientWindowHandles()), ActionToken);
                 ActionToken.ThrowIfCancellationRequested();
                 if (selectedRegion.HasValue) return true;
                 SetStatus("Recording canceled. Your previous snip is kept.");
@@ -473,7 +465,7 @@ public sealed partial class MainWindow
             }, commitDraft: false);
             if (selectedArea && selectedRegion is { } selected && !closed && !applicationExitPending)
                 handedOff = OpenRecordingWindow(initialRegion: new(selected.X, selected.Y, selected.Width, selected.Height),
-                    captureWorkflow: true, restoreEditorOnClose: editorWasVisible, recordingStartDelaySeconds: recordingStartDelaySeconds);
+                    captureWorkflow: true, restoreEditorOnClose: editorWasVisible);
         }
         finally
         {
@@ -503,19 +495,41 @@ public sealed partial class MainWindow
     }
 
     private void OnVideoReviewClicked(object sender, RoutedEventArgs args) { if (!busy) OpenRecordingWindow(); }
+
+    internal static void OpenTaskbarRecording(DesktopPreferencesStore store, DesktopPreferences settings,
+        CaptureRectangle area, int seconds)
+    {
+        var window = CreateRecordingWindow(settings, null, new(area.X, area.Y, area.Width, area.Height), true, seconds);
+        window.RecordingSaved += (_, savedPath) =>
+        {
+            // RecordingWindow reports history errors itself if no editor exists.
+            store.AddRecent(savedPath);
+            DesktopJumpList.AddRecent(savedPath);
+        };
+        window.Activate();
+    }
+
+    private static RecordingWindow CreateRecordingWindow(DesktopPreferences settings, string? path,
+        RecordingRegion? initialRegion, bool captureWorkflow, int seconds)
+    {
+        var window = new RecordingWindow(path, initialRegion, captureWorkflow, seconds);
+        window.ConfigureDefaults(settings.DefaultMicrophone, settings.DefaultSystemAudio, settings.RecordingFolder,
+            settings.DefaultMicrophoneDeviceId, settings.DefaultSystemAudioDeviceId, settings.AutoCopyRecordingChanges,
+            settings.AutoSaveOriginalRecordings, settings.AskSaveEditedRecordings,
+            hideTaskbars: settings.HideTaskbars, keepPrimaryTaskbarVisible: settings.KeepPrimaryTaskbarVisible);
+        allRecordingWindows.Add(window);
+        window.Closed += (_, _) => allRecordingWindows.Remove(window);
+        return window;
+    }
+
     private bool OpenRecordingWindow(string? path = null, RecordingRegion? initialRegion = null, bool captureWorkflow = false,
-        bool restoreEditorOnClose = false, int recordingStartDelaySeconds = RecordingWindow.DefaultStartDelaySeconds)
+        bool restoreEditorOnClose = false)
     {
         if (closed || applicationExitPending) return false;
         RecordingWindow window;
-        try { window = new RecordingWindow(path, initialRegion, captureWorkflow, recordingStartDelaySeconds); }
+        try { window = CreateRecordingWindow(preferences, path, initialRegion, captureWorkflow, RecordingWindow.DefaultStartDelaySeconds); }
         catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException) { ReportUnexpectedFailure(exception); return false; }
-        window.ConfigureDefaults(preferences.DefaultMicrophone, preferences.DefaultSystemAudio, preferences.RecordingFolder,
-            preferences.DefaultMicrophoneDeviceId, preferences.DefaultSystemAudioDeviceId, preferences.AutoCopyRecordingChanges,
-            preferences.AutoSaveOriginalRecordings, preferences.AskSaveEditedRecordings,
-            hideTaskbars: preferences.HideTaskbars, keepPrimaryTaskbarVisible: preferences.KeepPrimaryTaskbarVisible);
         recordingWindows.Add(window);
-        allRecordingWindows.Add(window);
         if (captureWorkflow) recordingCaptureWindow = window;
         else window.RecordingStateChanged += (_, active) =>
         {
@@ -525,7 +539,6 @@ public sealed partial class MainWindow
         window.RecordingSaved += (_, savedPath) => AddRecentSafely(savedPath);
         window.Closed += (_, _) =>
         {
-            allRecordingWindows.Remove(window);
             recordingWindows.Remove(window);
             if (recordingCaptureWindow == window)
             {

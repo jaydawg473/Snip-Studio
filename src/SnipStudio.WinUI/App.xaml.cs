@@ -30,7 +30,7 @@ public partial class App : Application
         }
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         // Initialize the original Snip Studio shell identity through the WinUI adapters.
         try
@@ -49,19 +49,27 @@ public partial class App : Application
                 _ = FinishTaskbarRefreshAsync(taskbarRefresh);
                 return;
             }
-            StartupDiagnostics.Stage("OnLaunched.MainWindow.constructor.begin");
-            var mainWindow = new MainWindow();
-            StartupDiagnostics.Stage("OnLaunched.MainWindow.constructor.completed");
-            mainWindow.Activate();
-            StartupDiagnostics.Stage("OnLaunched.MainWindow.Activate.completed");
+            if (DirectCapture.TryParse(arguments, out var action))
+            {
+                // The selection overlay owns its own message pump. Leave the
+                // desktop untouched until a snip is ready or needs an error UI.
+                StartupDiagnostics.Stage("OnLaunched.DirectCapture.begin");
+                var store = new DesktopPreferencesStore();
+                bool opened = await action.RunAsync(store.Load,
+                    request => CaptureCoordinator.CaptureAsync(request),
+                    request => CaptureCoordinator.SelectRecordingRegionAsync(request),
+                    capture => OpenEditor().OpenTaskbarCaptureAsync(capture),
+                    (settings, area, delay) => MainWindow.OpenTaskbarRecording(store, settings, area, delay),
+                    failure => OpenEditor().ReportUnexpectedFailure(failure));
+                startupCompleted = true;
+                if (!opened) Exit();
+                return;
+            }
+            var mainWindow = OpenEditor();
             startupCompleted = true;
             // File arguments are consumed only after native XAML activation.
             // The editor validates the file before replacing its current work.
-            if (DesktopJumpList.TryGetCaptureDelay(arguments, out int seconds))
-                _ = mainWindow.CaptureFromTaskbarAsync(seconds);
-            else if (DesktopJumpList.TryGetRecordingDelay(arguments, out int recordingDelay))
-                _ = mainWindow.BeginRecordingCaptureAsync(recordingDelay);
-            else if (arguments.Contains("--background", StringComparer.OrdinalIgnoreCase))
+            if (arguments.Contains("--background", StringComparer.OrdinalIgnoreCase))
                 mainWindow.TryStartInBackground();
             else if (arguments.Length > 1 && !arguments[1].StartsWith("-", StringComparison.Ordinal))
                 _ = mainWindow.OpenInitialPathAsync(arguments[1]);
@@ -71,6 +79,16 @@ public partial class App : Application
             StartupDiagnostics.Failure("OnLaunched.failed", exception);
             throw;
         }
+    }
+
+    private static MainWindow OpenEditor()
+    {
+        StartupDiagnostics.Stage("OnLaunched.MainWindow.constructor.begin");
+        var mainWindow = new MainWindow();
+        StartupDiagnostics.Stage("OnLaunched.MainWindow.constructor.completed");
+        mainWindow.Activate();
+        StartupDiagnostics.Stage("OnLaunched.MainWindow.Activate.completed");
+        return mainWindow;
     }
 
     private async Task DispatchTaskbarCloseRequestAsync()

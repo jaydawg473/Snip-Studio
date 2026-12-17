@@ -7,9 +7,6 @@ namespace SnipStudio.WinUI;
 
 public sealed partial class MainWindow
 {
-    internal Task CaptureFromTaskbarAsync(int delaySeconds) =>
-        CaptureAsync(selectedCaptureKind, scrolling: false, overrideDelaySeconds: delaySeconds);
-
     private void AttachDesktopShellCommands(DesktopIntegrationService integration)
     {
         integration.SettingsRequested += (_, _) => OpenSettingsWindow();
