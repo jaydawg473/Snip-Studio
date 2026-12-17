@@ -52,16 +52,39 @@ internal static class OcrInlineLinkRecovery
                 Math.Abs(first.Bounds.Left - second.Bounds.Left) > 3 ||
                 Math.Abs(first.Bounds.Right - second.Bounds.Right) > 3) continue;
 
+            var tail = right;
+            RectangleF status = RectangleF.Empty;
+            // A change summary beside a link can lose the distinction
+            // between zero and O. Require a read of the complete row,
+            // including the independently verified filename, before editing.
+            if (TryChangeSummary(source, right, out var statusDot, out var counts))
+            {
+                var row = Rectangle.FromLTRB(Math.Max(0, (int)a.Left - 5), crop.Top,
+                    Math.Min(source.Width, (int)Math.Ceiling(counts.Bounds.Right) + 3), crop.Bottom);
+                if (row.Width <= maximumDimension / 3 && row.Width <= 1024 &&
+                    !result.ProtectedGraphics.Any(box => box.IntersectsWith(row)))
+                {
+                    var full = await Read(row, 3).ConfigureAwait(false);
+                    string expected = left.Text + " " + second.Text + " " + counts.Text;
+                    if (full != null && full.Text.Replace(" ", "") == expected.Replace(" ", "") &&
+                        Math.Abs(full.Bounds.Left - a.Left) <= 3 && Math.Abs(full.Bounds.Right - counts.Bounds.Right) <= 3)
+                    {
+                        tail = counts;
+                        status = statusDot;
+                    }
+                }
+            }
             var joined = new TextLineRegion
             {
-                Text = left.Text + " " + second.Text + " " + right.Text,
-                Bounds = RectangleF.Union(RectangleF.Union(a, b), second.Bounds),
+                Text = left.Text + " " + second.Text + " " + tail.Text,
+                Bounds = RectangleF.Union(RectangleF.Union(a, tail.Bounds), second.Bounds),
                 ExcludedGraphicBounds = left.ExcludedGraphicBounds
             };
             joined.Words.AddRange(left.Words);
             joined.Words.AddRange(second.Words);
-            joined.Words.AddRange(right.Words);
+            joined.Words.AddRange(tail.Words);
             token.ThrowIfCancellationRequested();
+            if (!status.IsEmpty) result.ProtectedGraphics.Add(status);
             result.Lines[i] = joined;
             result.Lines.RemoveAt(i + 1);
             result.Text = string.Join(Environment.NewLine, result.Lines.Select(line => line.Text));
@@ -79,6 +102,49 @@ internal static class OcrInlineLinkRecovery
             }
         }
         return recovered;
+    }
+
+    private static bool TryChangeSummary(Bitmap source, TextLineRegion tail, out RectangleF status,
+        out TextLineRegion counts)
+    {
+        status = RectangleF.Empty;
+        counts = null;
+        if (tail.Words.Count is < 2 or > 3) return false;
+        var plus = tail.Words[0];
+        var minus = tail.Words[1];
+        if (plus.Text.Length is < 2 or > 8 || plus.Text[0] != '+' || !plus.Text.Skip(1).All(char.IsAsciiDigit) ||
+            minus.Text is not ("-O" or "-0") || tail.Text != string.Join(" ", tail.Words.Select(w => w.Text)))
+            return false;
+        if (tail.Words.Count == 3)
+        {
+            var marker = tail.Words[2];
+            if (marker.Text != "•" || marker.Bounds.Left - minus.Bounds.Right < 3 ||
+                marker.Bounds.Height > minus.Bounds.Height * .8f || !IsColorDot(source, marker.Bounds)) return false;
+            status = marker.Bounds;
+        }
+        counts = new TextLineRegion
+        {
+            Text = plus.Text + " -0",
+            Bounds = RectangleF.Union(plus.Bounds, minus.Bounds)
+        };
+        counts.Words.Add(plus);
+        counts.Words.Add(new TextWordRegion { Text = "-0", Bounds = minus.Bounds, Footprint = minus.Footprint });
+        return true;
+    }
+
+    private static bool IsColorDot(Bitmap source, RectangleF bounds)
+    {
+        var box = Rectangle.Round(bounds);
+        if (box.Width is < 3 or > 14 || Math.Abs(box.Width - box.Height) > 1 ||
+            !new Rectangle(Point.Empty, source.Size).Contains(box)) return false;
+        int colored = 0;
+        for (int y = box.Top; y < box.Bottom; y++)
+        for (int x = box.Left; x < box.Right; x++)
+        {
+            Color p = source.GetPixel(x, y);
+            if (Math.Max(p.R, Math.Max(p.G, p.B)) - Math.Min(p.R, Math.Min(p.G, p.B)) >= 60) colored++;
+        }
+        return colored >= box.Width * box.Height * .6;
     }
 
     private static bool Link(TextLineRegion line, Rectangle crop) =>

@@ -49,5 +49,45 @@ internal static partial class Program
             "Recover a confirmed filename in reading order with original word positions");
         Check(result.RawText == "Saved    now" && source.GetPixel(55, 30).ToArgb() == Color.Gray.ToArgb() &&
             await Run() == 0 && reads == 4, "Keep the source underline and original OCR intact without duplicates");
+
+        var suffix = new RectangleF(188, 17, 14, 11);
+        var dot = new RectangleF(208, 19, 6, 6);
+        using (var g = Graphics.FromImage(source)) g.FillEllipse(Brushes.DodgerBlue, dot);
+        async Task<TextRecognitionResult> Summary(bool corroborated)
+        {
+            var row = new TextRecognitionResult { Available = true };
+            row.Lines.Add(InterruptedLine("Saved", a, ("Saved", a)));
+            row.Lines.Add(InterruptedLine("+1 -O •", RectangleF.Union(b, dot),
+                ("+1", new RectangleF(168, 17, 13, 11)), ("-O", suffix), ("•", dot)));
+            await OcrInlineLinkRecovery.RecoverAsync(source, row, 4096, (image, crop, token) =>
+            {
+                if (crop.Left > 40) return Read(image, crop, token);
+                var full = new TextRecognitionResult { Available = true };
+                full.Lines.Add(InterruptedLine("Saved release-notes.md +1-" + (corroborated ? "0" : "O"),
+                    RectangleF.Union(a, suffix)));
+                return Task.FromResult(full);
+            }, CancellationToken.None);
+            return row;
+        }
+        var uncertain = await Summary(false);
+        Check(uncertain.Text.EndsWith("+1 -O •") && uncertain.ProtectedGraphics.Count == 0,
+            "Do not guess a number if a full-row read disagrees");
+        var confirmed = await Summary(true);
+        Check(confirmed.Text == "Saved release-notes.md +1 -0" && confirmed.ProtectedGraphics.Single() == dot &&
+            confirmed.Lines.Single().Words.Last().Bounds == suffix, "Confirm numeric counters and preserve the status dot");
+
+        var original = new TextRecognitionResult { Available = true };
+        var native = new TextRecognitionResult { Available = true };
+        var word = new RectangleF(20, 4, 18, 10);
+        var frame = new RectangleF(20, 4, 105, 10);
+        original.Lines.Add(InterruptedLine("Yes we can", frame, ("Yes", word),
+            ("we", new RectangleF(43, 4, 12, 10)), ("can", new RectangleF(61, 4, 16, 10))));
+        native.Lines.Add(InterruptedLine("Yes, we can", frame, ("Yes,", word)));
+        int Recover() => OcrPunctuationRecovery.RecoverCommas(source, original, native, CancellationToken.None);
+        Check(Recover() == 0, "An alternate comma without visible ink cannot change the source word");
+        source.SetPixel(35, 13, Color.Gray);
+        source.SetPixel(36, 11, Color.Gray);
+        Check(Recover() == 1 && original.Text == "Yes, we can" && original.Lines[0].Words[0].Text == "Yes," &&
+            Recover() == 0, "Keep a pixel-supported comma in both selection and line text exactly once");
     }
 }

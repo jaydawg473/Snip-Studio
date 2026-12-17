@@ -167,6 +167,9 @@ namespace SnipStudio
                             RecognizedTextRegions.Refine(native, snapshot);
                             KeepProtectedGraphics(recognition, native);
                             recoveredLines += RecognizedTextRecovery.MergeMissing(recognition, native, sourceBounds, budget.Token);
+#if NET10_0_OR_GREATER
+                            recoveredLines += OcrPunctuationRecovery.RecoverCommas(snapshot, recognition, native, budget.Token);
+#endif
                         }
                         // Repeated proven icons can make Windows omit an entire
                         // neighboring row even on a large capture. Repeat a
