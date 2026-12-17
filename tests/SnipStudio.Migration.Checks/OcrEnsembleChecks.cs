@@ -6,6 +6,13 @@ internal static partial class Program
 {
     private static void CheckOcrEnsemble()
     {
+        Check(Engine.CanRecheckSpan("fr ag ment", "fragment") &&
+            Engine.CanRecheckSpan("Class.lndex.xml", "Class.Index.xml") &&
+            Engine.CanRecheckSpan("Code 1S", "Code 15") &&
+            !Engine.CanRecheckSpan("Code 15", "Code 1S") &&
+            !Engine.CanRecheckSpan("Code 15", "Code 16") &&
+            !Engine.CanRecheckSpan("Code 15", "Code 015"),
+            "Retry word fragmentation and letter ambiguity without overwriting known digits");
         var size = new Size(2048, 1000);
         var gray = new byte[size.Width * size.Height];
         Array.Fill(gray, (byte)23);

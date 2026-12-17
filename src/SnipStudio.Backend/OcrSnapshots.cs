@@ -163,7 +163,8 @@ public sealed class OcrSnapshot
         {
             // Only reorder recurring, fully aligned data rows. Preserve the
             // provider's reading order for prose columns and wrapped cells.
-            if (result.DetectedGrid != null || !TryOrderDataRows(lines, order)) return lines;
+            if (result.DetectedGrid != null ||
+                (!TryOrderDataRows(lines, order) && !IsFragmentedFlow(lines, order))) return lines;
             return order.Select(index => lines[index]);
         }
         for (int start = 0; start < order.Length;)
@@ -171,11 +172,36 @@ public sealed class OcrSnapshot
             RectangleF anchor = lines[order[start]].Bounds;
             int end = start + 1;
             while (end < order.Length && SameTextRow(anchor, lines[order[end]].Bounds)) end++;
-            // Split OCR runs in one row keep their provider order.
-            Array.Sort(order, start, end - start);
+            Array.Sort(order, start, end - start, Comparer<int>.Create((a, b) =>
+                lines[a].Bounds.Left.CompareTo(lines[b].Bounds.Left)));
             start = end;
         }
         return order.Select(index => lines[index]);
+    }
+
+    private static bool IsFragmentedFlow(List<NativeLine> lines, int[] order)
+    {
+        // Short, staggered fragments separated by ordinary word spaces can
+        // be returned as columns. A wide gutter is evidence against joining.
+        int groups = 0;
+        for (int start = 0; start < order.Length;)
+        {
+            var anchor = lines[order[start]].Bounds;
+            int end = start + 1;
+            while (end < order.Length && SameTextRow(anchor, lines[order[end]].Bounds)) end++;
+            Array.Sort(order, start, end - start, Comparer<int>.Create((a, b) =>
+                lines[a].Bounds.Left.CompareTo(lines[b].Bounds.Left)));
+            for (int i = start + 1; i < end; i++)
+            {
+                var prior = lines[order[i - 1]].Bounds;
+                var next = lines[order[i]].Bounds;
+                if (next.Left < prior.Right - 1 || next.Left - prior.Right > Math.Max(prior.Height, next.Height) * 1.6)
+                    return false;
+            }
+            if (end - start > 1) groups++;
+            start = end;
+        }
+        return groups >= 2;
     }
 
     private static bool TryOrderDataRows(List<NativeLine> lines, int[] order)

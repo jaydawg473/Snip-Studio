@@ -64,7 +64,8 @@ internal static partial class OfflineOcrEngine
         }
         if (missing.Count == 0 && independent.Count == 0) return;
 
-        var targets = missing.Concat(FindDisagreements(primary, independent, token)
+        var differences = FindSpanDifferences(primary, independent, size, token).ToArray();
+        var targets = missing.Concat(differences.Select(d => d.Area)).Concat(FindDisagreements(primary, independent, token)
             .Select(box => Rectangle.FromLTRB((int)Math.Floor(box.Left), (int)Math.Floor(box.Top),
                 (int)Math.Ceiling(box.Right), (int)Math.Ceiling(box.Bottom))))
             .Distinct().Take(RetryLimit).ToArray();
@@ -102,7 +103,8 @@ internal static partial class OfflineOcrEngine
             }
         }
 
-        int changes = ReconcileWords(primary, independent, retries, token);
+        int changes = ReconcileSpans(differences.ToList(), retries);
+        changes += ReconcileWords(primary, independent, retries, token);
         foreach (var area in missing.Take(RetryLimit))
             if (InsertVerifiedRegion(primary, area, independent, retries)) changes++;
         if (changes > 0) RecordRecovery(primary, new Response("regions", null, independent.ToArray()));
@@ -278,7 +280,7 @@ internal static partial class OfflineOcrEngine
                 l.Words.Any(w => w.Bounds.IntersectsWith(gap)))) return false;
         bool Aligned(Row r) => Covers(r.Bounds.ToRectangle(), gap) && Covers(gap, r.Bounds.ToRectangle()) &&
             CreateLine(r, Rectangle.Inflate(gap, 2, 2)) != null;
-        var votes = retries.Where(Aligned).Distinct(ReferenceEqualityComparer.Instance).OfType<Row>().ToArray();
+        var votes = retries.Where(Aligned).Distinct<Row>(ReferenceEqualityComparer.Instance).ToArray();
         if (votes.Length < 2) return false;
         var winner = votes.GroupBy(r => r.Text, StringComparer.Ordinal).OrderByDescending(g => g.Count()).First();
         if (winner.Count() < 2 || winner.Key.Length > 200 || winner.Key.Any(char.IsControl) ||
