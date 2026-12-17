@@ -326,7 +326,8 @@ public sealed partial class MainWindow
                 SetStatus("Finish or cancel the open action in the other Snip Studio window before capturing.");
                 return false;
             }
-            bool newWindow = session.HasImage && (preserveOpenSnip || preferences.CaptureInNewWindow);
+            bool editorWasVisible = AppWindow.IsVisible;
+            bool newWindow = session.HasImage && (!editorWasVisible || preserveOpenSnip || preferences.CaptureInNewWindow);
             if (!newWindow && !await ConfirmReplaceAsync()) return false;
             List<nint> hiddenWindows = CaptureTransientWindowHandles();
             if (!includeOpenSnips)
@@ -334,7 +335,8 @@ public sealed partial class MainWindow
                     if (editor != this && !editor.closed) hiddenWindows.Add(editor.WindowHandle);
             var request = DirectCapture.CreateRequest(preferences, kind, ScreenshotDelaySeconds,
                 WindowHandle, includeOpenSnips, hiddenWindows);
-            CapturedImage? capture;
+            CapturedImage? capture = null;
+            bool failed = false;
             try
             {
                 if (scrolling)
@@ -344,7 +346,16 @@ public sealed partial class MainWindow
                             ? ScrollingReviewAppearance.Dark : ScrollingReviewAppearance.Light);
                 else capture = await CaptureCoordinator.CaptureAsync(request, ActionToken);
             }
-            finally { if (!closed) { AppWindow.Show(); Activate(); } }
+            catch (OperationCanceledException) { throw; }
+            catch { failed = true; throw; }
+            finally
+            {
+                if (!closed && DirectCapture.RevealAfterCapture(editorWasVisible, capture != null, newWindow, failed))
+                {
+                    AppWindow.Show();
+                    Activate();
+                }
+            }
             if (capture is null) { SetStatus("Capture canceled. Your previous snip is kept."); return false; }
             return await CompleteCaptureAsync(capture, newWindow, scrolling);
         }, commitDraft: false);
@@ -470,7 +481,7 @@ public sealed partial class MainWindow
         finally
         {
             selectingRecordingCapture = false;
-            if (!handedOff && editorWasVisible) RestoreEditorAfterRecording();
+            if (!handedOff && (editorWasVisible || (!closed && ErrorNotice.IsOpen))) RestoreEditorAfterRecording();
         }
     }
 

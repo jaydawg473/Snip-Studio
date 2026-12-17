@@ -294,6 +294,10 @@ public sealed class DesktopIntegrationService : IDisposable
         return DefSubclassProc(window, message, wParam, lParam);
     }
 
+    // Only explicit Open and commands whose UI lives in the editor need
+    // to restore it. In particular, capture must see the undisturbed desktop.
+    internal static bool TrayCommandNeedsEditor(uint command) => command is 1 or 5 or 7;
+
     private void ShowTrayMenu()
     {
         nint menu = CreatePopupMenu();
@@ -312,13 +316,14 @@ public sealed class DesktopIntegrationService : IDisposable
             if (!GetCursorPos(out NativePoint point)) return;
             SetForegroundWindow(hwnd);
             uint selected = TrackPopupMenu(menu, 0x0100 | 0x0002, point.X, point.Y, 0, hwnd, 0); // RETURNCMD | RIGHTBUTTON
-            if (selected == 1) { RestoreWindow(); Raise(RestoreRequested); }
-            else if (selected == 2) { RestoreWindow(); Raise(CaptureRequested); }
+            if (TrayCommandNeedsEditor(selected)) RestoreWindow();
+            if (selected == 1) Raise(RestoreRequested);
+            else if (selected == 2) Raise(CaptureRequested);
             else if (selected == 3) Raise(ExitRequested);
-            else if (selected == 4) { RestoreWindow(); Raise(SettingsRequested); }
-            else if (selected == 5) { RestoreWindow(); Raise(UpdatesRequested); }
-            else if (selected == 6) { RestoreWindow(); Raise(KeyboardSettingsRequested); }
-            else if (selected == 7) { RestoreWindow(); Raise(RetryPrintScreenRequested); }
+            else if (selected == 4) Raise(SettingsRequested);
+            else if (selected == 5) Raise(UpdatesRequested);
+            else if (selected == 6) Raise(KeyboardSettingsRequested);
+            else if (selected == 7) Raise(RetryPrintScreenRequested);
             PostMessageW(hwnd, 0, 0, 0); // documented foreground-menu dismissal handshake
         }
         finally { DestroyMenu(menu); }

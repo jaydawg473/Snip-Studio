@@ -79,6 +79,11 @@ internal readonly record struct DirectCapture(bool Recording, int Seconds)
         KeepPrimaryTaskbarVisible = preferences.KeepPrimaryTaskbarVisible
     };
 
+    // A background listener should stay out of the way on Escape and
+    // when another window receives the snip. Always surface a failure.
+    internal static bool RevealAfterCapture(bool wasVisible, bool captured, bool newWindow, bool failed) =>
+        wasVisible || failed || (captured && !newWindow);
+
     // Only a standalone, unused setup bar participates in group discard.
     // Never close a live session or a review just because it has no editor.
     internal static bool CanDiscardSetup(bool fromTaskbar, bool canCloseWithoutPrompt, bool started, bool hasVideo) =>

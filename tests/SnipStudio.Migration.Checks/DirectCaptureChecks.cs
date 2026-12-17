@@ -5,6 +5,15 @@ internal static partial class Program
 {
     private static async Task CheckDirectCaptureAsync()
     {
+        Check(Enumerable.Range(0, 8).Where(id => DesktopIntegrationService.TrayCommandNeedsEditor((uint)id))
+            .SequenceEqual(new[] { 1, 5, 7 }),
+            "Only Open, the in-editor update dialog and Print Screen status need a visible editor");
+        Check(!DirectCapture.RevealAfterCapture(false, false, false, false) &&
+            !DirectCapture.RevealAfterCapture(false, true, true, false) &&
+            DirectCapture.RevealAfterCapture(false, true, false, false) &&
+            DirectCapture.RevealAfterCapture(true, false, false, false) &&
+            DirectCapture.RevealAfterCapture(false, false, false, true),
+            "Keep a hidden listener hidden after cancel or a separate handoff, but show the result or error");
         var settings = new DesktopPreferences
         {
             LastScreenshotCaptureKind = CaptureKind.Freeform, CaptureDelaySeconds = 10,

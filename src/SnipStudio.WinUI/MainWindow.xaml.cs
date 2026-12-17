@@ -529,6 +529,13 @@ public sealed partial class MainWindow : Window
     internal void ReportUnexpectedFailure(Exception exception)
     {
         if (closed) return;
+        // Tray actions run without activating this window on success. Bring
+        // the error and recovery instructions into view if an action fails.
+        if (!applicationExitPending && !AppWindow.IsVisible && !selectingRecordingCapture)
+        {
+            AppWindow.Show();
+            Activate();
+        }
         Viewport.CancelGesture();
         if (session.HasImage && !PreviewIsCurrent) Viewport.ShowUnavailable();
         ErrorNotice.Title = session.HasImage && !PreviewIsCurrent ? "Preview unavailable" : "The action could not finish";
