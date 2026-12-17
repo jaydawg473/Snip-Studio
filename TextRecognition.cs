@@ -926,7 +926,14 @@ namespace SnipStudio
                 negative[i + 2] ^= 255;
             }
             if (!PrepareDarkText(negative, size, token)) return false;
-            System.Buffer.BlockCopy(negative, 0, pixels, 0, pixels.Length);
+            // Antialiasing on a pale surface can leave one-pixel strokes
+            // substantially thinner than their light-on-dark counterparts.
+            // Boost partial coverage, leaving both black and white fixed.
+            var coverage = new byte[256];
+            for (int level = 0; level < coverage.Length; level++)
+                coverage[level] = (byte)Math.Round(255 * (1 - Math.Pow(1 - level / 255d, .7)));
+            for (int i = 0; i < pixels.Length; i += 4)
+                pixels[i] = pixels[i + 1] = pixels[i + 2] = coverage[negative[i]];
             return true;
         }
 

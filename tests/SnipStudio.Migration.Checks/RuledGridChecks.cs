@@ -7,6 +7,7 @@ internal static partial class Program
 {
     private static async Task CheckRuledGridRecoveryAsync()
     {
+        CheckGridTextRepairs();
         const int padding = 10;
         const int rowHeight = 27;
         const int maxDimension = 4096;
@@ -137,6 +138,48 @@ internal static partial class Program
         {
             var line = new TextLineRegion { Text = value, Bounds = bounds };
             line.Words.Add(new TextWordRegion { Text = value, Bounds = bounds });
+            return line;
+        }
+    }
+
+    private static void CheckGridTextRepairs()
+    {
+        var cell = new Rectangle(0, 0, 160, 24);
+        var original = Words("Test 30 45V 3X4X5", 4, 10);
+        var second = Words("Test 30-45V 3 x 4 x 5", 4, 10);
+        var third = Words("Test 30-45V 3X4X5", 4, 10);
+        var result = OcrGridRecovery.ConfirmWords(original, second, third, cell, cell);
+        Check(result?.Text == "Test 30-45V 3 X 4 X 5" && result.Words.Count == 7,
+            "Agreed hyphenated ranges retain all digits and measured gaps split dimensions without changing case");
+        Check(OcrGridRecovery.ConfirmWords(original, third, Words("Test 30-48V 3X4X5", 4, 10),
+            cell, cell) == null, "Conflicting range reads cannot replace the source");
+
+        var grid = new OcrGridRecovery.Grid([-1, 160], [-1, 23, 47, 71]);
+        var labels = new List<TextLineRegion> { Words("Open display", 8, 12), Words("Open display", 32, 12),
+            Words("Ooen displav", 56, 9) };
+        var pixels = Enumerable.Repeat((byte)255, 160 * 72 * 4).ToArray();
+        foreach (int top in new[] { 8, 32, 56 })
+            for (int x = 3; x < 66; x++) Array.Clear(pixels, (160 * top + x) * 4, 3);
+        int different = (160 * 58 + 12) * 4;
+        pixels[different + 1] = 0;
+        Check(OcrGridRecovery.CheckClippedLabels(labels, grid, pixels, new Size(160, 72), default) == 0,
+            "A single visibly different stroke prevents borrowing descenders from a repeated label");
+        pixels[different + 1] = 255;
+        Check(OcrGridRecovery.CheckClippedLabels(labels, grid, pixels, new Size(160, 72), default) == 1 &&
+            labels[2].Text == "Open display" && labels[2].Words[1].Text == "display" && labels[2].Bounds.Height == 9,
+            "Two matching visible rasters corroborate clipped descenders, retaining the cropped word geometry");
+
+        static TextLineRegion Words(string text, int top, int height)
+        {
+            int left = 2;
+            var line = new TextLineRegion { Text = text };
+            foreach (string part in text.Split(' '))
+            {
+                var box = new Rectangle(left, top, part.Length * 6, height);
+                line.Words.Add(new TextWordRegion { Text = part, Bounds = box });
+                left += box.Width + (part.Length == 1 ? 1 : part == "30-45V" ? 2 : 5);
+            }
+            line.Bounds = line.Words.Select(w => w.Bounds).Aggregate(RectangleF.Union);
             return line;
         }
     }

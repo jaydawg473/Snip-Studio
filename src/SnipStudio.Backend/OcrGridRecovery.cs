@@ -123,6 +123,7 @@ internal static class OcrGridRecovery
         if (conflicts.Count >= 2)
             recovered += await ConfirmConflictsAsync(source, pixels, conflicts, planned, primary,
                 maximumDimension, read, token).ConfigureAwait(false);
+        recovered += CheckClippedLabels(planned, grid, pixels, source.Size, token);
         token.ThrowIfCancellationRequested();
         primary.DetectedGrid = grid;
         if (recovered == 0) return 0;
@@ -132,6 +133,74 @@ internal static class OcrGridRecovery
             .ThenBy(line => line.Bounds.Top).ThenBy(line => line.Bounds.Left));
         primary.Text = string.Join(Environment.NewLine, primary.Lines.Select(line => line.Text));
         return recovered;
+    }
+
+    // An image can end at the baseline, cutting off every descender.
+    // Use complete glyphs from this image only when the entire visible
+    // raster agrees, including the spaces. Never extrapolate a number or ID.
+    internal static int CheckClippedLabels(List<TextLineRegion> lines, Grid grid, byte[] pixels,
+        Size size, CancellationToken token)
+    {
+        int count = 0;
+        if (grid.Y[^1] != size.Height) return 0;
+        foreach (var line in lines.Where(item => item.Bounds.Bottom >= size.Height - 7).ToArray())
+        {
+            token.ThrowIfCancellationRequested();
+            var (column, row) = grid.Locate(line.Bounds);
+            if (column < 0 || row != grid.Y.Length - 2 || line.Text.Length is < 9 or > 64 ||
+                !line.ExcludedGraphicBounds.IsEmpty || line.Words.Count < 2 ||
+                line.Text.Any(ch => !char.IsLetter(ch) && ch is not (' ' or '-' or ':')) ||
+                line.Bounds.Width is < 45 or > 380 || line.Bounds.Height is < 7 or > 20 ||
+                string.Join(" ", line.Words.Select(w => w.Text)) != line.Text) continue;
+            var cell = grid.Cell(column, row);
+            var area = Rectangle.Round(line.Bounds);
+            area.Inflate(1, 0);
+            if (!cell.Contains(area)) continue;
+            string match = null;
+            var votes = new HashSet<int>();
+            foreach (var other in lines)
+            {
+                var (x, y) = grid.Locate(other.Bounds);
+                if (x != column || y < 0 || y >= row || other.Text.Length != line.Text.Length ||
+                    other.Bounds.Height < line.Bounds.Height + 2 ||
+                    Math.Abs(other.Bounds.Left - line.Bounds.Left) > 1 ||
+                    Math.Abs(other.Bounds.Right - line.Bounds.Right) > 1 ||
+                    Math.Abs(other.Bounds.Top - grid.Y[y] - (line.Bounds.Top - grid.Y[row])) > 1 ||
+                    !other.ExcludedGraphicBounds.IsEmpty) continue;
+                int dy = grid.Y[y] - grid.Y[row];
+                if (area.Top + dy < 0 || !MatchesRaster(area, dy)) continue;
+                if (match != null && match != other.Text) { votes.Clear(); break; }
+                match = other.Text;
+                votes.Add(y);
+            }
+            if (votes.Count < 2 || match == line.Text ||
+                !line.Text.Zip(match, (a,b) => a == b || (a,b) is ('o','p') or ('a','q') or ('v','y')).All(ok => ok))
+                continue;
+            var corrected = new TextLineRegion { Text = match, Bounds = line.Bounds, RecognitionClipBounds = cell };
+            int offset = 0;
+            foreach (var word in line.Words)
+            {
+                corrected.Words.Add(new TextWordRegion { Text = match.Substring(offset, word.Text.Length),
+                    Bounds = word.Bounds, Footprint = word.Footprint });
+                offset += word.Text.Length + 1;
+            }
+            lines[lines.IndexOf(line)] = corrected;
+            count++;
+        }
+        return count;
+
+        bool MatchesRaster(Rectangle area, int dy)
+        {
+            int ink = 0;
+            for (int y = area.Top; y < area.Bottom; y++)
+            for (int x = area.Left; x < area.Right; x++)
+            {
+                int a = Gray(pixels, size.Width, x, y), b = Gray(pixels, size.Width, x, y + dy);
+                if (Math.Abs(a - b) > 12) return false;
+                if (a < 150) ink++;
+            }
+            return ink >= 32;
+        }
     }
 
     private static bool SameRun(RectangleF original, RectangleF alternative)
@@ -279,19 +348,64 @@ internal static class OcrGridRecovery
 
     // Reads can disagree elsewhere in a sentence. Preserve the original
     // punctuation, whitespace and geometry outside the corroborated words.
-    private static TextLineRegion ConfirmWords(TextLineRegion old, TextLineRegion second, TextLineRegion third,
+    internal static TextLineRegion ConfirmWords(TextLineRegion old, TextLineRegion second, TextLineRegion third,
         Rectangle slot, Rectangle cell)
     {
         if (old.Words.Count is < 2 or > 64 || !((RectangleF)cell).Contains(old.Bounds)) return null;
         var result = new TextLineRegion { Bounds = old.Bounds, RecognitionClipBounds = cell };
         var text = new System.Text.StringBuilder();
         int cursor = 0;
-        foreach (var word in old.Words)
+        for (int i = 0; i < old.Words.Count; i++)
         {
+            var word = old.Words[i];
             int start = old.Text.IndexOf(word.Text, cursor, StringComparison.Ordinal);
             if (start < 0) return null;
             text.Append(old.Text, cursor, start - cursor);
             cursor = start + word.Text.Length;
+            if (i + 1 < old.Words.Count && word.Text.Any(char.IsDigit))
+            {
+                var right = old.Words[i + 1];
+                var joined = RectangleF.Union(word.Bounds, right.Bounds);
+                string compound = word.Text + "-" + right.Text;
+                var shifted = joined;
+                shifted.Offset(slot.X - cell.X, slot.Y - cell.Y);
+                if (right.Bounds.Left - word.Bounds.Right is >= 0 and <= 9 &&
+                    old.Text.AsSpan(cursor).StartsWith(" " + right.Text, StringComparison.Ordinal) &&
+                    second.Words.Any(w => w.Text == compound && SameRun(joined, w.Bounds) &&
+                        Math.Abs(joined.Right - w.Bounds.Right) <= 3) &&
+                    third.Words.Any(w => w.Text == compound && SameRun(shifted, w.Bounds) &&
+                        Math.Abs(shifted.Right - w.Bounds.Right) <= 3))
+                {
+                    result.Words.Add(new TextWordRegion { Text = compound, Bounds = joined });
+                    text.Append(compound);
+                    cursor += 1 + right.Text.Length;
+                    i++;
+                    continue;
+                }
+            }
+            // Preserve the original case and digits. Restore spaces only
+            // where separate boxes account for a complete dimension string.
+            if (word.Text.Length >= 5 && word.Text.Count(c => c is 'x' or 'X' or '×') >= 2 &&
+                word.Text.All(c => char.IsDigit(c) || c is 'x' or 'X' or '×' or '.' or ','))
+            {
+                var parts = second.Words.Where(w => word.Bounds.Contains(w.Bounds.Left + w.Bounds.Width / 2,
+                    w.Bounds.Top + w.Bounds.Height / 2)).OrderBy(w => w.Bounds.Left).ToArray();
+                if (parts.Length >= 5 && string.Equals(string.Concat(parts.Select(w => w.Text)), word.Text,
+                        StringComparison.OrdinalIgnoreCase) &&
+                    parts.Zip(parts.Skip(1), (a,b) => b.Bounds.Left - a.Bounds.Right).All(gap => gap >= 1))
+                {
+                    int at = 0;
+                    foreach (var part in parts)
+                    {
+                        string value = word.Text.Substring(at, part.Text.Length);
+                        if (at > 0) text.Append(' ');
+                        text.Append(value);
+                        result.Words.Add(new TextWordRegion { Text = value, Bounds = part.Bounds });
+                        at += value.Length;
+                    }
+                    continue;
+                }
+            }
             var next = second.Words.FirstOrDefault(other => other.Text != word.Text &&
                 other.Text.Length >= 3 && SameRun(word.Bounds, other.Bounds) &&
                 Math.Abs(word.Bounds.Right - other.Bounds.Right) <= 3);
