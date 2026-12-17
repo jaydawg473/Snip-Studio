@@ -71,6 +71,7 @@ internal static partial class OfflineOcrEngine
                             await ReviewGridCellsAsync(primary, snapshot.Size, gray, root, host, budget.Token)
                                 .ConfigureAwait(false);
                         Response? response = null;
+                        byte[] panelCopy = gray;
                         if (sparse is not null)
                         {
                             await RecoverSparseBatchesAsync(primary, sparse, snapshot.Size,
@@ -79,21 +80,25 @@ internal static partial class OfflineOcrEngine
                         }
                         else
                         {
-                            response = await ReadLocalAsync(snapshot.Size, gray, root, host, null, null,
+                            panelCopy = SmallLabelPolarity(snapshot.Size, gray);
+                            response = await ReadLocalAsync(snapshot.Size, panelCopy, root, host, null, null,
                                 budget.Token).ConfigureAwait(false);
                         }
                         token.ThrowIfCancellationRequested();
                         if (response is not null)
                         {
                             int previousPasses = primary.RecoveryPasses;
-                            Merge(primary, response, snapshot.Size, gray);
-                            if (TerminalOcrRecovery.Apply(primary, response, gray, snapshot.Size, token))
+                            Merge(primary, response, snapshot.Size, gray, caseOnly: panelCopy != gray);
+                            if (panelCopy == gray && TerminalOcrRecovery.Apply(primary, response, gray, snapshot.Size, token))
                             {
                                 if (primary.RecoveryPasses == previousPasses) RecordRecovery(primary, response);
                                 else primary.Text = string.Join(Environment.NewLine, primary.Lines.Select(line => line.Text));
                             }
-                            await TerminalOcrRecovery.ReviewSwitchesAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
-                            await TerminalOcrRecovery.ReviewClippedSideLabelAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
+                            if (panelCopy == gray)
+                            {
+                                await TerminalOcrRecovery.ReviewSwitchesAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
+                                await TerminalOcrRecovery.ReviewClippedSideLabelAsync(primary, response, snapshot, budget.Token).ConfigureAwait(false);
+                            }
                         }
                         if (sparse is null && response?.Kind != "dark" &&
                             !await TryRecoverFragmentedRowsAsync(primary, snapshot.Size, gray, root, host,
@@ -282,7 +287,26 @@ internal static partial class OfflineOcrEngine
         return gray;
     }
 
-    internal static void Merge(NativeResult primary, Response response, Size size, ReadOnlySpan<byte> gray = default)
+    // The offline panel reader handles faint ink on solid dark panels.
+    // Give it the inverse of a pale label, without changing source colors
+    // used by selection, conversion or the original Windows read.
+    internal static byte[] SmallLabelPolarity(Size size, byte[] gray)
+    {
+        if (size.Width > 512 || size.Height > 128 || gray.Length == 0 ||
+            gray.Length != size.Width * size.Height || gray[0] < 200) return gray;
+        int paper = gray[0], darkest = paper, uniform = 0;
+        foreach (byte shade in gray)
+        {
+            if (shade > paper + 4 || shade < paper - 140) return gray;
+            if (shade >= paper - 3) uniform++;
+            darkest = Math.Min(darkest, shade);
+        }
+        if (uniform < gray.Length * .9 || darkest > paper - 12) return gray;
+        return Array.ConvertAll(gray, shade => (byte)(255 - shade));
+    }
+
+    internal static void Merge(NativeResult primary, Response response, Size size, ReadOnlySpan<byte> gray = default,
+        bool caseOnly = false)
     {
         if (response.Kind is not ("light" or "dark") || response.Rows is not { Length: > 0 and <= 64 })
             return;
@@ -312,6 +336,8 @@ internal static partial class OfflineOcrEngine
                         RectangleF.Union(line.ExcludedGraphicBounds, prior.ExcludedGraphicBounds);
             }
             if (protectedOverlap) continue;
+            if (caseOnly && (matches.Count != 1 || !string.Equals(primary.Lines[matches[0]].Text,
+                line.Text, StringComparison.OrdinalIgnoreCase))) continue;
             if (matches.Count == 1)
             {
                 NativeLine prior = primary.Lines[matches[0]];

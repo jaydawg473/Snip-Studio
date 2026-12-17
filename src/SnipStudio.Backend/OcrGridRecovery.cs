@@ -293,7 +293,7 @@ internal static class OcrGridRecovery
             if (!full || third.Text != candidate.Text || !KeepsSeparators(old.Text, candidate.Text) ||
                 !PreservesNumbers(old.Text, candidate.Text))
             {
-                if (ConfirmWords(old, candidate, third, slots[i], cell) is { } reviewed)
+                if (ConfirmWords(old, candidate, third, slots[i], cell, pixels, source.Width) is { } reviewed)
                 {
                     planned[index] = reviewed;
                     changes++;
@@ -346,10 +346,48 @@ internal static class OcrGridRecovery
         return true;
     }
 
+    // Small runs of identical asterisks often appear as a quote plus a
+    // single star. Require two reads of the suffix and measure the actual
+    // repeated strokes in the space between the original words.
+    internal static string ReadMarker(byte[] pixels, int width, Rectangle gap, string token)
+    {
+        if (gap.Width is < 9 or > 90 || gap.Height is < 7 or > 28 ||
+            gap.Left < 0 || gap.Top < 0 || gap.Right > width || (long)gap.Bottom * width * 4 > pixels.Length)
+            return null;
+        string suffix = token.TrimStart('"', '\'', '*');
+        if (!token.Contains('*') || suffix.Length is < 1 or > 8 || !suffix.All(char.IsLetter)) return null;
+        int paper = Gray(pixels, width, gap.Left, gap.Top);
+        if (paper < 180) return null;
+        int[] strokes = new int[gap.Width];
+        for (int x = 0; x < gap.Width; x++)
+        for (int y = 0; y < gap.Height; y++)
+            if (Gray(pixels, width, gap.Left + x, gap.Top + y) < paper - 70) strokes[x] |= 1 << y;
+        int left = Array.FindIndex(strokes, ink => ink != 0);
+        if (left < 0) return null;
+        int end = Array.IndexOf(strokes, 0, left);
+        if (end < 0 || !strokes.Skip(end).Any(bits => System.Numerics.BitOperations.PopCount((uint)bits) >= gap.Height / 2))
+            return null;
+        int length = end - left;
+        for (int pitch = 3; pitch <= 9; pitch++)
+        {
+            if (length % pitch != 0 || length / pitch is < 2 or > 8) continue;
+            var glyph = strokes.AsSpan(left, pitch);
+            if (glyph[0] == glyph[pitch / 2] || glyph[0] == 0 || glyph[0] != glyph[^1]) continue;
+            int union = 0, cross = -1;
+            foreach (int bits in glyph) { union |= bits; cross &= bits; }
+            if (cross == 0 || union >= (1 << (gap.Height * 2 / 3)) ||
+                System.Numerics.BitOperations.PopCount((uint)union) < 3) continue;
+            int at = left + pitch;
+            while (at < end && glyph.SequenceEqual(strokes.AsSpan(at, pitch))) at += pitch;
+            if (at == end) return new string('*', length / pitch) + suffix;
+        }
+        return null;
+    }
+
     // Reads can disagree elsewhere in a sentence. Preserve the original
     // punctuation, whitespace and geometry outside the corroborated words.
     internal static TextLineRegion ConfirmWords(TextLineRegion old, TextLineRegion second, TextLineRegion third,
-        Rectangle slot, Rectangle cell)
+        Rectangle slot, Rectangle cell, byte[] pixels = null, int width = 0)
     {
         if (old.Words.Count is < 2 or > 64 || !((RectangleF)cell).Contains(old.Bounds)) return null;
         var result = new TextLineRegion { Bounds = old.Bounds, RecognitionClipBounds = cell };
@@ -362,6 +400,21 @@ internal static class OcrGridRecovery
             if (start < 0) return null;
             text.Append(old.Text, cursor, start - cursor);
             cursor = start + word.Text.Length;
+            if (pixels != null && i > 0 && start > 0 && old.Text[start - 1] == ' ' &&
+                word.Bounds.Left - old.Words[i - 1].Bounds.Right >= 9)
+            {
+                var gap = Rectangle.FromLTRB((int)Math.Ceiling(old.Words[i - 1].Bounds.Right),
+                    (int)Math.Floor(old.Bounds.Top), (int)Math.Floor(word.Bounds.Left), (int)Math.Ceiling(old.Bounds.Bottom));
+                var marker = second.Words.FirstOrDefault(w => w.Text.Contains('*') &&
+                    gap.Contains((int)(w.Bounds.Left + w.Bounds.Width / 2), (int)(w.Bounds.Top + w.Bounds.Height / 2)));
+                if (marker != null && cell.Contains(gap) && third.Words.Any(w => w.Text == marker.Text &&
+                    Math.Abs(w.Bounds.Left - slot.Left - (marker.Bounds.Left - cell.Left)) <= 3) &&
+                    ReadMarker(pixels, width, gap, marker.Text) is { } recovered)
+                {
+                    result.Words.Add(new TextWordRegion { Text = recovered, Bounds = marker.Bounds });
+                    text.Append(recovered).Append(' ');
+                }
+            }
             if (i + 1 < old.Words.Count && word.Text.Any(char.IsDigit))
             {
                 var right = old.Words[i + 1];

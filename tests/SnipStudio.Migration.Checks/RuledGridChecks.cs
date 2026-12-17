@@ -154,7 +154,7 @@ internal static partial class Program
         Check(OcrGridRecovery.ConfirmWords(original, third, Words("Test 30-48V 3X4X5", 4, 10),
             cell, cell) == null, "Conflicting range reads cannot replace the source");
 
-        var grid = new OcrGridRecovery.Grid([-1, 160], [-1, 23, 47, 71]);
+        var grid = new OcrGridRecovery.Grid([-1, 160], [-1, 23, 47, 72]);
         var labels = new List<TextLineRegion> { Words("Open display", 8, 12), Words("Open display", 32, 12),
             Words("Ooen displav", 56, 9) };
         var pixels = Enumerable.Repeat((byte)255, 160 * 72 * 4).ToArray();
@@ -168,6 +168,27 @@ internal static partial class Program
         Check(OcrGridRecovery.CheckClippedLabels(labels, grid, pixels, new Size(160, 72), default) == 1 &&
             labels[2].Text == "Open display" && labels[2].Words[1].Text == "display" && labels[2].Bounds.Height == 9,
             "Two matching visible rasters corroborate clipped descenders, retaining the cropped word geometry");
+
+        var marker = Enumerable.Repeat((byte)245, 24 * 10 * 4).ToArray();
+        int[] strokes = [2, 10, 7, 10, 2];
+        for (int y = 0; y < 9; y++)
+        for (int x = 1; x < 20; x++)
+            if (x == 13 || (x <= 10 && (strokes[(x - 1) % 5] & (1 << y)) != 0))
+                Array.Clear(marker, (y * 24 + x) * 4, 3);
+        var gap = new Rectangle(0, 0, 24, 10);
+        Check(OcrGridRecovery.ReadMarker(marker, 24, gap, "\"*AB") == "**AB" &&
+            OcrGridRecovery.ReadMarker(marker, 24, gap, "\"*12") == null,
+            "Repeated marker counts follow image pixels and do not alter numeric identifiers");
+        Array.Clear(marker, 4, 3);
+        Check(OcrGridRecovery.ReadMarker(marker, 24, gap, "\"*AB") == null,
+            "Different stroke patterns cannot substantiate a missing repeated marker");
+
+        var paper = Enumerable.Repeat((byte)240, 160 * 72).ToArray();
+        Array.Fill(paper, (byte)165, 30, 160);
+        var reversed = OfflineOcrEngine.SmallLabelPolarity(new Size(160, 72), paper);
+        Check(reversed[30] == 90 && reversed[0] == 15 && paper[30] == 165 &&
+            OfflineOcrEngine.SmallLabelPolarity(new Size(160, 72), reversed) == reversed,
+            "The local second read flips only faint light panels without mutating the source");
 
         static TextLineRegion Words(string text, int top, int height)
         {

@@ -909,11 +909,13 @@ namespace SnipStudio
             int background = InkLevel(pixels, 0, false);
             if (background < 195) return false;
             int matching = 0, darkest = 255;
+            long ink = 0;
             for (int i = 0; i < pixels.Length; i += 4)
             {
                 if (pixels[i + 3] != 255) return false;
                 int level = InkLevel(pixels, i, false);
                 if (Math.Abs(level - background) <= 3) matching++;
+                else ink += Math.Max(0, background - level);
                 darkest = Math.Min(darkest, level);
             }
             if (matching < pixels.Length / 4 * .85 || darkest >= background - 7 ||
@@ -930,8 +932,12 @@ namespace SnipStudio
             // substantially thinner than their light-on-dark counterparts.
             // Boost partial coverage, leaving both black and white fixed.
             var coverage = new byte[256];
+            double averageCoverage = ink / ((pixels.Length / 4 - matching) * (double)(background - darkest));
+            // Already resampled labels have many pale edge pixels. Boosting
+            // these as if they were thin strokes can merge adjacent letters.
+            double gamma = averageCoverage < .4 ? 1 : background - darkest is >= 96 and < 160 ? .85 : .7;
             for (int level = 0; level < coverage.Length; level++)
-                coverage[level] = (byte)Math.Round(255 * (1 - Math.Pow(1 - level / 255d, .7)));
+                coverage[level] = (byte)Math.Round(255 * (1 - Math.Pow(1 - level / 255d, gamma)));
             for (int i = 0; i < pixels.Length; i += 4)
                 pixels[i] = pixels[i + 1] = pixels[i + 2] = coverage[negative[i]];
             return true;
