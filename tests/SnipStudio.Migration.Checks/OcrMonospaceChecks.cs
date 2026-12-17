@@ -9,6 +9,46 @@ internal static partial class Program
 {
     private static void CheckOcrMonospace()
     {
+        using (var tile = new Bitmap(16, 16, PixelFormat.Format32bppArgb))
+        {
+            var key = EditorSession.StyleSampleKey(tile, "Line", Color.White, Color.Black);
+            Check(key != null && key == EditorSession.StyleSampleKey(tile, "Line", Color.White, Color.Black),
+                "Identical source cells can reuse a style fit");
+            Check(key != EditorSession.StyleSampleKey(tile, "Line", Color.Black, Color.White) &&
+                key != EditorSession.StyleSampleKey(tile, "line", Color.White, Color.Black),
+                "Case and color affect source cell styling");
+            tile.SetPixel(4, 4, Color.Red);
+            Check(key != EditorSession.StyleSampleKey(tile, "Line", Color.White, Color.Black),
+                "A single differing pixel requires an independent font fit");
+        }
+        foreach (var (printed, guess) in new[] {
+            ("Request number AB-7398 issued", "Request number 48-7398 issued"),
+            ("Check report BO-3014", "Check report 80-3014"),
+            ("Check report 80-3014", "Check report 80-3014"),
+            ("Request number 48-7398 issued", "Request number 48-7398 issued"),
+            ("Request number AZ-7398 issued", "Request number 48-8398 issued"),
+            ("Request ready, please check", "Request ready. please check"),
+            ("Request ready. please check", "Request ready. please check") })
+        {
+            using var bitmap = new Bitmap(360, 42);
+            using var fontFace = new Font("Arial", 16, GraphicsUnit.Pixel);
+            using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                g.Clear(Color.Black);
+                g.DrawString(printed, fontFace, Brushes.White, 10, 10, fmt);
+            }
+            var row = new LineRegion { Text = guess, Bounds = new Rectangle(9, 11, 320, 20) };
+            foreach (var part in guess.Split(' ')) row.Words.Add(new() { Text = part });
+            var result = new Recognition { Text = guess, Available = true, Language = "en-US" };
+            result.Lines.Add(row);
+            SnipStudio.OcrPunctuationRecovery.VerifyPrintedRows(result, bitmap, default);
+            string expected = guess.Contains("8398") ? guess : printed;
+            Check(result.Text == expected && string.Join(" ", row.Words.Select(w => w.Text)) == expected,
+                "Match the complete raster before changing a code or period in " + printed);
+        }
+
         foreach (var word in new[] { "Don't", "Dont", "Cant", "Wont", "Point", "Print" })
         {
             using var surface = new Bitmap(240, 40, PixelFormat.Format32bppArgb);

@@ -102,7 +102,7 @@ internal static class OcrMonospace
         return null;
     }
 
-    private static byte[] Green(Bitmap bitmap)
+    internal static byte[] Green(Bitmap bitmap)
     {
         int width = bitmap.Width;
         var green = new byte[width * bitmap.Height];
@@ -293,7 +293,8 @@ internal static class OcrMonospace
                     chars[col] = ' ';
                     continue;
                 }
-                if (error == runnerUp || error > dots * .27 || choice == ' ') { bad++; break; }
+                if (error == runnerUp || choice == ' ' || error > dots * .27 && error > 2) { bad++; break; }
+                if (error > dots * .27) needFullMatch = true;
                 total += error;
                 chars[col] = choice;
             }

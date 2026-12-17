@@ -114,7 +114,11 @@ internal static partial class OfflineOcrEngine
                     ApplyCode(primary, code);
                     if (reading == null) OcrCodeGlyphs.Recover(primary, snapshot, token);
                 }
-                else OcrNumericPunctuation.Recover(primary, snapshot, token);
+                else
+                {
+                    OcrNumericPunctuation.Recover(primary, snapshot, token);
+                    global::SnipStudio.OcrPunctuationRecovery.VerifyPrintedRows(primary, snapshot, token);
+                }
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
                     $"layout={(reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
                 return primary;

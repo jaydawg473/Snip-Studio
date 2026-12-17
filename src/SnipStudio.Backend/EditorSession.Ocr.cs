@@ -497,6 +497,9 @@ public sealed partial class EditorSession
             int keptNotes = 0, lastExistingNote = -1;
             NativeFamily? family = null;
             bool familyPrepared = false;
+            // The family hint is constant during this conversion. Identical
+            // rendered cells can share the font fit, never the placement.
+            var matchedStyles = new Dictionary<SourceSample, NativeStyle>();
             foreach (int index in requested)
             {
                 token.ThrowIfCancellationRequested();
@@ -566,7 +569,7 @@ public sealed partial class EditorSession
                 try
                 {
                     var (foreground, background, style, layout) = await MatchOcrLineStyleAsync(snapshot, index, mask, family, token,
-                        partialLine ? segment : null, partialLine ? review!.Selection : null);
+                        partialLine ? segment : null, partialLine ? review!.Selection : null, matchedStyles: matchedStyles);
                     replacement = PrepareOcrReplacement(replacementText, inkBounds, mask, layout, foreground, background,
                         style, reviewedTranslation != null && isTranslation, token);
                 }
@@ -616,9 +619,31 @@ public sealed partial class EditorSession
         finally { ocrWorkActive = false; }
     }
 
+    internal readonly record struct SourceSample(string Text, Size Size, float DpiX, float DpiY,
+        int Foreground, int Background, string Digest);
+
+    internal static SourceSample? StyleSampleKey(Bitmap source, string text, Color foreground, Color background)
+    {
+        if (text.Length > 128 || (long)source.Width * source.Height > 16384 ||
+            source.PixelFormat != PixelFormat.Format32bppArgb) return null;
+        var bounds = new Rectangle(Point.Empty, source.Size);
+        int stride = source.Width * 4;
+        byte[] pixels = new byte[stride * source.Height];
+        var data = source.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            for (int y = 0; y < bounds.Height; y++)
+                Marshal.Copy(data.Scan0 + y * data.Stride, pixels, y * stride, stride);
+        }
+        finally { source.UnlockBits(data); }
+        return new SourceSample(text, bounds.Size, source.HorizontalResolution, source.VerticalResolution,
+            foreground.ToArgb(), background.ToArgb(), Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pixels)));
+    }
+
     private async Task<(Color Foreground, Color Background, NativeStyle Style, RectangleF Layout)> MatchOcrLineStyleAsync(
         OcrSnapshot snapshot, int index, Rectangle mask, NativeFamily? family, CancellationToken token,
-        OcrReviewLine? segment = null, OcrSelectionSnapshot? selection = null, bool allowLeftExtension = false)
+        OcrReviewLine? segment = null, OcrSelectionSnapshot? selection = null, bool allowLeftExtension = false,
+        Dictionary<SourceSample, NativeStyle>? matchedStyles = null)
     {
         token.ThrowIfCancellationRequested();
         RequireCurrentOcr(snapshot);
@@ -629,11 +654,20 @@ public sealed partial class EditorSession
             EncloseSourcePixels(segment?.SourceInk ?? line.Bounds));
         using Bitmap source = document.CopyBaseRegion(bounds);
         Rectangle local = new(Point.Empty, source.Size);
-        NativeStyle style = await Task.Run(() => global::SnipStudio.SourceTextMatcher.EstimateWithFamilyContext(
-            source, local, sourceText, foreground, background, token, family), CancellationToken.None);
-        token.ThrowIfCancellationRequested();
-        RequireCurrentOcr(snapshot);
-        style = await RefineSourceStyleAsync(source, local, sourceText, foreground, background, style, token);
+        SourceSample? key = matchedStyles == null ? null :
+            StyleSampleKey(source, sourceText, foreground, background);
+        NativeStyle style;
+        if (key is { } lookup && matchedStyles!.TryGetValue(lookup, out var previous))
+            style = previous;
+        else
+        {
+            style = await Task.Run(() => global::SnipStudio.SourceTextMatcher.EstimateWithFamilyContext(
+                source, local, sourceText, foreground, background, token, family), CancellationToken.None);
+            token.ThrowIfCancellationRequested();
+            RequireCurrentOcr(snapshot);
+            style = await RefineSourceStyleAsync(source, local, sourceText, foreground, background, style, token);
+            if (key is { } insert && matchedStyles!.Count < 256) matchedStyles.Add(insert, style);
+        }
         token.ThrowIfCancellationRequested();
         RequireCurrentOcr(snapshot);
         RectangleF layout = VerifiedOcrLayout(snapshot, index, mask, background, token, selection, allowLeftExtension);
