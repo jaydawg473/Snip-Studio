@@ -378,11 +378,14 @@ namespace SnipStudio
                 {
                     TextWordRegion word = line.Words[index];
                     bool roundToken = word.Text == "O" || word.Text == "o" || word.Text == "0";
-                    if ((!roundToken && word.Text != "+") || !PotentialDocumentToken(word)) continue;
+                    bool leading = index == 0 && line.Words.Count > 1 &&
+                        line.Words[1].Bounds.Left - word.Bounds.Right is >= 4 and <= 24;
+                    bool terminal = leading && word.Text == "@";
+                    if ((!roundToken && !terminal && word.Text != "+") || !PotentialDocumentToken(word)) continue;
                     probes++;
                     RectangleF box = word.Bounds;
                     Rectangle ink = pairedBadges.Find(candidate => OverlapsIcon(box, candidate));
-                    if (ink.IsEmpty && roundToken)
+                    if (ink.IsEmpty && (roundToken || terminal))
                     {
                         Rectangle crop = Enclose(box);
                         crop.Inflate(3, 3);
@@ -392,8 +395,8 @@ namespace SnipStudio
                         if (index + 1 < line.Words.Count)
                             crop = Rectangle.Intersect(crop, Rectangle.FromLTRB(crop.Left, crop.Top,
                                 (int)Math.Floor(line.Words[index + 1].Bounds.Left), crop.Bottom));
-                        bool mayBeEditIcon = line.Words.Count == 1 && HasNeighboringTextRow(box, regions);
-                        if (!pixels.TryReadNeutralIcon(crop, mayBeEditIcon, out ink) || !OverlapsIcon(box, ink)) continue;
+                        bool mayBeEditIcon = leading || (line.Words.Count == 1 && HasNeighboringTextRow(box, regions));
+                        if (!pixels.TryReadNeutralIcon(crop, mayBeEditIcon, terminal, out ink) || !OverlapsIcon(box, ink)) continue;
                     }
                     if (ink.IsEmpty) continue;
                     if (start < index)
@@ -726,7 +729,7 @@ namespace SnipStudio
                 bool At(int x, int y) => ink[y * area.Width + x];
             }
 
-            internal bool TryReadNeutralIcon(Rectangle requested, bool allowEditIcon, out Rectangle graphic)
+            internal bool TryReadNeutralIcon(Rectangle requested, bool allowEditIcon, bool terminal, out Rectangle graphic)
             {
                 graphic = Rectangle.Empty;
                 Rectangle area = Rectangle.Intersect(new Rectangle(Point.Empty, bitmap.Size), requested);
@@ -752,6 +755,13 @@ namespace SnipStudio
                 if (outline.Height < 8 || outline.Width < 8 || outline.Width < outline.Height * .75 ||
                     outline.Width > outline.Height * 1.35) return false;
 
+                if (terminal)
+                {
+                    if (!IsTerminalOutline(ink, area.Width, outline)) return false;
+                    graphic = new Rectangle(area.Left + outline.Left, area.Top + outline.Top, outline.Width, outline.Height);
+                    return true;
+                }
+
                 // A copy outline has a rectangular front opening and an
                 // offset, L-shaped rear opening. O/0 have a single opening.
                 // Two openings stacked vertically (8/B) are also insufficient.
@@ -761,6 +771,30 @@ namespace SnipStudio
                     (!allowEditIcon || !IsEditOutline(holes[0], holes[1], outline))) return false;
                 graphic = new Rectangle(area.Left + outline.Left, area.Top + outline.Top, outline.Width, outline.Height);
                 return true;
+            }
+
+            // A terminal badge has four straight edges and a small prompt
+            // in the lower half. A genuine @ has a curved perimeter.
+            private static bool IsTerminalOutline(bool[] ink, int stride, Rectangle box)
+            {
+                if (box.Width < 10 || Math.Abs(box.Width - box.Height) > 1) return false;
+                bool Mark(int x, int y) => ink[(box.Top + y) * stride + box.Left + x];
+                int w = box.Width, h = box.Height;
+                for (int x = 3; x < w - 3; x++)
+                    if (!Mark(x, 0) || !Mark(x, h - 1)) return false;
+                for (int y = 3; y < h - 3; y++)
+                    if (!Mark(0, y) || !Mark(w - 1, y)) return false;
+                int prompt = 0, cursor = 0;
+                for (int y = 2; y < h - 2; y++)
+                for (int x = 2; x < w - 2; x++)
+                {
+                    if (!Mark(x, y)) continue;
+                    if (y < h / 3) return false;
+                    if (x < w / 2) prompt++;
+                    else if (y >= h / 2) cursor++;
+                    else return false;
+                }
+                return prompt >= 3 && cursor >= 2;
             }
 
             private static bool IsCopyOutline(Opening rear, Opening front, Rectangle outline)

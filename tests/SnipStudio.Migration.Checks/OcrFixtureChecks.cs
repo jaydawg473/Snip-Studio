@@ -559,6 +559,7 @@ internal static partial class Program
             ActualLines = actualLines,
             Table = table is null ? null : new { table.RowCount, table.ColumnCount, table.Html },
             LineBounds = recognized?.Lines.Select(line => line.Bounds).ToArray(),
+            WordBounds = recognized?.Lines.Select(line => line.Words.Select(word => new { word.Text, word.Bounds }).ToArray()).ToArray(),
             MissingExpectedRows = missing,
             UnexpectedActualRows = unexpected,
             ExactOrdinalLineOrder = exactOrder,

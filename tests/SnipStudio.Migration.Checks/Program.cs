@@ -126,6 +126,7 @@ internal static partial class Program
         CheckDarkOcrPreparation();
         completedGroups.Add("Dark OCR preparation preserves pixel positions and leaves light, mixed, and blank frames intact");
         await CheckRuledGridRecoveryAsync();
+        await CheckInlineLinkRecoveryAsync();
         completedGroups.Add("Ruled table OCR recovers missed cells and preserves existing identifiers and blank cells");
         await CheckFileDropAsync(output);
         completedGroups.Add("Windows file drop data, validation, cancellation and image readback");
