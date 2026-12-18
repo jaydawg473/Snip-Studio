@@ -137,6 +137,11 @@ internal static partial class Program
         await CheckRuledGridRecoveryAsync();
         await CheckInlineLinkRecoveryAsync();
         await CheckPathRecoveryAsync();
+        CheckShortWords();
+        CheckInlineNumbers();
+        CheckIdentifierGlyphs();
+        CheckFileListSpacing();
+        CheckChatGraphics();
         CheckOcrRegionDetector();
         CheckOcrConsensus();
         CheckOcrEnsemble();

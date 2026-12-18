@@ -57,6 +57,12 @@ internal static partial class Program
             OcrPunctuationRecovery.ClassifySmallQuote(vertical, 3, 3, aperture, false) == '\u0027' &&
             OcrPunctuationRecovery.ClassifySmallQuote(uncertain, 3, 3, aperture, false) == '\0',
             "Small apostrophes preserve straight strokes and abstain on uncertain shapes");
+        double[] sloped = [0, 0, .65, .31, 0, 0, .05, .65, .10, 0, 0, .21, .59, 0, 0, 0, 0, 0, 0, 0];
+        var interior = new Rectangle(1, 0, 3, 3);
+        Check(OcrPunctuationRecovery.LeansLeft(sloped, 5, 4, interior), "A repeated leaning raised stroke has measurable tilt");
+        sloped[11] = 0;
+        sloped[13] = .31;
+        Check(!OcrPunctuationRecovery.LeansLeft(sloped, 5, 4, interior), "A vertical stroke is not evidence for smart punctuation");
     }
 
     private static Bitmap RenderPunctuationFixture(string[] words, Font font, TextRenderingHint hint, out RectangleF[] bounds)

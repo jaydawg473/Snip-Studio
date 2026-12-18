@@ -101,6 +101,24 @@ internal static partial class OcrPunctuationRecovery
                 if (++reviewedRows > MaximumRows) break;
 
                 GlyphCanvas canvas = reusableCanvas ??= new GlyphCanvas();
+                // In small proportional text a repeated apostrophe can have
+                // a clear leftward tilt but almost no measurable taper.
+                var raised = new HashSet<TextWordRegion>();
+                if (targets.Length >= 2 && !result.IsCodeLayout && result.DetectedGrid == null)
+                {
+                    foreach (var word in targets)
+                    {
+                        int mark = word.Text.IndexOf('\'');
+                        if (mark <= 0 || mark == word.Text.Length - 1 ||
+                            word.Text.Count(IsMark) != 1 ||
+                            word.Bounds.Height is < 8 or > 14) continue;
+                        if (ReadWord(source, result, line, word, frame, token, out Rectangle rect) == null ||
+                            ReadSmallTextColorInk(source, rect, token) is not { } observed) continue;
+                        Ink sample = observed.ToGray();
+                        Rectangle stroke = FindInteriorApostrophe(sample);
+                        if (LeansLeft(sample.Pixels, sample.Width, sample.Height, stroke)) raised.Add(word);
+                    }
+                }
                 List<Model> models = FitAnchorModels(anchors, canvas, token);
                 bool? smallTextAnchored = null;
                 var edits = new List<WordEdit>();
@@ -122,6 +140,8 @@ internal static partial class OcrPunctuationRecovery
                                 match = candidate;
                         }
                     }
+                    if (match == null && raised.Count >= 2 && raised.Contains(target))
+                        match = target.Text.Replace('\'', '\u2019');
                     if (match == null || String.Equals(match, target.Text, StringComparison.Ordinal)) continue;
                     int wordIndex = line.Words.IndexOf(target);
                     text.Remove(offsets[wordIndex], target.Text.Length).Insert(offsets[wordIndex], match);

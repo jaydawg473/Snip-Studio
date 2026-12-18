@@ -24,6 +24,32 @@ internal static partial class OfflineOcrEngine
     private sealed record Tile(Rectangle Source, Rectangle Slot);
     internal sealed record ReviewSheet(Size Size, byte[] Gray, Rectangle[] Slots, Rectangle[] Sources);
 
+    internal static List<Rectangle> SelectReviewRegions(NativeResult primary, Rectangle[] detected,
+        List<Rectangle> missing, List<Row> independent, CancellationToken token)
+    {
+        var proposed = missing.Concat(detected).Concat(primary.Lines.Select(l => Rectangle.Round(l.Bounds)));
+        var regions = new List<Rectangle>();
+        int columns = 0;
+        foreach (var area in proposed)
+        {
+            token.ThrowIfCancellationRequested();
+            if (area.Width < 3 || area.Height < 4 || area.Width > 1760 || area.Height > 72 ||
+                primary.ProtectedGraphics.Any(g => g.IntersectsWith(area)) ||
+                independent.Any(row => Covers(row.Bounds.ToRectangle(), area)) ||
+                regions.Any(r => Covers(r, area) || Covers(area, r))) continue;
+            // The worker normalizes each strip to a fixed height. Long lines
+            // cost much more than labels, even if their source heights match.
+            // Missing ink is queued first and never skipped for this budget.
+            int cost = Math.Min(2250, (int)Math.Ceiling(48d * (area.Width + 4) / (area.Height + 4)));
+            if (primary.Lines.Count >= 10 && primary.DetectedGrid == null &&
+                columns + cost > 10500 && !missing.Contains(area)) continue;
+            columns += cost;
+            regions.Add(area);
+            if (regions.Count == MaximumSparseRows) break;
+        }
+        return regions;
+    }
+
     private static async Task ReviewRegionsAsync(NativeResult primary, Size size, byte[] gray,
         Response? panel, string root, string host, CancellationToken token)
     {
@@ -33,18 +59,7 @@ internal static partial class OfflineOcrEngine
         var missing = UncoveredInk(detected, coverage, primary.ProtectedGraphics, size, gray, token);
         var independent = panel?.Rows is { Length: > 0 and <= 64 } ? AgreeingRows(panel.Rows)
             .Where(row => CreateLine(row, new Rectangle(Point.Empty, size)) != null).ToList() : [];
-        var proposed = missing.Concat(detected).Concat(primary.Lines.Select(l => Rectangle.Round(l.Bounds)));
-        var regions = new List<Rectangle>();
-        foreach (var area in proposed)
-        {
-            token.ThrowIfCancellationRequested();
-            if (area.Width < 3 || area.Height < 4 || area.Width > 1760 || area.Height > 72 ||
-                primary.ProtectedGraphics.Any(g => g.IntersectsWith(area)) ||
-                independent.Any(row => Covers(row.Bounds.ToRectangle(), area)) ||
-                regions.Any(r => Covers(r, area) || Covers(area, r))) continue;
-            regions.Add(area);
-            if (regions.Count == MaximumSparseRows) break;
-        }
+        var regions = SelectReviewRegions(primary, detected, missing, independent, token);
         primary.IndependentRegions = independent.Count;
         if (regions.Count > 0)
         {

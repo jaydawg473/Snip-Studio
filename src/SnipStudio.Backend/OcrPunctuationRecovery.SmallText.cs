@@ -320,6 +320,30 @@ internal static partial class OcrPunctuationRecovery
         return isolated.Count == 1 ? isolated[0] : Rectangle.Empty;
     }
 
+    internal static bool LeansLeft(double[] pixels, int width, int height, Rectangle stroke)
+    {
+        if (stroke.Height != 3 || stroke.Width is < 2 or > 3 || stroke.Top > 3 ||
+            stroke.Left <= 0 || stroke.Right >= width || stroke.Bottom >= height ||
+            stroke.Top < 0 || pixels.Length != (long)width * height) return false;
+        double first = 0, prior = 0;
+        for (int y = stroke.Top; y < stroke.Bottom; y++)
+        {
+            double mass = 0, moment = 0;
+            for (int x = stroke.Left; x < stroke.Right; x++)
+            {
+                double value = pixels[y * width + x];
+                moment += x * value;
+                mass += value;
+            }
+            if (mass is < .48 or > 1.45) return false;
+            double center = moment / mass;
+            if (y == stroke.Top) first = center;
+            else if (prior - center < .085) return false;
+            prior = center;
+        }
+        return first - prior is >= .44 and <= 1.15;
+    }
+
     private static bool HasInkBelow(Ink source, Rectangle rect)
     {
         for (int y = rect.Bottom; y < source.Height; y++)

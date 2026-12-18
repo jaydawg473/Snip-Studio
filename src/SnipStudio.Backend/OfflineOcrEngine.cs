@@ -86,9 +86,12 @@ internal static partial class OfflineOcrEngine
                         panelMs = elapsed.ElapsedMilliseconds - start;
                         using var review = CancellationTokenSource.CreateLinkedTokenSource(token);
                         review.CancelAfter(TimeSpan.FromSeconds(6));
-                        await ReviewRegionsAsync(primary, snapshot.Size, gray, panel, root, host, review.Token)
-                            .ConfigureAwait(false);
-                        regionMs = elapsed.ElapsedMilliseconds - start - panelMs;
+                        try
+                        {
+                            await ReviewRegionsAsync(primary, snapshot.Size, gray, panel, root, host, review.Token)
+                                .ConfigureAwait(false);
+                        }
+                        finally { regionMs = elapsed.ElapsedMilliseconds - start - panelMs; }
                     }
                     finally { ReleaseWorker(); }
                 }
@@ -116,7 +119,12 @@ internal static partial class OfflineOcrEngine
                 }
                 else
                 {
+                    OcrChatGraphics.Protect(primary, snapshot, token);
+                    OcrShortWordRecovery.Recover(primary, snapshot, token);
                     OcrNumericPunctuation.Recover(primary, snapshot, token);
+                    OcrInlineNumberRecovery.Recover(primary, snapshot, token);
+                    OcrFileListSpacing.Recover(primary, snapshot, token);
+                    OcrIdentifierGlyphs.Recover(primary, snapshot, token);
                     global::SnipStudio.OcrPunctuationRecovery.VerifyPrintedRows(primary, snapshot, token);
                 }
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +

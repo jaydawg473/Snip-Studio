@@ -29,6 +29,15 @@ internal static partial class Program
             !Engine.CanRecheckSpan("Code 15", "Code 015"),
             "Retry word fragmentation and letter ambiguity without overwriting known digits");
         var size = new Size(2048, 1000);
+        var dense = new SnipStudio.TextRecognitionResult();
+        var wide = Enumerable.Range(0, 12).Select(i => new Rectangle(0, 20 * i, 900, 12)).ToArray();
+        foreach (var line in wide) dense.Lines.Add(new SnipStudio.TextLineRegion { Bounds = line });
+        var narrow = new Rectangle(10, 280, 70, 12);
+        var selected = Engine.SelectReviewRegions(dense, [.. wide, narrow], [wide[^1]], [], default);
+        Check(selected.Count == 5 && selected[0] == wide[^1] && selected[^1] == narrow &&
+            selected.Distinct().Count() == 5, "Budget long repeat reads but keep unrecognized text and short labels");
+        Check(Engine.SelectReviewRegions(dense, wide, wide.ToList(), [], default).SequenceEqual(wide),
+            "Uncovered ink takes priority over the repeat-read budget");
         var gray = new byte[size.Width * size.Height];
         Array.Fill(gray, (byte)23);
         var area = new Rectangle(1900, 960, 80, 12);
