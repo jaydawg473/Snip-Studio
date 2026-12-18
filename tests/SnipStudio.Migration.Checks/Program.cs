@@ -140,6 +140,7 @@ internal static partial class Program
         CheckShortWords();
         CheckInlineNumbers();
         CheckIdentifierGlyphs();
+        CheckOcrFontProof();
         CheckFileListSpacing();
         CheckChatGraphics();
         CheckOcrRegionDetector();

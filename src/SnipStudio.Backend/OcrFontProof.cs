@@ -1,0 +1,467 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Text;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace SnipStudio;
+
+// Re-read flat Windows text when its actual typeface can be recovered.
+// No dictionary or identifier pattern. A complete rendered line must
+// reproduce the original ink, including punctuation and inter-word gaps.
+internal static class OcrFontProof
+{
+    private sealed record Strip(TextLineRegion Row, Rectangle Area, byte[] Ink, byte Paper, byte Pen)
+    {
+        internal int W => Area.Width;
+        internal int H => Area.Height;
+    }
+    private sealed record Face(string Family, int Size, TextRenderingHint Hint);
+    private sealed record Glyph(char Letter, Rectangle Box, float Advance, int Anchor, int First, byte[] Mask);
+    private sealed record Atlas(Glyph[] Glyphs, float Space);
+    private const int Cell = 40;
+    private const int Pad = 5;
+
+    internal static void Recover(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!result.Available || result.IsCodeLayout || result.Lines.Count is 0 or > 160 ||
+            Math.Abs(result.TextAngle ?? 0) > 2) return;
+        try
+        {
+            var strips = new List<Strip>();
+            foreach (var line in result.Lines)
+            {
+                token.ThrowIfCancellationRequested();
+                if (line.Text.Length is < 2 or > 120 || line.Words.Count == 0 ||
+                    line.Bounds.Height is < 5 or > 32 || line.Bounds.Width is < 8 or > 1200 ||
+                    line.Text.Any(c => c > 127 && char.IsLetterOrDigit(c)) ||
+                    !line.ExcludedGraphicBounds.IsEmpty || line.Words.Any(w => w.Footprint != null)) continue;
+                var area = Rectangle.Intersect(new Rectangle(Point.Empty, source.Size),
+                    Rectangle.Ceiling(RectangleF.Inflate(line.Bounds, 7, 5)));
+                if (area.Width < 12 || area.Height < 8 || result.ProtectedGraphics.Any(g => g.IntersectsWith(area)) ||
+                    !line.RecognitionClipBounds.IsEmpty && !line.RecognitionClipBounds.Contains(area)) continue;
+                var strip = Crop(source, line, area);
+                // The recognizer can omit a prefix or a final number. If the
+                // crop actually intersects ink at an edge, try the wider
+                // isolated run. Never cross another word or a protected icon.
+                if (strip == null && line.RecognitionClipBounds.IsEmpty)
+                {
+                    int margin = Math.Clamp((int)(line.Bounds.Height * 4), 16, 96);
+                    int left = Math.Max(1, area.Left - margin);
+                    int right = Math.Min(source.Width - 1, area.Right + margin);
+                    foreach (var other in result.Lines)
+                    {
+                        if (line == other || other.Bounds.Bottom <= area.Top || other.Bounds.Top >= area.Bottom) continue;
+                        if (other.Bounds.Right <= area.Left) left = Math.Max(left, (int)Math.Ceiling(other.Bounds.Right) + 2);
+                        if (other.Bounds.Left >= area.Right) right = Math.Min(right, (int)other.Bounds.Left - 2);
+                    }
+                    var wide = Rectangle.FromLTRB(left, area.Top, right, area.Bottom);
+                    if (wide.Width > area.Width && !result.ProtectedGraphics.Any(g => g.IntersectsWith(wide)))
+                        strip = Crop(source, line, wide);
+                }
+                if (strip == null) continue;
+                // Padding may reach a neighboring editable word. Never claim its pixels twice.
+                if (result.Lines.Any(other => other != line && other.Bounds.IntersectsWith(strip.Area) &&
+                    other.Words.Any(w => strip.Area.Contains((int)(w.Bounds.Left + w.Bounds.Width / 2),
+                        (int)(w.Bounds.Top + w.Bounds.Height / 2))))) continue;
+                strips.Add(strip);
+            }
+            using var format = StringFormat.GenericTypographic;
+            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+            if (Identify(strips, format, token) is not { } face) return;
+            AddMissingSizes(result, source, strips, face.Size, token);
+            var alphabets = new Dictionary<(byte, byte, FontStyle), Atlas>();
+            var changes = new List<(Strip strip, string value, List<TextWordRegion> words)>();
+            var budget = new WorkBudget();
+            foreach (var strip in strips)
+            {
+                token.ThrowIfCancellationRequested();
+                if (budget.Exhausted) break;
+                if (strip.H < face.Size * .38 || strip.H > face.Size * 1.45) continue;
+                if (ReadStrip(strip, face, format, alphabets, budget, token) is { } correction)
+                    changes.Add((strip, correction.Value, correction.Words));
+            }
+            token.ThrowIfCancellationRequested();
+            foreach (var (strip, value, words) in changes)
+            {
+                var line = strip.Row;
+                if (line.Text.Length == 0) result.Lines.Add(line);
+                line.Text = value;
+                line.Bounds = strip.Area;
+                line.Words.Clear();
+                line.Words.AddRange(words);
+            }
+            if (changes.Count != 0)
+                result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+        }
+        catch (Exception error) when (error is ArgumentException or ExternalException)
+        {
+            // Optional raster verification is unavailable. Leave native text intact.
+        }
+    }
+
+    private sealed class WorkBudget
+    {
+        internal int Nodes = 18_000;
+        internal int Renders = 480;
+        internal bool Exhausted => Nodes <= 0 || Renders <= 0;
+    }
+
+    private static (string Value, List<TextWordRegion> Words)? ReadStrip(
+        Strip observed, Face face, StringFormat format, Dictionary<(byte, byte, FontStyle), Atlas> alphabets,
+        WorkBudget budget, CancellationToken token)
+    {
+        using var canvas = new Bitmap(observed.W + 64, Cell);
+        using var g = Graphics.FromImage(canvas);
+        g.TextRenderingHint = face.Hint;
+        (string Value, List<TextWordRegion> Words)? chosen = null;
+        foreach (var strip in Tones(observed, face.Hint))
+        foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
+        {
+            token.ThrowIfCancellationRequested();
+            using var font = new Font(face.Family, face.Size, style, GraphicsUnit.Pixel);
+            using var brush = new SolidBrush(Gray(strip.Pen));
+            bool Matches(string text)
+            {
+                g.Clear(Gray(strip.Paper));
+                g.DrawString(text, font, brush, Pad, Pad, format);
+                g.Flush();
+                byte[] bytes = TextRecognition.ReadPixels(canvas);
+                var area = Bounds(bytes, canvas.Width, 0, canvas.Width, strip.Paper);
+                if (area.Size != strip.Area.Size || area.Right >= canvas.Width - 1) return false;
+                int difference = 0, ink = 0;
+                for (int y = 0; y < strip.H; y++)
+                for (int x = 0; x < strip.W; x++)
+                {
+                    byte original = strip.Ink[y * strip.W + x];
+                    byte proposed = bytes[4 * ((area.Top + y) * canvas.Width + x + area.Left) + 1];
+                    if (!SameInk(original, proposed, strip)) return false;
+                    difference += Math.Abs(original - proposed);
+                    ink += Math.Abs(original - strip.Paper);
+                }
+                return difference * 100L <= ink;
+            }
+
+            // A matching original always wins, even in an alternative style.
+            if (strip.Row.Text.Length != 0 && Matches(strip.Row.Text)) return null;
+            var key = (strip.Paper, strip.Pen, style);
+            if (!alphabets.TryGetValue(key, out var atlas))
+            {
+                if (alphabets.Count >= 20) return null;
+                atlas = MakeAtlas(font, face.Hint, strip.Paper, brush, format);
+                alphabets.Add(key, atlas);
+            }
+            var value = Decode(strip, atlas, Matches, budget, token);
+            if (budget.Exhausted) return null;
+            if (value == null) continue;
+            if (chosen is { } prev && prev.Value != value) return null;
+            if (strip.Row.Text.Length == 0 && !SizeCell.IsMatch(value)) return null;
+            if (Words(strip, value, font, g, format) is { } words) chosen = (value, words);
+        }
+        return chosen;
+    }
+
+    private static Color Gray(byte v) => Color.FromArgb(v, v, v);
+
+    private static readonly Regex SizeCell = new(@"\A[0-9]{1,10}(?:,[0-9]{3}){0,3}(?:\.[0-9]+)? (?:[KMGT]B|bytes)\z",
+        RegexOptions.CultureInvariant);
+
+    // OCR sometimes returns the file and date but drops the entire last
+    // column, especially on the first row. Neighbors only locate a crop.
+    // Never infer a number or unit from the surrounding values.
+    private static void AddMissingSizes(TextRecognitionResult result, Bitmap source, List<Strip> strips,
+        int size, CancellationToken token)
+    {
+        var sizes = strips.Where(s => SizeCell.IsMatch(s.Row.Text)).ToArray();
+        if (sizes.Length < 3 || result.DetectedGrid != null) return;
+        int left = sizes.Min(s => s.Area.Left), right = sizes.Max(s => s.Area.Right);
+        if (sizes.Any(s => s.Area.Left - left > 4) || right - left > 16 * size) return;
+        int added = 0;
+        foreach (var date in strips.ToArray())
+        {
+            token.ThrowIfCancellationRequested();
+            if (added >= 6) break;
+            if (date.Area.Right + size > left || !date.Row.RecognitionClipBounds.IsEmpty ||
+                !Regex.IsMatch(date.Row.Text, @"\A\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\z")) continue;
+            int cy = date.Area.Top + date.H/2;
+            if (!strips.Any(s => s.Area.Right < date.Area.Left && s.Row.Text.Contains('.') &&
+                Math.Abs(s.Area.Top + s.H/2 - cy) < size/2)) continue;
+            var crop = Rectangle.FromLTRB(left - 7, cy - size*3/4, right + size, cy + size*3/4);
+            if (!new Rectangle(Point.Empty, source.Size).Contains(crop) ||
+                result.Lines.Any(l => l.Bounds.IntersectsWith(crop) || l.ExcludedGraphicBounds.IntersectsWith(crop)) ||
+                strips.Any(s => s.Area.IntersectsWith(crop)) ||
+                result.ProtectedGraphics.Any(g => g.IntersectsWith(crop))) continue;
+            if (Crop(source, new TextLineRegion { Text = "" }, crop) is { } item &&
+                Math.Abs(item.Area.Left - left) <= 4 && Math.Abs(item.Area.Top + item.H/2 - cy) < size/3)
+            {
+                strips.Add(item);
+                added++;
+            }
+        }
+    }
+
+    // Different GDI rasterizers can quantize the same antialiased edge
+    // differently. Never add or remove an ink pixel. Allow at most one
+    // quarter of the contrast at an edge and 1% of the whole line's ink.
+    private static bool SameInk(byte a, byte b, Strip strip) =>
+        a == b || a != strip.Paper && b != strip.Paper &&
+        Math.Abs(a - b) * 4 <= Math.Abs(strip.Paper - strip.Pen);
+
+    // A fully covered ClearType stem can round one level past the brush
+    // color. Vary the brush, never the comparison against source pixels.
+    private static IEnumerable<Strip> Tones(Strip strip, TextRenderingHint hint)
+    {
+        yield return strip;
+        if (hint == TextRenderingHint.ClearTypeGridFit)
+            yield return strip with { Pen = (byte)(strip.Pen + Math.Sign(strip.Paper - strip.Pen)) };
+    }
+
+    private static Rectangle Bounds(byte[] bytes, int width, int start, int end, byte bg)
+    {
+        int left = end, top = Cell, right = -1, bottom = -1;
+        for (int y = 0; y < bytes.Length / (4 * width); y++)
+        for (int x = start; x < end; x++)
+        {
+            if (bytes[4 * (y * width + x) + 1] == bg) continue;
+            left = Math.Min(left, x); right = Math.Max(right, x);
+            top = Math.Min(top, y); bottom = Math.Max(bottom, y);
+        }
+        return right < left ? Rectangle.Empty : Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
+    }
+
+    private static Strip? Crop(Bitmap image, TextLineRegion line, Rectangle box)
+    {
+        var b = TextRecognition.ReadPixels(image, box);
+        int width = box.Width, height = box.Height;
+        byte At(int x, int y) => b[4 * (y * width + x) + 1];
+        byte bg = At(0, height / 2), fg = bg;
+        int top = height, bottom = -1, left = width, right = -1;
+        for (int y = 0; y < height; y++)
+        {
+            if (At(0,y) != bg && At(width-1,y) != bg)
+            {
+                // Skip only uniform rules and selection edges.
+                for (int x = 1; x < width; x++)
+                    if (At(x,y) != At(0,y)) return null;
+                continue;
+            }
+            for (int x = 0; x < width; x++)
+            {
+                if (b[4 * (y * width + x) + 3] != 255) return null;
+                byte v = At(x,y);
+                if (v == bg) continue;
+                if (Math.Abs(v-bg) > Math.Abs(fg-bg)) fg = v;
+                left = Math.Min(left,x); right = Math.Max(right,x);
+                top = Math.Min(top,y); bottom = Math.Max(bottom,y);
+            }
+        }
+        if (left <= 0 || right >= width-1 || top <= 0 || bottom >= height-1 ||
+            bottom-top < 4 || bottom-top > 29 || Math.Abs(fg-bg) < 75) return null;
+        var area = Rectangle.FromLTRB(left,top,right+1,bottom+1);
+        var ink = new byte[area.Width * area.Height];
+        for (int y = 0; y < area.Height; y++)
+        for (int x = 0; x < area.Width; x++) ink[y * area.Width + x] = At(left+x,top+y);
+        area.Offset(box.Location);
+        return new(line,area,ink,bg,fg);
+    }
+
+    // Match a prefix rather than trusting the OCR spelling of a whole line.
+    private static Face? Identify(List<Strip> strips, StringFormat format, CancellationToken token)
+    {
+        var samples = strips.Where(s => s.Row.Text.Length >= 3 && s.W >= 22 &&
+            s.Row.Text.Take(3).All(char.IsAsciiLetterOrDigit)).OrderByDescending(s => s.Row.Text.Length)
+            .DistinctBy(s => s.Row.Text[..3]).Take(5).ToArray();
+        if (samples.Length == 0) return null;
+        using var canvas = new Bitmap(96, Cell);
+        using var g = Graphics.FromImage(canvas);
+        foreach (int size in Enumerable.Range(10,17).OrderBy(size => Math.Abs(size * .8 - samples.Average(s => s.H))))
+        foreach (string family in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma" })
+        {
+            token.ThrowIfCancellationRequested();
+            using var font = new Font(family, size, GraphicsUnit.Pixel);
+            foreach (var hint in new[] { TextRenderingHint.ClearTypeGridFit, TextRenderingHint.AntiAliasGridFit })
+            {
+                g.TextRenderingHint = hint;
+                foreach (var sample in samples)
+                foreach (var s in Tones(sample, hint))
+                {
+                    if (s.H < size * .45 || s.H > size * 1.3) continue;
+                    using var brush = new SolidBrush(Gray(s.Pen));
+                    g.Clear(Gray(s.Paper));
+                    g.DrawString(s.Row.Text[..3], font, brush, Pad, Pad, format);
+                    g.Flush();
+                    var p = TextRecognition.ReadPixels(canvas);
+                    var r = Bounds(p, canvas.Width, 0, canvas.Width, s.Paper);
+                    int n = r.Width - 2;
+                    if (n < 7 || n > s.W || r.Height > s.H + 1) continue;
+                    for (int offset = -1; offset <= s.H - r.Height + 1; offset++)
+                    {
+                        bool match = true;
+                        for (int y = 0; match && y < s.H; y++)
+                        for (int x = 0; x < n; x++)
+                        {
+                            int iy = y + r.Top - offset;
+                            if (iy < 0 || iy >= Cell || !SameInk(p[4 * (iy * canvas.Width + x + r.Left) + 1], s.Ink[y*s.W+x], s))
+                            { match = false; break; }
+                        }
+                        if (match) return new(family, size, hint);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    // Draw the printable alphabet once per combination of font and colors.
+    // Proportional advances are fractional but the glyphs are grid fitted.
+    private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, Brush brush, StringFormat fmt)
+    {
+        const int count = 94;
+        using var canvas = new Bitmap(count * Cell, Cell);
+        using var g = Graphics.FromImage(canvas);
+        g.TextRenderingHint = hint;
+        g.Clear(Gray(bg));
+        for (int i = 0; i < count; i++)
+            g.DrawString(((char)(i+33)).ToString(), font, brush, i*Cell + Pad, Pad, fmt);
+        g.Flush();
+        var p = TextRecognition.ReadPixels(canvas);
+        var glyphs = new List<Glyph>();
+        for (int i = 0; i < count; i++)
+        {
+            int start = i * Cell;
+            var r = Bounds(p,canvas.Width,start,start+Cell,bg);
+            if (r.IsEmpty) continue;
+            var mask = new byte[r.Width*r.Height];
+            int anchor = 0, first = 0, best = 0;
+            for (int x = 0; x < r.Width; x++)
+            {
+                int weight = 0, firstInk = r.Height;
+                for (int y = 0; y < r.Height; y++)
+                {
+                    byte v = p[4 * ((r.Top+y)*canvas.Width + r.Left+x)+1];
+                    mask[y*r.Width+x] = v;
+                    if (v != bg) firstInk = Math.Min(y,firstInk);
+                    weight += Math.Abs(v-bg);
+                }
+                if (x == 0 || x == r.Width-1) weight /= 2;
+                if (weight > best) { best = weight; anchor = x; first = firstInk; }
+            }
+            r.Offset(-start-Pad,-Pad);
+            char c = (char)(i+33);
+            glyphs.Add(new(c, r, g.MeasureString(c.ToString(), font, 4096, fmt).Width, anchor, first, mask));
+        }
+        return new(glyphs.ToArray(), g.MeasureString(" ",font,4096,fmt).Width);
+    }
+
+    private static string? Decode(Strip s, Atlas atlas, Func<string,bool> proof, WorkBudget budget, CancellationToken token)
+    {
+        int[] top = new int[s.W];
+        for (int x = 0; x < s.W; x++)
+        {
+            int y = 0;
+            while (y < s.H && s.Ink[y*s.W+x] == s.Paper) y++;
+            top[x] = y;
+        }
+        int steps = 0, proofs = 0;
+        string? found = null;
+        bool ambiguous = false;
+        var chars = new char[Math.Clamp(s.Row.Text.Length * 2 + 6, 32, 128)];
+        Search(0, 0, 0, 0);
+        return ambiguous || steps > 1200 || proofs > 80 ? null : found;
+
+        void Search(int count, int vertical, float next, int end)
+        {
+            token.ThrowIfCancellationRequested();
+            if (--budget.Nodes <= 0 || ambiguous || ++steps > 1200 || proofs > 80 || count+2 > chars.Length) return;
+            if (end == s.W)
+            {
+                var value = new string(chars,0,count);
+                if (--budget.Renders > 0 && ++proofs <= 80 && proof(value))
+                {
+                    if (found != null && found != value) ambiguous = true;
+                    found = value;
+                }
+                return;
+            }
+            int ink = end;
+            while (ink < s.W && top[ink] == s.H) ink++;
+            if (ink == s.W) return;
+            foreach (var glyph in atlas.Glyphs)
+            {
+                var box = glyph.Box;
+                if (box.Height > s.H) continue;
+                // Adjacent bearings may overlap, notably QX, italic tails and periods.
+                int limit = count == 0 ? 0 : Math.Min(ink, (int)(next + box.Left + atlas.Space + 2.1f));
+                for (int left = count == 0 ? 0 : Math.Max(0, end - 2); left <= limit; left++)
+                {
+                    int right = left + box.Width;
+                    if (right <= end || right > s.W) continue;
+                    int x = left - box.Left;
+                    float gap = count == 0 ? 0 : x - next;
+                    bool space = gap > atlas.Space * .5;
+                    if (Math.Abs(gap - (space ? atlas.Space : 0)) > 2.1f) continue;
+                    int origin = count == 0 ? top[left+glyph.Anchor] - glyph.First - box.Top : vertical;
+                    int y = origin + box.Top;
+                    if (y < 0 || y + box.Height > s.H) continue;
+                    int peak = left + glyph.Anchor;
+                    if (top[peak] != y + glyph.First || !SameInk(s.Ink[(y+glyph.First)*s.W+peak], glyph.Mask[glyph.First*box.Width+glyph.Anchor], s)) continue;
+                    bool ok = true;
+                    for (int col = 0; ok && col < box.Width; col++)
+                    {
+                        if (left+col < end || col == box.Width-1 && box.Width > 2) continue;
+                        for (int j = 0; j < s.H; j++)
+                        {
+                            byte value = j < y || j >= y+box.Height ? s.Paper : glyph.Mask[(j-y)*box.Width+col];
+                            if (!SameInk(value, s.Ink[j*s.W+left+col], s)) { ok = false; break; }
+                        }
+                    }
+                    if (!ok) continue;
+                    int n = count;
+                    if (space) chars[n++] = ' ';
+                    chars[n++] = glyph.Letter;
+                    Search(n,origin,x+glyph.Advance,right);
+                    if (budget.Exhausted || ambiguous || steps > 1200 || proofs > 80) return;
+                }
+            }
+        }
+    }
+
+    private static List<TextWordRegion>? Words(Strip strip, string text, Font font, Graphics g, StringFormat fmt)
+    {
+        var words = new List<TextWordRegion>();
+        int start = 0, left = 0;
+        foreach (string value in text.Split(' '))
+        {
+            int end = start + value.Length;
+            int right = strip.W;
+            if (end < text.Length)
+            {
+                int mid = (int)Math.Round(g.MeasureString(text[..end], font,4096,fmt).Width +
+                    g.MeasureString(" ",font,4096,fmt).Width / 2);
+                right = Enumerable.Range(mid-4,9).Where(x => x > left && x < strip.W-1 &&
+                    Enumerable.Range(0, strip.H).All(y => strip.Ink[y*strip.W+x] == strip.Paper))
+                    .OrderBy(x => Math.Abs(x-mid)).FirstOrDefault();
+                if (right == 0) return null;
+            }
+            int x0 = right, x1 = left, y0 = strip.H, y1 = 0;
+            for (int x = left; x < right; x++)
+            for (int y = 0; y < strip.H; y++)
+            {
+                if (strip.Ink[y*strip.W+x] == strip.Paper) continue;
+                x0 = Math.Min(x0,x); x1 = Math.Max(x1,x+1);
+                y0 = Math.Min(y0,y); y1 = Math.Max(y1,y+1);
+            }
+            if (x1 <= x0) return null;
+            words.Add(new TextWordRegion { Text = value, Bounds = new Rectangle(
+                strip.Area.X+x0,strip.Area.Y+y0,x1-x0,y1-y0) });
+            start = end+1;
+            left = right;
+        }
+        return words;
+    }
+}

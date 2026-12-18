@@ -126,6 +126,7 @@ internal static partial class OfflineOcrEngine
                     OcrFileListSpacing.Recover(primary, snapshot, token);
                     OcrIdentifierGlyphs.Recover(primary, snapshot, token);
                     global::SnipStudio.OcrPunctuationRecovery.VerifyPrintedRows(primary, snapshot, token);
+                    OcrFontProof.Recover(primary, snapshot, token);
                 }
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
                     $"layout={(reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
