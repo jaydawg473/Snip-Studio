@@ -372,6 +372,96 @@ internal static partial class OcrFontProof
         }
     }
 
+    // Dialog values may use a larger fixed-pitch face than their labels.
+    // The provider's character count suggests a pitch, never the spelling.
+    private static TextLineRegion? ReadIdentifierField(Strip run, string hint, Graphics measure,
+        StringFormat format, MonoRaster raster, CancellationToken token)
+    {
+        string compact = hint.Replace(" ", "");
+        if (compact.Length is < 6 or > 48 || compact.Any(c => c is < '!' or > '~') ||
+            !compact.Any(char.IsAsciiLetter) || !compact.Any(char.IsAsciiDigit)) return null;
+        using var reference = new Font("Consolas", 20, GraphicsUnit.Pixel);
+        if (reference.Name != "Consolas") return null;
+        float advance = measure.MeasureString("M", reference, 4096, format).Width / reference.Size;
+        float size = (run.W + run.H * .15f) / compact.Length / advance;
+        foreach (int candidate in new[] { (int)Math.Floor(size), (int)Math.Ceiling(size) }
+            .Distinct().OrderBy(n => Math.Abs(n - size)))
+        {
+            if (candidate is < 12 or > 30 || candidate < run.H || candidate > run.H * 1.8) continue;
+            token.ThrowIfCancellationRequested();
+            using var font = new Font(reference.FontFamily, candidate, GraphicsUnit.Pixel);
+            float pitch = measure.MeasureString("M", font, 4096, format).Width;
+            if (Math.Abs(run.W - compact.Length * pitch) > pitch * .65f) continue;
+            var glyphs = PhaseAlphabet(run, font, format, raster, token);
+            if (glyphs == null) return null;
+            var decoded = PhaseLine(run, glyphs, pitch, token)?.Line;
+            if (decoded == null)
+                decoded = ConfirmIdentifierFringe(run, compact, font, format, pitch, glyphs, token);
+            if (decoded != null && decoded.Text.Length == compact.Length && decoded.Words.Count == 1 &&
+                decoded.Text.Any(char.IsAsciiDigit)) return decoded;
+        }
+        return null;
+    }
+
+    // ClearType hinting can shift intermediate shades on a diagonal.
+    // Permit a single letter already confirmed by native OCR to differ
+    // by one shade at up to two interior pixels. Every changed character,
+    // digit, separator and space must still match the unmodified capture.
+    private static TextLineRegion? ConfirmIdentifierFringe(Strip run, string hint, Font font, StringFormat format,
+        float pitch, List<PhaseGlyph> glyphs, CancellationToken token)
+    {
+        using var canvas = new Bitmap(run.W + 64, Cell);
+        using var draw = Graphics.FromImage(canvas);
+        using var brush = new SolidBrush(Gray(run.Pen));
+        draw.Clear(Gray(run.Paper));
+        draw.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        draw.DrawString(hint, font, brush, Pad, Pad, format);
+        draw.Flush();
+        var pixels = TextRecognition.ReadPixels(canvas);
+        var box = Bounds(pixels, canvas.Width, 0, canvas.Width, run.Paper);
+        if (box.Size != run.Area.Size) return null;
+        int contrast = Math.Abs(run.Pen - run.Paper);
+        var ink = (byte[])run.Ink.Clone();
+        int confirmed = -1;
+        for (int col = 0; col < hint.Length; col++)
+        {
+            if (!char.IsAsciiLetter(hint[col])) continue;
+            int left = (int)Math.Round(col * pitch) + Pad - box.X;
+            int right = (int)Math.Round((col + 1) * pitch) + Pad - box.X;
+            int first = -1, second = -1, support = 0;
+            bool valid = true;
+            for (int y = 0; valid && y < run.H; y++)
+            for (int x = Math.Max(0, left); x < Math.Min(right, run.W); x++)
+            {
+                int i = y * run.W + x;
+                byte v = pixels[4 * ((box.Y + y) * canvas.Width + box.X + x) + 1];
+                if (v == run.Ink[i])
+                {
+                    if (v != run.Paper) support++;
+                    continue;
+                }
+                if (x <= left + 1 || x >= right - 1 || y == 0 || y == run.H - 1 ||
+                    second >= 0 || Math.Abs(v - run.Ink[i]) * 5 > contrast)
+                {
+                    valid = false;
+                    break;
+                }
+                if (first < 0) first = i;
+                else second = i;
+            }
+            if (!valid || first < 0 || support < 40) continue;
+            if (confirmed >= 0) return null;
+            confirmed = col;
+            foreach (int index in new[] { first, second })
+                if (index >= 0)
+                    ink[index] = pixels[4 * ((box.Y + index / run.W) * canvas.Width + box.X + index % run.W) + 1];
+        }
+        if (confirmed < 0) return null;
+        var verified = PhaseLine(run with { Ink = ink }, glyphs, pitch, token);
+        if (verified is not { } match || Math.Abs(match.X - (run.Area.X + Pad - box.X)) > .5f) return null;
+        return match.Line.Text.Length == hint.Length && match.Line.Text[confirmed] == hint[confirmed] ? match.Line : null;
+    }
+
     private static void RecoverDesktopRuns(TextRecognitionResult result, Bitmap image, CancellationToken token,
         Strip? retry = null, string? suffix = null)
     {
@@ -387,7 +477,7 @@ internal static partial class OcrFontProof
         var widths = new Dictionary<(DesktopFace,char,char),int>();
         var budget = new WorkBudget();
         MonoRaster? dialogRaster = null;
-        int probes = 0, fractionalProbes = 0, renders = 0;
+        int identifierProbes = 0, probes = 0, fractionalProbes = 0, renders = 0;
         var changes = new List<(Strip run, TextLineRegion[] old, TextLineRegion next)>();
         var runs = retry != null ? new List<Strip> { retry } :
             DesktopRuns(image,result,token,true).Concat(DesktopRuns(image,result,token,false))
@@ -493,6 +583,19 @@ internal static partial class OcrFontProof
             {
                 if (old.Length != 1 || fixedLine.Text != hint) changes.Add((run,old,fixedLine));
                 continue;
+            }
+            if (scaledLabel && old.Length == 1 && identifierProbes < 6 && hint.Any(char.IsAsciiDigit) &&
+                hint.Any(char.IsAsciiLetter) && result.Lines.Any(label =>
+                    Math.Abs(label.Bounds.Left - run.Area.Left) < 4 && label.Bounds.Bottom < run.Area.Top &&
+                    run.Area.Top - label.Bounds.Bottom < 2 * run.H && label.Text.Any(char.IsLetter)))
+            {
+                identifierProbes++;
+                if (ReadIdentifierField(run, hint, g, fmt, dialogRaster ??= new MonoRaster(image.Width+64), token)
+                    is { } identifier)
+                {
+                    if (identifier.Text != hint) changes.Add((run, old, identifier));
+                    continue;
+                }
             }
             var known = prior.ToArray();
             IEnumerable<DesktopFace> Candidates()

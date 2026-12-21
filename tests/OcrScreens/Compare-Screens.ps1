@@ -1,14 +1,14 @@
 #Requires -Version 7.0
 [CmdletBinding(DefaultParameterSetName='Score')]
 param(
-    [ValidateSet('B','C','D','E','F','G','H','I','J','K','L','M','N','O')][string]$Set = 'B',
+    [ValidateSet('B','C','D','E','F','G','H','I','J','K','L','M','N','O','P')][string]$Set = 'B',
     [Parameter(Mandatory,ParameterSetName='Prepare')][string]$WriteManifest,
     [Parameter(Mandatory,ParameterSetName='Score')][string]$Report
 )
 $ErrorActionPreference = 'Stop'
 $root = if ($Set -eq 'B') { $PSScriptRoot } else { Join-Path $PSScriptRoot $Set }
 $expected = @(Get-Content -LiteralPath "$root/expected.json" -Raw | ConvertFrom-Json)
-if ($expected.Count -ne @{B=12;C=8;D=6;E=12;F=12;G=12;H=12;I=12;J=12;K=12;L=12;M=12;N=12;O=12}[$Set] -or
+if ($expected.Count -ne @{B=12;C=8;D=6;E=12;F=12;G=12;H=12;I=12;J=12;K=12;L=12;M=12;N=12;O=12;P=12}[$Set] -or
     ($expected.Name | Sort-Object -Unique).Count -ne $expected.Count) { throw 'Incomplete screenshot set' }
 $fixtures = foreach ($test in $expected) {
     if ($test.Name -notmatch '^[0-9]{2}$') { throw 'Invalid fixture name' }

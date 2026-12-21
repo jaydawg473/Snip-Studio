@@ -238,7 +238,7 @@ public sealed partial class EditorSession
         if (source.IsCodeLayout) return OcrCodeLayout.WithIndentation(source.Lines) ?? source.Text;
         // A form's aligned fields and footer buttons are individual controls,
         // even when their left edges happen to line up like table columns.
-        if (source.NativeResult.IsCaptionedDialog) return source.Text;
+        if (source.HasFormControls || source.NativeResult.IsCaptionedDialog) return source.Text;
         return PrepareRecognizedTable(source) is { RowCount: >= 3 } table ? table.ReadingText : source.Text;
     }
 

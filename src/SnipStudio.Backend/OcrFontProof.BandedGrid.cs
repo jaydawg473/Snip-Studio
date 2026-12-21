@@ -142,8 +142,17 @@ internal static partial class OcrFontProof
         int pitch=bands[1].Bottom-bands[1].Top;
         if(pitch is <16 or >64 || Math.Abs(head.Bottom-head.Top-pitch)>Math.Max(6,(pitch+3)/4) ||
             bands.Skip(1).Any(b=>Math.Abs(b.Bottom-b.Top-pitch)>3)) return false;
+        if(TryReadMonoGrid(result,source,pixels,bands,token)) return true;
+        // A scrollbar spans the header too. Treat it as separate chrome
+        // only when its track, gutter and a single rectangular thumb are
+        // all accounted for, without clipping any native text.
+        int tableRight=width;
+        while(tableRight>width-32 && Shade(tableRight-1,head.Top+1)!=head.Color) tableRight--;
+        if(width-tableRight is <5 or >=32 ||
+            result.Lines.Any(l=>l.Bounds.Right>tableRight) ||
+            !IsGridScrollbar(pixels,width,tableRight,head.Top,bands[^1].Bottom,token)) tableRight=width;
         var edges=new List<int>{-1};
-        for(int x=0;x<width;x++)
+        for(int x=0;x<tableRight;x++)
         {
             byte color=Shade(x,head.Top+1);
             if(color==head.Color || Shade(x,head.Bottom-2)!=color) continue;
@@ -154,7 +163,7 @@ internal static partial class OcrFontProof
         // Borderless lists can mix proportional labels with monospaced
         // timestamps. Infer gutters only from whitespace shared by every
         // row. Each column must still have a header and fully verified ink.
-        bool borderless=edges.Count==1 && bands.Count>=5;
+        bool borderless=edges.Count==1 && bands.Count>=5 && tableRight==width;
         if((uniform || selected) && borderless) return false;
         if(borderless)
         {
@@ -176,7 +185,7 @@ internal static partial class OcrFontProof
                 blank=0;
             }
         }
-        if(width-edges[^1]>4) edges.Add(width);
+        if(tableRight-edges[^1]>4) edges.Add(tableRight);
         if(edges.Count is <4 or >17 || (edges.Count-1)*bands.Count>240 ||
             edges.Zip(edges.Skip(1),(x,y)=>y-x).Any(size=>size is <24 or >900)) return false;
         var grid=new OcrGridRecovery.Grid(edges.ToArray(),bands.Select(b=>b.Top-1).Append(height).ToArray());
@@ -430,7 +439,7 @@ internal static partial class OcrFontProof
         // read and a proven cell, with the same extent to one pixel.
         bool ConfirmedNumber(RectangleF mark)
         {
-            if(borderless || mark.Top<head.Bottom || !edges.Any(x=>x>mark.Right && x<width-1)) return false;
+            if(borderless || mark.Top<head.Bottom || !edges.Any(x=>x>mark.Right && x<tableRight-1)) return false;
             // An icon detector can claim just the right-hand end of a
             // number (especially percentages and grouped quantities).
             // The complete cell has already passed independent raster
@@ -487,9 +496,21 @@ internal static partial class OcrFontProof
                         l.Text.StartsWith(r.Text[..2],StringComparison.Ordinal)));
             }
             if(cell.Text.Length==0 || !cell.Text.All(char.IsAsciiDigit)) return false;
-            return result.Lines.Any(l=>l.Bounds.IntersectsWith(mark) &&
+            if(result.Lines.Any(l=>l.Bounds.IntersectsWith(mark) &&
                 (l.Text==cell.Text || cell.Text=="0" && l.Text is "o" or "O") &&
-                cell.RecognitionClipBounds.Contains(Rectangle.Round(l.Bounds)));
+                cell.RecognitionClipBounds.Contains(Rectangle.Round(l.Bounds)))) return true;
+            // Some icon annotations entirely suppress the native token.
+            // Only reclaim a whole, independently rendered multi-digit
+            // value in an otherwise corroborated right-aligned column.
+            if(cell.Text.Length<2 || Math.Abs(cell.Bounds.Left-mark.Left)>1 ||
+                result.Lines.Any(l=>l.Bounds.IntersectsWith(mark))) return false;
+            var column=lines.Where(l=>l.Bounds.Top>=head.Bottom &&
+                l.RecognitionClipBounds.Left==cell.RecognitionClipBounds.Left &&
+                l.RecognitionClipBounds.Right==cell.RecognitionClipBounds.Right).ToArray();
+            return column.Length>=5 && column.All(l=>l.Text.Length>=2 && l.Text.All(char.IsAsciiDigit) &&
+                Math.Abs(l.Bounds.Right-cell.Bounds.Right)<=3) &&
+                column.Count(l=>result.Lines.Any(n=>n.Text==l.Text && n.Bounds.IntersectsWith(l.Bounds) &&
+                    l.RecognitionClipBounds.Contains(Rectangle.Round(n.Bounds))))>=column.Length-1;
         }
         var numbers=result.ProtectedGraphics.Where(ConfirmedNumber).ToHashSet();
         numbers.UnionWith(labels);
@@ -505,6 +526,41 @@ internal static partial class OcrFontProof
             result.Message+=" One table cell has indistinguishable letter shapes. Check the original image.";
         result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
         return true;
+    }
+
+    private static bool IsGridScrollbar(byte[] pixels,int width,int left,int top,int bottom,CancellationToken token)
+    {
+        int ColorAt(int x,int y) => BitConverter.ToInt32(pixels,(y*width+x)*4);
+        int gutter=ColorAt(left,top), start=left, end=width;
+        while(start<end && ColorAt(start,top)==gutter) start++;
+        while(end>start && ColorAt(end-1,top)==gutter) end--;
+        if(end-start is <4 or >22) return false;
+        int track=ColorAt(start,top), thumb=0;
+        Rectangle grip=Rectangle.Empty;
+        for(int y=top;y<bottom;y++)
+        {
+            token.ThrowIfCancellationRequested();
+            int first=end,last=-1;
+            for(int x=left;x<width;x++)
+            {
+                int pixel=ColorAt(x,y);
+                if(x<start || x>=end)
+                {
+                    if(pixel!=gutter) return false;
+                    continue;
+                }
+                if(pixel==track) continue;
+                if(x==start || x==end-1 || last>=0 && x!=last+1) return false;
+                if(grip.IsEmpty && last<0) thumb=pixel;
+                if(pixel!=thumb) return false;
+                first=Math.Min(first,x);
+                last=x;
+            }
+            if(last<0) continue;
+            if(!grip.IsEmpty && (grip.Left!=first || grip.Right!=last+1 || grip.Bottom!=y)) return false;
+            grip=Rectangle.FromLTRB(first,grip.IsEmpty ? y : grip.Top,last+1,y+1);
+        }
+        return grip.Width>=2 && grip.Height>=Math.Max(12,grip.Width*2);
     }
 
     private static Rectangle MatchListGraphic(Bitmap source,Rectangle box,Rectangle ink,Rectangle first,
@@ -598,7 +654,7 @@ internal static partial class OcrFontProof
                 {
                     // Faint edge coverage can round to paper. Keep the
                     // strong strokes, bounding box and native text fixed.
-                    if(text!=s.Row.Text || ++edges>6 || Math.Abs(original-actual)>42 ||
+                    if(text!=s.Row.Text && !checkSeparator || ++edges>6 || Math.Abs(original-actual)>42 ||
                         Math.Abs(original-s.Paper)>42 || Math.Abs(actual-s.Paper)>42) return false;
                 }
                 diff+=Math.Abs(original-actual);
@@ -674,6 +730,26 @@ internal static partial class OcrFontProof
                             // An isolated hyphen can be lost between an initial
                             // and a number. Require a unique complete rendering.
                             string hint=s.Row.Text;
+                            // An upper/lower-case substitution can also hide
+                            // a word break. Check the initial's alternate case
+                            // with at most one missing inter-word space, using
+                            // the original label's antialiasing tolerance.
+                            if(value==null && hint.Length is >=2 and <=40 && char.IsAsciiLetter(hint[0]))
+                            {
+                                char initial=char.IsAsciiLetterUpper(hint[0]) ?
+                                    char.ToLowerInvariant(hint[0]) : char.ToUpperInvariant(hint[0]);
+                                string alternate=initial+hint[1..];
+                                for(int at=0;at<alternate.Length;at++)
+                                {
+                                    if(at>0 && (!char.IsAsciiLetterOrDigit(alternate[at-1]) ||
+                                        !char.IsAsciiLetterOrDigit(alternate[at]))) continue;
+                                    if(--budget.Renders<=0) return false;
+                                    string candidate=at==0 ? alternate : alternate.Insert(at," ");
+                                    if(!Matches(s,candidate,font,checkSeparator:true)) continue;
+                                    if(value!=null) { value=null;break; }
+                                    value=candidate;
+                                }
+                            }
                             if(value==null && hint.Length is >=2 and <=24 && hint.Any(char.IsAsciiDigit)
                                 && hint.Any(char.IsAsciiLetter) && hint.All(char.IsAsciiLetterOrDigit))
                             {

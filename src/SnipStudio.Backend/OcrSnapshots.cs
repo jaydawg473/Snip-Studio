@@ -68,6 +68,7 @@ public sealed class OcrSnapshot
     public int IndependentRegions { get; }
     public int RetriedRegions { get; }
     internal bool IsCodeLayout { get; }
+    internal bool HasFormControls { get; }
     public string? TimingBreakdown { get; }
     public bool HasUncertainClippedText { get; }
     public bool WasResized { get; }
@@ -104,7 +105,9 @@ public sealed class OcrSnapshot
         };
         native.ProtectedGraphics.AddRange(result.ProtectedGraphics);
         var lines = new List<OcrLineSnapshot>(result.Lines.Count);
-        foreach (var source in VerticalReadingOrder(result))
+        var ordered = VerticalReadingOrder(result, out bool form);
+        HasFormControls = form;
+        foreach (var source in ordered)
         {
             // Keep each line's words and text verbatim, including duplicates.
             // Both the editor and selection use the same detached line order.
@@ -140,8 +143,9 @@ public sealed class OcrSnapshot
         NativeResult = native;
     }
 
-    private static IEnumerable<NativeLine> VerticalReadingOrder(NativeOcrResult result)
+    private static IEnumerable<NativeLine> VerticalReadingOrder(NativeOcrResult result, out bool form)
     {
+        form = false;
         var lines = result.Lines;
         if (lines.Count is < 2 or > 4096 ||
             (result.TextAngle is double angle && (!double.IsFinite(angle) || Math.Abs(angle) > 2)))
@@ -161,9 +165,20 @@ public sealed class OcrSnapshot
                 inverted |= MidpointY(bounds) < MidpointY(previous) && !SameTextRow(bounds, previous);
             }
         }
-        if (!inverted) return lines;
+        bool inspectForm = !result.IsCodeLayout && result.DetectedGrid == null && lines.Count is >= 10 and <= 80;
+        if (!inverted && !inspectForm) return lines;
 
         int[] order = Enumerable.Range(0, lines.Count).OrderBy(index => MidpointY(lines[index].Bounds)).ToArray();
+        if (inspectForm)
+        {
+            int[] candidate = (int[])order.Clone();
+            if (HasDetachedFormActions(lines, candidate))
+            {
+                form = true;
+                return candidate.Select(index => lines[index]);
+            }
+        }
+        if (!inverted) return lines;
         if (!HasSingleVerticalFlow(lines))
         {
             // Preserve the provider's reading order for prose columns and wrapped cells.
@@ -182,6 +197,55 @@ public sealed class OcrSnapshot
             start = end;
         }
         return order.Select(index => lines[index]);
+    }
+
+    // Forms can have a title and status, an instruction, aligned fields, then
+    // right-aligned actions. Resolve the flow before table inference, even
+    // when the provider has already supplied the controls in reading order.
+    private static bool HasDetachedFormActions(List<NativeLine> lines, int[] order)
+    {
+        var rows = new List<RectangleF[]>();
+        float height = lines.Select(line => line.Bounds.Height).Order().ElementAt(lines.Count / 2);
+        float previousBottom = 0;
+        for (int start = 0; start < order.Length;)
+        {
+            var anchor = lines[order[start]].Bounds;
+            int end = start + 1;
+            while (end < order.Length && SameTextRow(anchor, lines[order[end]].Bounds)) end++;
+            if (end - start > 3) return false;
+            Array.Sort(order, start, end - start, Comparer<int>.Create((a, b) =>
+                lines[a].Bounds.Left.CompareTo(lines[b].Bounds.Left)));
+            var row = order[start..end].Select(i => lines[i].Bounds).ToArray();
+            if (row.Any(r => r.Top < previousBottom)) return false;
+            for (int i = 1; i < row.Length; i++)
+                if (row[i].Left - row[i - 1].Right < 2 * height) return false;
+            rows.Add(row);
+            previousBottom = row.Max(r => r.Bottom);
+            start = end;
+        }
+        if (rows.Count < 5 || rows[0].Length != 2 || rows[1].Length != 1 ||
+            rows[^1].Length < 2 || rows[^2].Length < 2) return false;
+
+        int first = 2;
+        while (first < rows.Count - 1 && rows[first].Length == 1) first++;
+        if (rows.Count - 1 - first < 2) return false;
+        var columns = rows[first];
+        var actions = rows[^1];
+        if (rows[1][0].Height < 1.22f * height && rows[1][0].Right <= columns[1].Left)
+            return false;
+        if (actions[^2].Left < columns[0].Left + 6 * height ||
+            actions[^2].Width > 10 * height || actions[^1].Width > 10 * height ||
+            actions.Min(r => r.Top) - rows[^2].Max(r => r.Bottom) < height ||
+            Math.Abs(columns[^1].Left - actions[^1].Left) < 2 * height)
+            return false;
+        for (int i = first; i < rows.Count - 1; i++)
+        {
+            var row = rows[i];
+            if (row.Length != columns.Length) return false;
+            for (int j = 0; j < row.Length; j++)
+                if (Math.Abs(row[j].Left - columns[j].Left) > height * 2) return false;
+        }
+        return true;
     }
 
     // A dialog or conversation can have a narrow set of controls returned

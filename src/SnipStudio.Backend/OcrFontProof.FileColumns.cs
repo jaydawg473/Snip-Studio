@@ -38,19 +38,28 @@ internal static partial class OcrFontProof
         TextLineRegion[] files, CancellationToken token)
     {
         var frame = new Rectangle(Point.Empty,source.Size);
-        foreach (var mark in result.Lines.Where(l => l.Text.Length == 1 && l.Words.Count == 1 &&
-            l.Words[0].Footprint == null && l.RecognitionClipBounds.IsEmpty &&
-            l.ExcludedGraphicBounds.IsEmpty && l.Bounds.Width is >= 7 and <= 32 &&
-            l.Bounds.Height is >= 9 and <= 36).ToArray())
+        foreach (var mark in result.Lines.Where(l => l.Words.Count > 0 && l.Words[0].Text.Length == 1 &&
+            l.Words.All(w => w.Footprint == null) && l.RecognitionClipBounds.IsEmpty &&
+            l.ExcludedGraphicBounds.IsEmpty && l.Words[0].Bounds.Width is >= 7 and <= 32 &&
+            l.Words[0].Bounds.Height is >= 9 and <= 36).ToArray())
         {
             token.ThrowIfCancellationRequested();
-            var label = files.FirstOrDefault(f => f.Bounds.Left - mark.Bounds.Right is >= 3 and <= 20 &&
-                Math.Abs(f.Bounds.Top + f.Bounds.Height/2 - mark.Bounds.Top - mark.Bounds.Height/2) < 4);
-            if (label == null || result.ProtectedGraphics.Count >= 512) continue;
-            var box = Rectangle.Ceiling(RectangleF.Inflate(mark.Bounds,2,2));
+            // The same icon can be a standalone OCR line or the first
+            // word of a filename. Preserve all the remaining word regions.
+            var glyph = mark.Words[0].Bounds;
+            bool joined = mark.Words.Count > 1;
+            if (joined && (!files.Contains(mark) ||
+                !mark.Text.StartsWith(mark.Words[0].Text+" ",StringComparison.Ordinal) ||
+                mark.Words.Skip(1).Any(w => w.Bounds.Left < glyph.Right+3))) continue;
+            if (!joined && mark.Text.Length != 1) continue;
+            var label = joined ? mark.Words[1].Bounds : files.FirstOrDefault(f =>
+                f.Bounds.Left - glyph.Right is >= 3 and <= 20 &&
+                Math.Abs(f.Bounds.Top + f.Bounds.Height/2 - glyph.Top - glyph.Height/2) < 4)?.Bounds;
+            if (label == null || label.Value.Left-glyph.Right > 20 || result.ProtectedGraphics.Count >= 512) continue;
+            var box = Rectangle.Ceiling(RectangleF.Inflate(glyph,2,2));
             if (!frame.Contains(box) || result.Lines.Any(l => l != mark && l.Bounds.IntersectsWith(box)) ||
                 Crop(source,mark,box) is not { } icon || icon.W < 7 || icon.H <= icon.W ||
-                Math.Abs(icon.W-mark.Bounds.Width) > 2 || Math.Abs(icon.H-mark.Bounds.Height) > 2) continue;
+                Math.Abs(icon.W-glyph.Width) > 2 || Math.Abs(icon.H-glyph.Height) > 2) continue;
             var a = icon.Area;
             int border = source.GetPixel(a.Left,a.Top).ToArgb();
             int paper = source.GetPixel(a.Left+1,a.Top+1).ToArgb();
@@ -83,7 +92,7 @@ internal static partial class OcrFontProof
             foreach (var file in files)
             {
                 token.ThrowIfCancellationRequested();
-                if (Math.Abs(file.Bounds.Left-label.Bounds.Left) > 3) continue;
+                if (Math.Abs(file.Bounds.Left-label.Value.Left) > 3) continue;
                 int top = (int)Math.Round(file.Bounds.Top + (file.Bounds.Height-a.Height)/2);
                 for (int dy=-3; dy<=3; dy++)
                 {
@@ -98,7 +107,14 @@ internal static partial class OcrFontProof
             }
             if (matches.Count < 3) continue;
             if (!result.ProtectedGraphics.Contains(a)) result.ProtectedGraphics.Add(a);
-            result.Lines.Remove(mark);
+            if (joined)
+            {
+                mark.Text = mark.Text[2..];
+                mark.Words.RemoveAt(0);
+                mark.Bounds = mark.Words.Select(w => w.Bounds).Aggregate(RectangleF.Union);
+                mark.ExcludedGraphicBounds = a;
+            }
+            else result.Lines.Remove(mark);
             result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
         }
     }
@@ -113,12 +129,14 @@ internal static partial class OcrFontProof
         int right = (int)Math.Ceiling(sizes.Max(l => l.Bounds.Right));
         if (sizes.Any(l => right-l.Bounds.Right > 4) || right-left > 320 || left < 4) return;
         var gaps = new List<Strip>();
+        var missingNames = new List<Strip>();
+        int nameLeft = (int)files.Select(f => f.Bounds.Left).Order().ElementAt(files.Length/2);
         var names = new List<(Strip Run, TextLineRegion[] Parts)>();
         var frame = new Rectangle(Point.Empty,source.Size);
         foreach (var date in result.Lines)
         {
             token.ThrowIfCancellationRequested();
-            if (gaps.Count >= 6 && names.Count >= 8) break;
+            if (gaps.Count >= 6 && names.Count >= 8 && missingNames.Count >= 4) break;
             if (date.Bounds.Right + 8 >= left || !date.RecognitionClipBounds.IsEmpty ||
                 date.Bounds.Height is < 6 or > 30 ||
                 !Regex.IsMatch(date.Text, @"\A\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}(?:\s|\z)")) continue;
@@ -127,6 +145,22 @@ internal static partial class OcrFontProof
             var parts = result.Lines.Where(l => l.Bounds.Right + 8 < date.Bounds.Left &&
                 Math.Abs(l.Bounds.Top+l.Bounds.Height/2-cy) < half*.5)
                 .OrderBy(l => l.Bounds.Left).ToArray();
+            // An entirely omitted filename has no provider crop. Only
+            // probe a blank slot with both a date and size on this row,
+            // using the repeated text origin beyond any leading icons.
+            if (parts.Length == 0 && missingNames.Count < 4 &&
+                files.Count(f => Math.Abs(f.Bounds.Left-nameLeft) < 4) >= 3 &&
+                sizes.Any(s => Math.Abs(s.Bounds.Top+s.Bounds.Height/2-cy) < half*.5))
+            {
+                var field = Rectangle.FromLTRB(nameLeft-4,cy-half,(int)date.Bounds.Left-5,cy+half);
+                if (field.Width is >= 12 and <= 880 && frame.Contains(field) &&
+                    !result.ProtectedGraphics.Any(p => p.IntersectsWith(field)) &&
+                    !result.Lines.Any(l => l.Bounds.IntersectsWith(field) || l.ExcludedGraphicBounds.IntersectsWith(field)) &&
+                    !missingNames.Any(n => n.Area.IntersectsWith(field)) &&
+                    Crop(source,new TextLineRegion { Text = "" },field) is { } missing &&
+                    Math.Abs(missing.Area.Left-nameLeft) < 4 && Math.Abs(missing.Area.Top+missing.H/2-cy) < half*.5)
+                    missingNames.Add(missing);
+            }
             if (parts.Length is < 1 or > 2 ||
                 files.Count(f => Math.Abs(f.Bounds.Left-parts[0].Bounds.Left) < 4) < 3) continue;
             // A region retry can return just the tail of a name. Read the
@@ -156,7 +190,7 @@ internal static partial class OcrFontProof
                 Math.Abs(gap.Area.Right-right) <= 4 && Math.Abs(gap.Area.Top+gap.H/2-cy) < half*.5)
                 gaps.Add(gap);
         }
-        if (gaps.Count == 0 && names.Count == 0) return;
+        if (gaps.Count == 0 && names.Count == 0 && missingNames.Count == 0) return;
         var samples = new List<Strip>();
         foreach (var size in sizes.Take(12))
         {
@@ -170,6 +204,24 @@ internal static partial class OcrFontProof
         var alphabets = new Dictionary<(byte,byte,FontStyle),Atlas>();
         var budget = new WorkBudget();
         bool repaired = false;
+        if (missingNames.Count > 0)
+        {
+            using var canvas = new Bitmap(928,Cell);
+            using var g = Graphics.FromImage(canvas);
+            var seeds = samples.Take(5).ToArray();
+            foreach (var missing in missingNames)
+            {
+                token.ThrowIfCancellationRequested();
+                if (budget.Exhausted) break;
+                // With no native spelling, require a complete raster
+                // decode. Preserve visible truncation, never expand it.
+                if (!ReadProportionalCells(new[] { missing },seeds,canvas,g,format,budget,token) ||
+                    !Regex.IsMatch(missing.Row.Text,@"\S(?:\.[A-Za-z0-9]{1,10}|\.{3}|…)\z")) continue;
+                missing.Row.RecognitionClipBounds = Rectangle.Inflate(missing.Area,1,1);
+                result.Lines.Add(missing.Row);
+                repaired = true;
+            }
+        }
         foreach (var (run,parts) in names)
         {
             token.ThrowIfCancellationRequested();
@@ -235,9 +287,13 @@ internal static partial class OcrFontProof
         string alternate = result.RecoveryRawText;
         var sizes = result.Lines.Where(l => StorageSize.IsMatch(l.Text)).ToArray();
         if (sizes.Length < 3) return;
+        // A narrow size cell may itself be missing. A visible timestamp
+        // can still locate that row's filename and its leading graphic.
+        var anchors = sizes.Concat(result.Lines.Where(l =>
+            Regex.IsMatch(l.Text,@"\A\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}\s+\d{1,2}:\d{2}"))).ToArray();
         var names = result.Lines.Where(l => l.Text.Length is >= 5 and <= 120 &&
-            sizes.Any(s => s.Bounds.Left > l.Bounds.Right + 8 &&
-                Math.Abs(s.Bounds.Top-l.Bounds.Top) < 5)).ToArray();
+            anchors.Any(s => s.Bounds.Left > l.Bounds.Right + 8 &&
+                Math.Abs(s.Bounds.Top+s.Bounds.Height/2-l.Bounds.Top-l.Bounds.Height/2) < 5)).ToArray();
         var files = names.Where(l => Regex.IsMatch(l.Text, @"\.[A-Za-z0-9]{1,10}\z")).ToArray();
         if (files.Length < 3) return;
         ProtectFileIcons(result, source, files, token);

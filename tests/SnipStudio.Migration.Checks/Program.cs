@@ -528,6 +528,28 @@ internal static partial class Program
         Check(Snapshot(source).Text == "Options\r\nA\r\nB\r\nMore details\r\nC\r\n0007\r\n0008\r\n0009",
             "Regular parallel columns with unequal lengths stay in provider order");
 
+        var form = new[] {
+            Row("Inventory", 16, 8), Row("Area 7", 585, 9, 54),
+            Row("Review the inventory before saving", 16, 42, 351),
+            Row("Bin", 16, 84, 39), Row("Part", 282, 84, 30), Row("Lot", 524, 84, 29),
+            Row("01", 16, 111, 21), Row("070", 282, 113, 37), Row("0001", 524, 111, 45),
+            Row("Save", 430, 206, 46), Row("Back", 640, 207, 45)
+        };
+        source.Lines.Clear();
+        source.Lines.AddRange(form.OrderBy(line => line.Bounds.X));
+        var fieldOrder = Snapshot(source);
+        string expectedFields = string.Join("\r\n", form.Select(line => line.Text));
+        Check(fieldOrder.Text == expectedFields && session.PrepareRecognizedTextForCopy(fieldOrder) == expectedFields,
+            "Mixed headings, columns and detached buttons stay separate in reading order and copied text");
+        source.Lines.Clear();
+        source.Lines.AddRange(form);
+        Check(session.PrepareRecognizedTextForCopy(Snapshot(source)) == expectedFields,
+            "Already ordered controls do not get reinterpreted as a spreadsheet on copy");
+        source.Lines.Clear();
+        source.Lines.AddRange(form.OrderBy(line => line.Bounds.X));
+        source.IsCodeLayout = true;
+        Check(!Snapshot(source).HasFormControls, "Form grouping cannot override code layout");
+        source.IsCodeLayout = false;
         source.Lines.Clear();
         source.Lines.AddRange([next, body, last]);
         source.TextAngle = 15;

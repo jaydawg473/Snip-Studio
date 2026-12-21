@@ -357,7 +357,7 @@ internal static partial class OcrFontProof
         using var canvas = new Bitmap(96, Cell);
         using var g = Graphics.FromImage(canvas);
         foreach (int size in Enumerable.Range(10,17).OrderBy(size => Math.Abs(size * .8 - samples.Average(s => s.H))))
-        foreach (string family in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma" })
+        foreach (string family in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma", "Georgia" })
         {
             token.ThrowIfCancellationRequested();
             using var font = new Font(family, size, GraphicsUnit.Pixel);
