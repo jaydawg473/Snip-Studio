@@ -143,7 +143,8 @@ internal static partial class OcrFontProof
         return 0;
     }
 
-    private sealed record DesktopFace(string Name, int Height, FontStyle Style, bool Gdi, bool Transparent);
+    private sealed record DesktopFace(string Name, float Height, FontStyle Style, bool Gdi, bool Transparent,
+        bool ClearType = false);
 
     // TextRenderer without an explicit background can produce a fringe
     // darker than the actual brush. Probe the dominant non-background shade.
@@ -381,6 +382,22 @@ internal static partial class OcrFontProof
                     var face = new DesktopFace(family,size,style,mode!=1,mode==2);
                     if (!known.Contains(face)) yield return face;
                 }
+                // Scaled GDI+ labels can have fractional advances even
+                // when the glyphs themselves are grid fitted. Probe these
+                // only for missing spans between unaligned OCR fragments.
+                if (aligned || clipped || old.Length < 2 ||
+                    !old.Zip(old.Skip(1)).Any(p => p.Second.Bounds.Left-p.First.Bounds.Right > run.H))
+                    yield break;
+                int center = (int)Math.Round(run.H*1.16*2);
+                foreach (int half in Enumerable.Range(center-5,11).OrderBy(n => Math.Abs(n-center)))
+                foreach (var family in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma" })
+                foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
+                {
+                    if (probes >= 1200) yield break;
+                    if (half is < 20 or > 54) continue;
+                    var face = new DesktopFace(family,half/2f,style,false,false,ClearType:true);
+                    if (!known.Contains(face)) yield return face;
+                }
             }
             using var proofCanvas = new Bitmap(run.W+64,Cell);
             using var draw = Graphics.FromImage(proofCanvas);
@@ -393,7 +410,8 @@ internal static partial class OcrFontProof
                 if (budget.Exhausted || renders >= 450) break;
                 if (run.H > face.Height*1.3) continue;
                 using var font = new Font(face.Name,face.Height,face.Style,GraphicsUnit.Pixel);
-                var hintMode = face.Gdi ? TextRenderingHint.SystemDefault : TextRenderingHint.AntiAliasGridFit;
+                var hintMode = face.Gdi ? TextRenderingHint.SystemDefault :
+                    face.ClearType ? TextRenderingHint.ClearTypeGridFit : TextRenderingHint.AntiAliasGridFit;
                 g.TextRenderingHint = draw.TextRenderingHint = hintMode;
                 if (!known.Contains(face))
                 {

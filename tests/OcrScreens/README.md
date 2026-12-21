@@ -1,6 +1,6 @@
 # Windows screenshot OCR regressions
 
-These 38 synthetic Windows screenshots were labeled independently before their first runs on 2026-12-21. The labels and PNG hashes are fixed. These are now development regressions. They cannot estimate the probability of success on unseen screenshots.
+These 50 synthetic Windows screenshots were labeled independently before their first runs on 2026-12-21. The labels and PNG hashes are fixed. These are now development regressions. They cannot estimate the probability of success on unseen screenshots.
 
 * B (default, 12) covers files, tasks, chat, code and dialogs.
 * C (8) adds smaller type, alternating backgrounds, selected rows, dense grids and code.
@@ -8,7 +8,9 @@ These 38 synthetic Windows screenshots were labeled independently before their f
 
 * E (12) includes multiple DPI settings, currency columns, logs, dialog messages, a report, and an editor with indentation. First run on 6c201e4 passed 4 of 12 complete screens.
 
-Run all four sets separately with different output folders. Set `$set` to B, C, D or E. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
+* F (12) adds fractional spacing, adjacent debit and credit amounts, horizontal rules, and mixed fonts. First run on f27c7d8 passed 4 of 12 complete screens.
+
+Run all five sets separately with different output folders. Set `$set` to B, C, D, E or F. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
 
 Use PowerShell 7 and the signed migration checks with the release OCR bundle. Choose a new output directory outside the installation.
 
@@ -20,7 +22,7 @@ New-Item -ItemType Directory -Path $output
 $report = Join-Path $output 'results/ocr-fixture-checks.json'
 $score = ./tests/OcrScreens/Compare-Screens.ps1 -Set $set -Report $report
 $score | Format-Table
-if ($score.Count -ne @{B=12;C=8;D=6;E=12}[$set] -or ($score | Where-Object { !$_.Exact -or !$_.CopyAll -or !$_.Workflow })) {
+if ($score.Count -ne @{B=12;C=8;D=6;E=12;F=12}[$set] -or ($score | Where-Object { !$_.Exact -or !$_.CopyAll -or !$_.Workflow })) {
     throw 'Screenshot acceptance incomplete'
 }
 ```

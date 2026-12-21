@@ -205,7 +205,8 @@ internal static partial class OcrFontProof
         return read;
     }
 
-    private static bool CoversOriginal(TextRecognitionResult result, IEnumerable<TextLineRegion> replacements)
+    private static bool CoversOriginal(TextRecognitionResult result, IEnumerable<TextLineRegion> replacements,
+        Func<RectangleF,bool>? divider = null)
     {
         var runs = replacements.ToArray();
         if (runs.Any(r => result.ProtectedGraphics.Any(p=>r.Bounds.IntersectsWith(p)))) return false;
@@ -219,8 +220,15 @@ internal static partial class OcrFontProof
         }
         foreach (var line in result.Lines)
         {
-            if (!line.ExcludedGraphicBounds.IsEmpty ||
-                (line.Words.Count==0 ? !Covered(line.Bounds) : line.Words.Any(w=>!Covered(w.Bounds))))
+            if (!line.ExcludedGraphicBounds.IsEmpty)
+            {
+                var replacement = runs.FirstOrDefault(r=>r.Bounds.IntersectsWith(line.Bounds));
+                if (replacement==null || replacement.Bounds.IntersectsWith(line.ExcludedGraphicBounds) ||
+                    !result.ProtectedGraphics.Contains(line.ExcludedGraphicBounds)) return false;
+                replacement.ExcludedGraphicBounds=line.ExcludedGraphicBounds;
+            }
+            if (line.Words.Count==0 ? !Covered(line.Bounds) :
+                line.Words.Any(w=>!Covered(w.Bounds) && (w.Text.Length!=1 || divider?.Invoke(w.Bounds)!=true)))
                 return false;
             // A verified run may cross a spurious native column split.
             // Restrict editing to its exact ink instead of retaining a

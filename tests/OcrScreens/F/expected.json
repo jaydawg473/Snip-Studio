@@ -1,0 +1,553 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "F60423F47B2E7D876B8CB822F4BAE0EC6F92387552731637732EE66C024B8F84",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "Hub layout_R3.1.pdf",
+      "2/16/2025 9:02 AM",
+      "PDF Document",
+      "1,772 KB",
+      "export-0471.csv",
+      "2/15/2025 4:10 PM",
+      "CSV File",
+      "49 KB",
+      "LH_006-B (copy).dwg",
+      "2/15/2025 1:28 PM",
+      "Drawing",
+      "8,043 KB",
+      "notes & fixes.txt",
+      "2/14/2025 11:17 AM",
+      "Text Document",
+      "3 KB",
+      "Queue history",
+      "2/13/2025 3:54 PM",
+      "File folder",
+      "rack-12.7z",
+      "2/12/2025 10:08 AM",
+      "7Z Archive",
+      "812 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "Hub layout_R3.1.pdf",
+        "2/16/2025 9:02 AM",
+        "PDF Document",
+        "1,772 KB"
+      ],
+      [
+        "export-0471.csv",
+        "2/15/2025 4:10 PM",
+        "CSV File",
+        "49 KB"
+      ],
+      [
+        "LH_006-B (copy).dwg",
+        "2/15/2025 1:28 PM",
+        "Drawing",
+        "8,043 KB"
+      ],
+      [
+        "notes & fixes.txt",
+        "2/14/2025 11:17 AM",
+        "Text Document",
+        "3 KB"
+      ],
+      [
+        "Queue history",
+        "2/13/2025 3:54 PM",
+        "File folder",
+        ""
+      ],
+      [
+        "rack-12.7z",
+        "2/12/2025 10:08 AM",
+        "7Z Archive",
+        "812 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "66B54D7C6A77E8980C8835A0BFD843D11EEC5F11E4FA30A629513359E58C127C",
+    "ExpectedLines": [
+      "Line",
+      "Item number",
+      "Qty",
+      "Unit cost",
+      "Extension",
+      "Notes",
+      "0010",
+      "MR-74C.92",
+      "16",
+      "$8.41",
+      "$134.56",
+      "Hold",
+      "0020",
+      "CA-0087-A",
+      "3",
+      "$112.00",
+      "$336.00",
+      "0030",
+      "X3/8-12N",
+      "120",
+      "$0.15",
+      "$18.00",
+      "Bin 04",
+      "0040",
+      "LZ-9910+",
+      "1",
+      "$1,742.36",
+      "$1,742.36",
+      "Inspect",
+      "0050",
+      "ADJ-CR",
+      "1",
+      "($24.50)",
+      "($24.50)",
+      "Credit",
+      "0060",
+      "X3/8-12N",
+      "40",
+      "$0.15",
+      "$6.00"
+    ],
+    "Table": [
+      [
+        "Line",
+        "Item number",
+        "Qty",
+        "Unit cost",
+        "Extension",
+        "Notes"
+      ],
+      [
+        "0010",
+        "MR-74C.92",
+        "16",
+        "$8.41",
+        "$134.56",
+        "Hold"
+      ],
+      [
+        "0020",
+        "CA-0087-A",
+        "3",
+        "$112.00",
+        "$336.00",
+        ""
+      ],
+      [
+        "0030",
+        "X3/8-12N",
+        "120",
+        "$0.15",
+        "$18.00",
+        "Bin 04"
+      ],
+      [
+        "0040",
+        "LZ-9910+",
+        "1",
+        "$1,742.36",
+        "$1,742.36",
+        "Inspect"
+      ],
+      [
+        "0050",
+        "ADJ-CR",
+        "1",
+        "($24.50)",
+        "($24.50)",
+        "Credit"
+      ],
+      [
+        "0060",
+        "X3/8-12N",
+        "40",
+        "$0.15",
+        "$6.00",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "F71068DDEC863F26E2D85D752B18A3F5E2781AA7741898901E36A01BD06543B0",
+    "ExpectedLines": [
+      "Timestamp",
+      "Level",
+      "Worker",
+      "Message",
+      "08:01:17.025",
+      "INFO",
+      "pool-2",
+      "Connected to node W7",
+      "08:01:19.612",
+      "WARN",
+      "io-03",
+      "Empty key at offset 0xAC4",
+      "08:01:19.785",
+      "INFO",
+      "Queue depth = 17",
+      "08:01:20.034",
+      "ERROR",
+      "io-03",
+      "Read failed (E-108)",
+      "08:01:20.503",
+      "DEBUG",
+      "pool-2",
+      "retry[1] in 250 ms",
+      "08:01:20.781",
+      "INFO",
+      "io-03",
+      "Received 4,096 bytes",
+      "08:01:22.651",
+      "INFO",
+      "Batch #A70 closed"
+    ],
+    "Table": [
+      [
+        "Timestamp",
+        "Level",
+        "Worker",
+        "Message"
+      ],
+      [
+        "08:01:17.025",
+        "INFO",
+        "pool-2",
+        "Connected to node W7"
+      ],
+      [
+        "08:01:19.612",
+        "WARN",
+        "io-03",
+        "Empty key at offset 0xAC4"
+      ],
+      [
+        "08:01:19.785",
+        "INFO",
+        "",
+        "Queue depth = 17"
+      ],
+      [
+        "08:01:20.034",
+        "ERROR",
+        "io-03",
+        "Read failed (E-108)"
+      ],
+      [
+        "08:01:20.503",
+        "DEBUG",
+        "pool-2",
+        "retry[1] in 250 ms"
+      ],
+      [
+        "08:01:20.781",
+        "INFO",
+        "io-03",
+        "Received 4,096 bytes"
+      ],
+      [
+        "08:01:22.651",
+        "INFO",
+        "",
+        "Batch #A70 closed"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "60FFA4644C659DC600EB15359EC51978C583F276C4AC2F29494A2CE9234E2AB5",
+    "ExpectedLines": [
+      "Route",
+      "Start",
+      "End",
+      "Bay",
+      "Trailer ID",
+      "Load (lb)",
+      "Carrier",
+      "NE-018",
+      "06:45",
+      "07:10",
+      "3",
+      "TR-0456",
+      "7,320",
+      "Valley",
+      "SE-225",
+      "07:00",
+      "11",
+      "NX 398A",
+      "12,078",
+      "Fox & Co.",
+      "NW-022",
+      "08:15",
+      "09:30",
+      "7",
+      "K2-016",
+      "910",
+      "Arc Line",
+      "E-008",
+      "10:30",
+      "YA-1449",
+      "Valley",
+      "SE-226",
+      "12:30",
+      "13:00",
+      "6",
+      "NX 398A",
+      "2,409",
+      "Fox & Co."
+    ],
+    "Table": [
+      [
+        "Route",
+        "Start",
+        "End",
+        "Bay",
+        "Trailer ID",
+        "Load (lb)",
+        "Carrier"
+      ],
+      [
+        "NE-018",
+        "06:45",
+        "07:10",
+        "3",
+        "TR-0456",
+        "7,320",
+        "Valley"
+      ],
+      [
+        "SE-225",
+        "07:00",
+        "",
+        "11",
+        "NX 398A",
+        "12,078",
+        "Fox & Co."
+      ],
+      [
+        "NW-022",
+        "08:15",
+        "09:30",
+        "7",
+        "K2-016",
+        "910",
+        "Arc Line"
+      ],
+      [
+        "E-008",
+        "10:30",
+        "",
+        "",
+        "YA-1449",
+        "",
+        "Valley"
+      ],
+      [
+        "SE-226",
+        "12:30",
+        "13:00",
+        "6",
+        "NX 398A",
+        "2,409",
+        "Fox & Co."
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "881C4AD9E3332C911C3A043E27D3BBFE938ABAF346715E1957E42D5F1BA0936F",
+    "ExpectedLines": [
+      "Account",
+      "Reference",
+      "Debit",
+      "Credit",
+      "Cleared",
+      "4200-10",
+      "JRN/26-044",
+      "$9,306.09",
+      "Yes",
+      "0130-02",
+      "RMA 317B",
+      "$81.00",
+      "No",
+      "5031-11",
+      "GL#0507.2",
+      "$42.72",
+      "1150-40",
+      "JRN/26-044",
+      "$9,306.09",
+      "Yes",
+      "6180-05",
+      "GL#0507.2",
+      "$42.72",
+      "4400-03",
+      "RMA 317B",
+      "$81.00",
+      "No"
+    ],
+    "Table": [
+      [
+        "Account",
+        "Reference",
+        "Debit",
+        "Credit",
+        "Cleared"
+      ],
+      [
+        "4200-10",
+        "JRN/26-044",
+        "$9,306.09",
+        "",
+        "Yes"
+      ],
+      [
+        "0130-02",
+        "RMA 317B",
+        "",
+        "$81.00",
+        "No"
+      ],
+      [
+        "5031-11",
+        "GL#0507.2",
+        "$42.72",
+        "",
+        ""
+      ],
+      [
+        "1150-40",
+        "JRN/26-044",
+        "",
+        "$9,306.09",
+        "Yes"
+      ],
+      [
+        "6180-05",
+        "GL#0507.2",
+        "",
+        "$42.72",
+        ""
+      ],
+      [
+        "4400-03",
+        "RMA 317B",
+        "$81.00",
+        "",
+        "No"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "0FC9B68F5A1E87D4E5B65486A8088C4829CFB0985D79BF0C9EED7217788986AA",
+    "ExpectedLines": [
+      "Document import",
+      "A file with this name already exists",
+      "Use this name to keep both copies.",
+      "Cut list (revision 6)_02.xlsx",
+      "Save a copy"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "39AC5E8939FD52ACF98024F8750327F63DA47ABBCD128CC375370D2E7C4EE80F",
+    "ExpectedLines": [
+      "format.ts",
+      "function label(row: Entry, idx: number) {",
+      "    const ref = row.key ?? \"n/a\";",
+      "    if (idx < 0 || ref.length === 0) {",
+      "        return \"[missing]\";",
+      "    }",
+      "    return ref.trim() + \" #\" + (idx + 1);",
+      "}",
+      "const labels = items.map(label);"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "3A2C0B46BD2024D9CB58EF588BA4D0597E826415281232C3D6D1F334C68018A9",
+    "ExpectedLines": [
+      "PowerShell",
+      "PS C:\\Sandbox\\beam-08> .\\check.ps1 -Mode Quick",
+      "Reading .\\data\\lot_A-076.json ...",
+      "[OK] Format v2.3",
+      "[WARN] Line 21: expected \"unit_id\", got \"unit-id\".",
+      "[OK] 127 of 128 records accepted",
+      "Report: C:\\Sandbox\\beam-08\\out\\check_041.txt",
+      "PS C:\\Sandbox\\beam-08>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "9637747613ACE117AB59595E9223CAF93D6CC2EF0FCC461AAB847D377508A4AB",
+    "ExpectedLines": [
+      "Packing station",
+      "Nina Park - 9:14 AM",
+      "Can we move box 7-B to shelf 03?",
+      "You - 9:17 AM",
+      "Yes, the tag says 8.25 kg (18.2 lb).",
+      "Nina Park - 9:19 AM",
+      "Great! I updated the pick list.",
+      "Write a message"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "CE23A89B13A523C429CBCEA2B2AAE117B7381BB152211F7433FAD22728B8A9E7",
+    "ExpectedLines": [
+      "Sync client",
+      "Unable to finish upload",
+      "The server returned HTTP 409 (Conflict).",
+      "Job ID: 07AF-19C2 / Attempt 3 of 3",
+      "Refresh the folder, then try again.",
+      "Close"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "B7C522BD88791B95D4FA62FAA988E5A6607D776C59220D808120994A27B2CBF9",
+    "ExpectedLines": [
+      "recent_orders.sql",
+      "SELECT o.order_no, SUM(i.qty) AS units",
+      "FROM orders AS o",
+      "JOIN items AS i ON i.parent_id = o.id",
+      "WHERE o.region IN ('NE', 'NW')",
+      "    AND i.qty >= 2.5",
+      "    AND o.closed_at IS NULL",
+      "GROUP BY o.order_no",
+      "ORDER BY units DESC;"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "8D3D6D7F03CD50D7411F725C37C746E766391E91C3B958149BC5C2C32825BB93",
+    "ExpectedLines": [
+      "Archive utility",
+      "Extracting 86 files",
+      "Current file: photos\\Dock 5\\IMG_0921.JPG",
+      "68% complete (1.36 GB of 2.00 GB)",
+      "Estimated time left: 00:01:24",
+      "Pause"
+    ],
+    "Table": []
+  }
+]

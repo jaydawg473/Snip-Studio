@@ -32,7 +32,7 @@ internal static partial class OcrFontProof
         int width=source.Width, height=source.Height;
         if (width<220 || height<80 || width>2800 || height>1800 || result.Lines.Count<10 ||
             result.IsCodeLayout || Math.Abs(result.TextAngle ?? 0)>1 ||
-            result.ProtectedGraphics.Count>0 || result.Lines.Any(l=>l.Words.Any(w=>w.Footprint!=null))) return false;
+            result.Lines.Any(l=>l.Words.Any(w=>w.Footprint!=null))) return false;
         var pixels=TextRecognition.ReadPixels(source);
         byte Shade(int x,int y) => pixels[(y*width+x)*4+1];
         int[] counts=new int[256];
@@ -51,7 +51,7 @@ internal static partial class OcrFontProof
             if(bands.Count>0 && bands[^1].Color==color) bands[^1]=(bands[^1].Top,y+1,color);
             else bands.Add((y,y+1,color));
         }
-        bands.RemoveAll(b=>b.Bottom-b.Top<4);
+        bands.RemoveAll(b=>b.Bottom-b.Top<=4);
         if(bands.Count is <4 or >64 || bands[0].Top>4 || height-bands[^1].Bottom>4) return false;
         var head=bands[0];
         int pitch=bands[1].Bottom-bands[1].Top;
@@ -108,7 +108,22 @@ internal static partial class OcrFontProof
             var samples=group.Where(c=>c.Row.Text.Length>=3).Take(5).ToArray();
             if(samples.Length==0) return false;
             using var face=IdentifyBandedFont(samples,canvas,g,token);
-            if(face==null) return false;
+            if(face==null)
+            {
+                var rows=group.ToList();
+                if(!group.Key && rows.Count>=6 && rows.Select(s=>(s.Paper,s.Pen)).Distinct().Take(17).Count()<=16 &&
+                    ScaledEditor(rows,fmt,new MonoRaster(width+64),token,independentCells:true) is { } decoded)
+                {
+                    for(int i=0;i<rows.Count;i++)
+                    {
+                        rows[i].Row.Text=decoded[i].Text;
+                        rows[i].Row.Bounds=decoded[i].Bounds;
+                        rows[i].Row.Words.AddRange(decoded[i].Words);
+                    }
+                }
+                else if(!ReadProportionalCells(rows.ToArray(),samples,canvas,g,fmt,budget,token)) return false;
+                continue;
+            }
             var maps=new Dictionary<(byte,byte),Atlas>();
             int Pair(char a,char b) => CellWidth(g,string.Concat(a,b),face)-
                 CellWidth(g,a.ToString(),face)-CellWidth(g,b.ToString(),face);
@@ -141,13 +156,114 @@ internal static partial class OcrFontProof
             }
         }
         var lines=cells.Select(c=>c.Row).ToArray();
-        if(!CoversOriginal(result,lines)) return false;
+        bool Divider(RectangleF word)
+        {
+            if (word.Width>3 || word.Height<10) return false;
+            int x=(int)Math.Round(word.Left+word.Width/2);
+            int y=(int)(word.Top+word.Height/2);
+            if(x<=0 || x>=width-1 || y<=0 || y>=height-1) return false;
+            var b=bands.FirstOrDefault(b=>b.Top<y && b.Bottom>y);
+            return b.Bottom>0 && edges.Any(edge=>edge>0 && edge<width && Math.Abs(edge-x)<=1 &&
+                Shade(edge,y)!=b.Color &&
+                Enumerable.Range(b.Top,b.Bottom-b.Top).All(j=>Shade(edge,j)==Shade(edge,y)));
+        }
+        if(!CoversOriginal(result,lines,Divider)) return false;
         token.ThrowIfCancellationRequested();
         result.Lines.Clear();
         result.Lines.AddRange(lines);
         result.DetectedGrid=grid;
         result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
         return true;
+    }
+
+    private static bool ReadProportionalCells(Strip[] group, Strip[] samples, Bitmap canvas, Graphics g,
+        StringFormat format, WorkBudget budget, CancellationToken token)
+    {
+        g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+        var faces=new List<(string Name,float Size,FontStyle Style)>();
+        double guess=samples.Average(s=>s.H)*1.25;
+        using var brush=new SolidBrush(Color.Black);
+        bool Matches(Strip s, string text, Font font)
+        {
+            if(text.Length==0 || Math.Abs(g.MeasureString(text,font,4096,format).Width-s.W)>7) return false;
+            g.Clear(Gray(s.Paper));
+            brush.Color=Gray(s.Pen);
+            g.DrawString(text,font,brush,Pad,Pad,format);
+            g.Flush();
+            int width=s.W+2*Pad+8;
+            var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
+            var area=Bounds(pixels,width,0,width,s.Paper);
+            if(area.Size!=s.Area.Size) return false;
+            int diff=0,ink=0;
+            for(int y=0;y<s.H;y++)
+            for(int x=0;x<s.W;x++)
+            {
+                byte original=s.Ink[y*s.W+x], actual=pixels[4*((area.Top+y)*width+area.Left+x)+1];
+                if(!SameInk(original,actual,s)) return false;
+                diff+=Math.Abs(original-actual);
+                ink+=Math.Abs(original-s.Paper);
+            }
+            return diff*100L<=ink;
+        }
+        foreach(var sample in samples)
+        {
+            if(faces.Count>0) break;
+            foreach(float px in Enumerable.Range(40,73).Select(n=>n/4f).OrderBy(n=>Math.Abs(n-guess)))
+            {
+                if(Math.Abs(px-guess)>5) break;
+                foreach(string name in new[]{"Segoe UI","Tahoma","Consolas","Calibri","Arial"})
+                foreach(var style in new[]{FontStyle.Regular,FontStyle.Bold})
+                {
+                    token.ThrowIfCancellationRequested();
+                    using var font=new Font(name,px,style,GraphicsUnit.Pixel);
+                    if(Tones(sample,g.TextRenderingHint).Any(s=>Matches(s,s.Row.Text,font)))
+                        faces.Add((name,px,style));
+                }
+                if(faces.Count>=5) break;
+            }
+        }
+        foreach(var face in faces.OrderByDescending(f=>f.Size%1==0))
+        {
+            using var font=new Font(face.Name,face.Size,face.Style,GraphicsUnit.Pixel);
+            var cache=new Dictionary<(byte,byte),Atlas>();
+            var verified=new List<(string Text,List<TextWordRegion> Words)>();
+            foreach(var cell in group)
+            {
+                int before=verified.Count;
+                token.ThrowIfCancellationRequested();
+                foreach(var s in Tones(cell,g.TextRenderingHint))
+                {
+                    string? value=s.Row.Text;
+                    if(!Matches(s,value,font))
+                    {
+                        if(!cache.TryGetValue((s.Paper,s.Pen),out var atlas))
+                        {
+                            if(cache.Count>=16) return false;
+                            brush.Color=Gray(s.Pen);
+                            atlas=MakeAtlas(font,g.TextRenderingHint,s.Paper,brush,format);
+                            cache.Add((s.Paper,s.Pen),atlas);
+                        }
+                        value=Decode(s,atlas,t=>Matches(s,t,font) &&
+                            (!atlas.IdenticalStems || KeepsIdenticalLetters(t,s.Row.Text)),budget,token);
+                    }
+                    if(value==null || Words(s,value,font,g,format) is not {Count:>0} words) continue;
+                    verified.Add((value,words));
+                    break;
+                }
+                if(verified.Count==before || budget.Exhausted) break;
+            }
+            if(verified.Count!=group.Length) continue;
+            for(int i=0;i<group.Length;i++)
+            {
+                var line=group[i].Row;
+                line.Text=verified[i].Text;
+                line.Bounds=group[i].Area;
+                line.Words.AddRange(verified[i].Words);
+            }
+            g.TextRenderingHint=TextRenderingHint.SystemDefault;
+            return true;
+        }
+        return false;
     }
 
     private static Font? IdentifyBandedFont(Strip[] samples, Bitmap canvas, Graphics g, CancellationToken token)

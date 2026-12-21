@@ -31,13 +31,84 @@ internal static partial class OcrFontProof
     private static bool DrivePath(string value) => value.Length > 3 && char.IsAsciiLetter(value[0])
         && value[1] == ':' && value[2] == '\\';
 
+    // A selected row can cause OCR to read its document icon as a single
+    // letter. Require an isolated sheet outline with horizontal ink strokes
+    // and identical RGB copies beside other filenames, outside their text.
+    private static void ProtectFileIcons(TextRecognitionResult result, Bitmap source,
+        TextLineRegion[] files, CancellationToken token)
+    {
+        var frame = new Rectangle(Point.Empty,source.Size);
+        foreach (var mark in result.Lines.Where(l => l.Text.Length == 1 && l.Words.Count == 1 &&
+            l.Words[0].Footprint == null && l.RecognitionClipBounds.IsEmpty &&
+            l.ExcludedGraphicBounds.IsEmpty && l.Bounds.Width is >= 7 and <= 32 &&
+            l.Bounds.Height is >= 9 and <= 36).ToArray())
+        {
+            token.ThrowIfCancellationRequested();
+            var label = files.FirstOrDefault(f => f.Bounds.Left - mark.Bounds.Right is >= 3 and <= 20 &&
+                Math.Abs(f.Bounds.Top + f.Bounds.Height/2 - mark.Bounds.Top - mark.Bounds.Height/2) < 4);
+            if (label == null || result.ProtectedGraphics.Count >= 512) continue;
+            var box = Rectangle.Ceiling(RectangleF.Inflate(mark.Bounds,2,2));
+            if (!frame.Contains(box) || result.Lines.Any(l => l != mark && l.Bounds.IntersectsWith(box)) ||
+                Crop(source,mark,box) is not { } icon || icon.W < 7 || icon.H <= icon.W ||
+                Math.Abs(icon.W-mark.Bounds.Width) > 2 || Math.Abs(icon.H-mark.Bounds.Height) > 2) continue;
+            var a = icon.Area;
+            int border = source.GetPixel(a.Left,a.Top).ToArgb();
+            int paper = source.GetPixel(a.Left+1,a.Top+1).ToArgb();
+            if (paper == border) continue;
+            int bars = 0;
+            bool sheet = true;
+            for (int y=0; y<a.Height && sheet; y++)
+            {
+                int ink = 0, last = -1;
+                for (int x=0; x<a.Width; x++)
+                {
+                    int color = source.GetPixel(a.Left+x,a.Top+y).ToArgb();
+                    if (x == 0 || y == 0 || x == a.Width-1 || y == a.Height-1)
+                    {
+                        if (color != border) sheet = false;
+                    }
+                    else if (color != paper)
+                    {
+                        if (ink > 0 && last != x-1) sheet = false;
+                        ink++;
+                        last = x;
+                    }
+                }
+                if (ink > 0 && ink < a.Width/3) sheet = false;
+                if (ink > 0) bars++;
+            }
+            if (!sheet || bars < 2 || bars > a.Height/2) continue;
+            byte[] pixels = TextRecognition.ReadPixels(source,a);
+            var matches = new List<Rectangle> { a };
+            foreach (var file in files)
+            {
+                token.ThrowIfCancellationRequested();
+                if (Math.Abs(file.Bounds.Left-label.Bounds.Left) > 3) continue;
+                int top = (int)Math.Round(file.Bounds.Top + (file.Bounds.Height-a.Height)/2);
+                for (int dy=-3; dy<=3; dy++)
+                {
+                    var copy = new Rectangle(a.X,top+dy,a.Width,a.Height);
+                    if (!frame.Contains(copy) || matches.Any(r => r.IntersectsWith(copy)) ||
+                        result.Lines.Any(l => l.Bounds.IntersectsWith(copy)) ||
+                        !pixels.AsSpan().SequenceEqual(TextRecognition.ReadPixels(source,copy))) continue;
+                    matches.Add(copy);
+                    break;
+                }
+                if (matches.Count == 3) break;
+            }
+            if (matches.Count < 3) continue;
+            if (!result.ProtectedGraphics.Contains(a)) result.ProtectedGraphics.Add(a);
+            result.Lines.Remove(mark);
+            result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
+        }
+    }
+
     // In a name-only details view, Windows may merge the final dot and
     // extension into a single glyph. An independent read can propose a
     // complete spelling, but it must reproduce every pixel of this name.
     private static void ReviewFileExtensions(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         string alternate = result.RecoveryRawText;
-        if (alternate.Length is 0 or > 65536) return;
         var sizes = result.Lines.Where(l => StorageSize.IsMatch(l.Text)).ToArray();
         if (sizes.Length < 3) return;
         var names = result.Lines.Where(l => l.Text.Length is >= 5 and <= 120 &&
@@ -45,6 +116,8 @@ internal static partial class OcrFontProof
                 Math.Abs(s.Bounds.Top-l.Bounds.Top) < 5)).ToArray();
         var files = names.Where(l => Regex.IsMatch(l.Text, @"\.[A-Za-z0-9]{1,10}\z")).ToArray();
         if (files.Length < 3) return;
+        ProtectFileIcons(result, source, files, token);
+        if (alternate.Length is 0 or > 65536) return;
         using var canvas = new Bitmap(1088,Cell);
         using var g = Graphics.FromImage(canvas);
         using var fmt = StringFormat.GenericTypographic;

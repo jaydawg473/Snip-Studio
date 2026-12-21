@@ -33,6 +33,17 @@ internal static partial class OcrFontProof
             using var g = Graphics.FromImage(canvas);
             var labels = MonoWindowLabels(result,source,runs,canvas,g,fmt,token);
             if (runs.Count < 3) return false;
+            if (labels.Count>0 && guides.Values.All(v=>v.Count==0) &&
+                ScaledEditor(runs,fmt,raster,token) is { } body &&
+                CoversOriginal(result,body.Concat(labels)))
+            {
+                token.ThrowIfCancellationRequested();
+                result.Lines.Clear();
+                result.Lines.AddRange(body.Concat(labels).OrderBy(l=>l.Bounds.Top));
+                result.IsCodeLayout=false;
+                result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
+                return true;
+            }
             using var sample = new Bitmap(96, Cell);
             using var probe = Graphics.FromImage(sample);
             var hints = runs.Skip(1).OrderByDescending(r => r.W).Select(r =>
@@ -156,7 +167,9 @@ internal static partial class OcrFontProof
                         run.Area!=edge.Area)) continue;
                 run.Row.Text=native.Text;
                 using var font=FindCellFont(run,canvas,g,token);
-                if (font==null || Words(run,native.Text,font,g,format,true) is not { Count: > 0 } words) continue;
+                var words=font!=null ? Words(run,native.Text,font,g,format,true) :
+                    BoldPanelWords(run,canvas,g,format,token);
+                if (words is not { Count: > 0 }) continue;
                 run.Row.Bounds=run.Area;
                 run.Row.Words.AddRange(words);
                 labels.Add(run.Row);
@@ -165,6 +178,195 @@ internal static partial class OcrFontProof
             }
         }
         return labels;
+    }
+
+    private static List<TextWordRegion>? BoldPanelWords(Strip s,Bitmap canvas,Graphics g,
+        StringFormat format,CancellationToken token)
+    {
+        using var brush=new SolidBrush(Gray(s.Pen));
+        foreach (int size in Enumerable.Range(10,17).OrderBy(n=>Math.Abs(n-s.H*1.2)))
+        foreach (string name in new[] { "Segoe UI","Arial","Tahoma" })
+        {
+            token.ThrowIfCancellationRequested();
+            using var font=new Font(name,size,FontStyle.Bold,GraphicsUnit.Pixel);
+            g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+            if (g.MeasureString(s.Row.Text,font,4096,format).Width>canvas.Width-2*Pad) continue;
+            g.Clear(Gray(s.Paper));
+            g.DrawString(s.Row.Text,font,brush,Pad,Pad,format);
+            g.Flush();
+            var pixels=TextRecognition.ReadPixels(canvas);
+            var b=Bounds(pixels,canvas.Width,0,canvas.Width,s.Paper);
+            if (b.Size!=s.Area.Size) continue;
+            bool ok=true;
+            for (int y=0;ok && y<s.H;y++)
+            for (int x=0;x<s.W;x++)
+                if (pixels[4*((y+b.Top)*canvas.Width+x+b.Left)+1]!=s.Ink[y*s.W+x])
+                { ok=false; break; }
+            if (ok) return Words(s,s.Row.Text,font,g,format);
+        }
+        return null;
+    }
+
+    // A scaled editor may place glyphs on a fractional grid independent of
+    // the rounded font size. Verify every non-overlapping glyph and all the
+    // intervening paper, then require a common physical column grid.
+    private sealed record PhaseGlyph(char Value,float Bearing,int Top,int Width,int Height,byte[] Ink);
+    private static List<PhaseGlyph>? PhaseAlphabet(Strip s,Font font,StringFormat format,MonoRaster raster,
+        CancellationToken token)
+    {
+        const int width=94*Cell;
+        using var canvas=new Bitmap(width,Cell);
+        using var g=Graphics.FromImage(canvas);
+        using var brush=new SolidBrush(Gray(s.Pen));
+        g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+        var glyphs=new List<PhaseGlyph>();
+        for (int phase=0;phase<8;phase++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!raster.Reserve(width)) return null;
+            float offset=phase/8f;
+            g.Clear(Gray(s.Paper));
+            for (int i=0;i<94;i++)
+                g.DrawString(((char)(i+33)).ToString(),font,brush,i*Cell+Pad+offset,Pad,format);
+            g.Flush();
+            var p=TextRecognition.ReadPixels(canvas);
+            for (int i=0;i<94;i++)
+            {
+                var box=Bounds(p,width,i*Cell,(i+1)*Cell,s.Paper);
+                if (box.IsEmpty || box.Bottom>=Cell || box.Right>=(i+1)*Cell) continue;
+                var ink=new byte[box.Width*box.Height];
+                for (int y=0;y<box.Height;y++)
+                for (int x=0;x<box.Width;x++) ink[y*box.Width+x]=p[4*((box.Y+y)*width+x+box.X)+1];
+                glyphs.Add(new((char)(33+i),box.X-i*Cell-Pad-offset,box.Y,box.Width,box.Height,ink));
+            }
+        }
+        return glyphs;
+    }
+
+    private static List<TextLineRegion>? ScaledEditor(List<Strip> runs,StringFormat format,MonoRaster raster,
+        CancellationToken token, bool independentCells=false)
+    {
+        var first=runs.MaxBy(s=>s.W)!;
+        if (first.H<12 || first.W<100) return null;
+        using var canvas=new Bitmap(96,Cell);
+        using var g=Graphics.FromImage(canvas);
+        var center=runs.Select(s=>s.H).Order().ElementAt(runs.Count/2)*1.1;
+        var ordered=runs.OrderByDescending(r=>r.W).ToArray();
+        foreach (int size in Enumerable.Range(13,15).OrderBy(n=>Math.Abs(n-center)).Take(5))
+        foreach (string name in new[] { "Consolas","Cascadia Mono","Lucida Console" })
+        {
+            token.ThrowIfCancellationRequested();
+            using var font=new Font(name,size,GraphicsUnit.Pixel);
+            if (font.Name!=name) continue;
+            float nominal=g.MeasureString("M",font,4096,format).Width;
+            var grids=new Dictionary<(byte,byte),List<PhaseGlyph>>();
+            var lines=new List<(TextLineRegion Line,float X,float Last)>();
+            foreach (var s in ordered)
+            {
+                var key=(s.Paper,s.Pen);
+                if (!grids.TryGetValue(key,out var glyphs))
+                {
+                    glyphs=PhaseAlphabet(s,font,format,raster,token);
+                    if (glyphs==null) return null;
+                    grids.Add(key,glyphs);
+                }
+                if (PhaseLine(s,glyphs,nominal,token) is not { } line) break;
+                lines.Add(line);
+            }
+            if (lines.Count!=runs.Count || lines[0].Line.Text.Length<10) continue;
+            // Each table cell has its own origin. Preserve row-major order
+            // without interpreting column gaps as leading spaces.
+            if (independentCells)
+            {
+                var byArea=lines.ToDictionary(l=>l.Line.Bounds,l=>l.Line);
+                return runs.Select(s=>byArea[s.Area]).ToList();
+            }
+            float pitch=(lines[0].Last-lines[0].X)/(lines[0].Line.Text.Length-1);
+            float margin=lines.Min(l=>l.X);
+            bool ok=true;
+            foreach (var (line,x,last) in lines)
+            {
+                int columns=(int)Math.Round((x-margin)/pitch);
+                if (columns is < 0 or > 80 || Math.Abs(x-margin-columns*pitch)>.55 ||
+                    Math.Abs(last-x-(line.Text.Length-1)*pitch)>.65) { ok=false; break; }
+                line.Text=new string(' ',columns)+line.Text;
+            }
+            if (ok) return lines.Select(l=>l.Line).ToList();
+        }
+        return null;
+    }
+
+    private static (TextLineRegion Line,float X,float Last)? PhaseLine(Strip s,List<PhaseGlyph> glyphs,
+        float pitch,CancellationToken token)
+    {
+        var row=new TextLineRegion { Bounds=s.Area,Text="" };
+        int x=0,baseline=0,wordStart=0,wordLeft=0;
+        float first=0,prev=0;
+        while (x<s.W)
+        {
+            token.ThrowIfCancellationRequested();
+            int top=0;
+            while (top<s.H && s.Ink[top*s.W+x]==s.Paper) top++;
+            if (top==s.H) { x++; continue; }
+            PhaseGlyph? selected=null;
+            int chosenY=0,spaces=0;
+            foreach (var glyph in glyphs)
+            {
+                if (x+glyph.Width>s.W || glyph.Height>s.H) continue;
+                float distance=(x-glyph.Bearing-prev)/pitch;
+                int gap=row.Text.Length==0 ? 0 : (int)Math.Round(distance)-1;
+                if (gap is < 0 or > 8 || row.Text.Length!=0 && Math.Abs(distance-gap-1)>.25) continue;
+                int y0=baseline+glyph.Top;
+                if (row.Text.Length==0)
+                {
+                    int j=0;
+                    while (j<glyph.Height && glyph.Ink[j*glyph.Width]==s.Paper) j++;
+                    y0=top-j;
+                }
+                if (y0<0 || y0+glyph.Height>s.H || top<y0 || top>=y0+glyph.Height ||
+                    s.Ink[top*s.W+x]!=glyph.Ink[(top-y0)*glyph.Width]) continue;
+                bool ok=true;
+                for (int y=0;ok && y<s.H;y++)
+                for (int k=0;k<glyph.Width;k++)
+                {
+                    byte v=y<y0 || y>=y0+glyph.Height ? s.Paper : glyph.Ink[(y-y0)*glyph.Width+k];
+                    if (v!=s.Ink[y*s.W+x+k]) { ok=false; break; }
+                }
+                if (!ok) continue;
+                if (selected!=null && (selected.Value!=glyph.Value || selected.Width!=glyph.Width)) return null;
+                selected=glyph; chosenY=y0; spaces=gap;
+            }
+            if (selected==null) return null;
+            if (row.Text.Length==0)
+            {
+                first=x-selected.Bearing;
+                baseline=chosenY-selected.Top;
+            }
+            if (spaces>0)
+            {
+                AddWord(x);
+                row.Text+=new string(' ',spaces);
+                wordStart=row.Text.Length;
+                wordLeft=x;
+            }
+            row.Text+=selected.Value;
+            prev=x-selected.Bearing;
+            x+=selected.Width;
+        }
+        if (row.Text.Length==0) return null;
+        AddWord(s.W);
+        return (row,first+s.Area.Left,prev+s.Area.Left);
+
+        void AddWord(int end)
+        {
+            int right=end,top=s.H,bottom=0;
+            for (int j=wordLeft;j<end;j++)
+            for (int y=0;y<s.H;y++)
+                if (s.Ink[y*s.W+j]!=s.Paper)
+                { right=j+1; top=Math.Min(top,y); bottom=Math.Max(bottom,y+1); }
+            row.Words.Add(new TextWordRegion { Text=row.Text[wordStart..],
+                Bounds=Rectangle.FromLTRB(s.Area.X+wordLeft,s.Area.Y+top,s.Area.X+right,s.Area.Y+bottom) });
+        }
     }
 
     private static TextLineRegion? MonoHeading(TextRecognitionResult result, Bitmap image, Strip top,
@@ -257,6 +459,12 @@ internal static partial class OcrFontProof
                 }
             }
             if (start<0 || y-end<3) continue;
+            // An underscore may be a single detached scan line under a
+            // capital-only row. The complete run must still match exactly.
+            if (y<h-1 && end-start>=9 && bg[y]==bg[start] && bg[y+1]==bg[start] &&
+                Enumerable.Range(left,right-left).Any(x=>pixels[(y+1)*w+x]!=bg[y+1]) &&
+                y+2<h && Enumerable.Range(left,right-left).All(x=>pixels[(y+2)*w+x]==bg[y+2]))
+                continue;
             if (end-start is < 4 or > 28 || start==0 || end==h-1 || rows.Count>=64) return null;
             var box = Rectangle.FromLTRB(left,start,right,end+1);
             var ink = new byte[box.Width*box.Height];
