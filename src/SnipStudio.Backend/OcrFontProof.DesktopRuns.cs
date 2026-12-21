@@ -200,27 +200,39 @@ internal static partial class OcrFontProof
         var prior = new List<DesktopFace>();
         var atlases = new Dictionary<(DesktopFace,byte,byte),Atlas>();
         var widths = new Dictionary<(DesktopFace,char,char),int>();
-        var textBudget = new WorkBudget();
-        // Small omitted numbers sort after wider labels. Give them a bounded
-        // allowance that label verification cannot consume. They can only
-        // reuse faces already proven on the image.
-        var numberBudget = new WorkBudget { Nodes = 2400, Renders = 48 };
+        var budget = new WorkBudget();
         int probes = 0, renders = 0;
         var changes = new List<(Strip run, TextLineRegion[] old, TextLineRegion next)>();
         var runs = DesktopRuns(image,result,token,true).Concat(DesktopRuns(image,result,token,false))
             .DistinctBy(s => s.Area).Take(240).ToList();
-        foreach (var observed in runs.OrderByDescending(s => s.W))
+        // When a right-aligned number is missing, first establish the font
+        // from an occupied cell in that column. Long labels with icons can
+        // otherwise consume the font probes before we reach the numbers.
+        // Keep the same work limits and pixel checks for every candidate.
+        var anchors = new HashSet<Rectangle>();
+        var gaps = new HashSet<Rectangle>();
+        var numeric = result.Lines.Where(l => l.Text.Any(char.IsAsciiDigit)).ToArray();
+        foreach (var gap in runs)
+        {
+            token.ThrowIfCancellationRequested();
+            if (gap.W > 150 || result.Lines.Any(l => l.Bounds.IntersectsWith(gap.Area))) continue;
+            var column = numeric.Where(l => Math.Abs(l.Bounds.Right-gap.Area.Right) < 3).ToArray();
+            if (column.Length < 3) continue;
+            var anchor = runs.Where(s => Math.Abs(s.Area.Right-gap.Area.Right) < 3 &&
+                    column.Any(l => l.Bounds.IntersectsWith(s.Area) && l.Text.Length >= 3))
+                .OrderByDescending(s => s.Paper == gap.Paper).ThenByDescending(s => s.W).FirstOrDefault();
+            if (anchor == null) continue;
+            anchors.Add(anchor.Area);
+            gaps.Add(gap.Area);
+        }
+        foreach (var observed in runs.OrderBy(s => anchors.Contains(s.Area) ? 0 : gaps.Contains(s.Area) ? 1 : 2)
+                     .ThenByDescending(s => s.W))
         {
             var run = observed;
-            token.ThrowIfCancellationRequested();
-            if ((textBudget.Exhausted || renders >= 450) && numberBudget.Exhausted) break;
+            if (budget.Exhausted || renders >= 450) break;
             if (result.ProtectedGraphics.Any(r => r.IntersectsWith(run.Area)) ||
                 changes.Any(c => c.run.Area.IntersectsWith(run.Area))) continue;
             var old = result.Lines.Where(l => l.Bounds.IntersectsWith(run.Area)).OrderBy(l => l.Bounds.Left).ToArray();
-            bool omitted = old.Length == 0;
-            var budget = omitted ? numberBudget : textBudget;
-            bool Exhausted() => budget.Exhausted || (!omitted && renders >= 450);
-            if (Exhausted()) continue;
             var graphic = run.Row.ExcludedGraphicBounds;
             if (!graphic.IsEmpty && result.Lines.Any(l => l.Bounds.IntersectsWith(graphic) &&
                 !l.Bounds.IntersectsWith(run.Area))) continue;
@@ -273,7 +285,7 @@ internal static partial class OcrFontProof
                 run = face.Transparent && observed.Paper > observed.Pen && dominant != observed.Pen ?
                     observed with { Pen = dominant } : observed;
                 token.ThrowIfCancellationRequested();
-                if (Exhausted()) break;
+                if (budget.Exhausted || renders >= 450) break;
                 if (run.H > face.Height*1.3) continue;
                 using var font = new Font(face.Name,face.Height,face.Style,GraphicsUnit.Pixel);
                 var hintMode = face.Gdi ? TextRenderingHint.SystemDefault : TextRenderingHint.AntiAliasGridFit;
@@ -286,8 +298,7 @@ internal static partial class OcrFontProof
                 }
                 bool Matches(string value)
                 {
-                    // Decode already charges each attempted proof to its budget.
-                    if (!omitted && ++renders > 450) return false;
+                    if (++renders > 450) return false;
                     if (face.Gdi) return CellMatches(run,value,font,proofCanvas,draw,face.Transparent);
                     using var brush = new SolidBrush(Gray(run.Pen));
                     draw.Clear(Gray(run.Paper));
