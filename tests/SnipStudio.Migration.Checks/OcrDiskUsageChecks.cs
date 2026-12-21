@@ -102,6 +102,13 @@ internal static partial class Program
                 {
                     using var dark = new SolidBrush(Color.FromArgb(32,32,32));
                     g.FillRectangle(dark,0,top-5,480,30);
+                    // A file icon forces the tighter scan. The smaller size
+                    // label sits above the baseline of the file's descenders.
+                    g.FillRectangle(Brushes.Gray,9,top,12,18);
+                    using var small = new Font("Segoe UI",12,GraphicsUnit.Pixel);
+                    TextRenderer.DrawText(g,"6 KB",small,new Point(350,top),Color.White,flags);
+                    var size = new RectangleF(350,top+2,25,9);
+                    result.Lines.Add(InterruptedLine("6 KB",size,("6 KB",size)));
                     TextRenderer.DrawText(g,row.Original,row.Face,new Point(30,top),
                         Color.FromArgb(238,238,238),flags);
                 }
@@ -113,7 +120,8 @@ internal static partial class Program
             }
         }
         OcrFontProof.Recover(result,image,CancellationToken.None);
-        Check(result.Lines.Select(l=>l.Text).SequenceEqual(rows.Select(r=>r.Original)),
+        Check(result.Lines.Count == rows.Length+1 && result.Lines[^2].Text == "6 KB" &&
+            result.Lines.Where(l=>l.Text != "6 KB").Select(l=>l.Text).SequenceEqual(rows.Select(r=>r.Original)),
             "Re-read missing attachment prefixes, ambiguous file letters and punctuation without dropping a leading count");
         Check(result.Lines[0].Bounds.Left < 35 && result.Lines[0].Words.First().Text == "Export_0014-A",
             "Recovered attachment text and selection extend back to the beginning of the filename");

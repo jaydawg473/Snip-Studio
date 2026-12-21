@@ -30,6 +30,18 @@ internal static partial class OcrFontProof
             int dy = wide ? Math.Clamp((int)Math.Ceiling(line.Bounds.Height*.7)+1, 9, 15)
                 : Math.Clamp((int)Math.Ceiling(line.Bounds.Height*.6), 8, 13);
             int top = Math.Max(0,y-dy), bottom = Math.Min(image.Height,y+dy);
+            if (!wide)
+            {
+                // A short number may have been the first anchor on a row
+                // with descenders. Include the other cells and a clear edge.
+                foreach (var sibling in result.Lines)
+                {
+                    if (sibling.Bounds.Height is < 6 or > 22 ||
+                        Math.Abs(sibling.Bounds.Top+sibling.Bounds.Height/2-y) > 3) continue;
+                    top = Math.Max(0,Math.Min(top,(int)Math.Floor(sibling.Bounds.Top)-2));
+                    bottom = Math.Min(image.Height,Math.Max(bottom,(int)Math.Ceiling(sibling.Bounds.Bottom)+2));
+                }
+            }
             if (bottom-top < 8) continue;
             int w = image.Width;
             var pixels = TextRecognition.ReadPixels(image,Rectangle.FromLTRB(0,top,w,bottom));
