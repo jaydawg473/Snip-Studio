@@ -287,6 +287,9 @@ internal static partial class OcrFontProof
         using var canvas = new Bitmap(observed.W + 64, Cell);
         using var g = Graphics.FromImage(canvas);
         g.TextRenderingHint = face.Hint;
+        string native = observed.Row.Text;
+        var number = Regex.Match(native,
+            @"(?<![A-Za-z0-9])(?=[0-9Oo]*[0-9])(?=[0-9Oo]*[Oo])[0-9Oo]{2,24}(?![A-Za-z0-9])");
         (string Value, List<TextWordRegion> Words)? chosen = null;
         foreach (var strip in Tones(observed, face.Hint))
         foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
@@ -294,7 +297,7 @@ internal static partial class OcrFontProof
             token.ThrowIfCancellationRequested();
             using var font = new Font(face.Family, face.Size, style, GraphicsUnit.Pixel);
             using var brush = new SolidBrush(Gray(strip.Pen));
-            bool Matches(string text)
+            bool Matches(string text, int exactLeft = -1, int exactRight = -1)
             {
                 g.Clear(Gray(strip.Paper));
                 g.DrawString(text, font, brush, Pad, Pad, format);
@@ -302,13 +305,21 @@ internal static partial class OcrFontProof
                 byte[] bytes = TextRecognition.ReadPixels(canvas);
                 var area = Bounds(bytes, canvas.Width, 0, canvas.Width, strip.Paper);
                 if (area.Size != strip.Area.Size || area.Right >= canvas.Width - 1) return false;
-                int difference = 0, ink = 0;
+                int difference = 0, ink = 0, edges = 0;
                 for (int y = 0; y < strip.H; y++)
                 for (int x = 0; x < strip.W; x++)
                 {
                     byte original = strip.Ink[y * strip.W + x];
                     byte proposed = bytes[4 * ((area.Top + y) * canvas.Width + x + area.Left) + 1];
-                    if (!SameInk(original, proposed, strip)) return false;
+                    if (exactLeft >= 0)
+                    {
+                        // ClearType may quantize a few unchanged letter edges
+                        // differently between renders. Require exact ink over
+                        // the whole numeric run, including both bearings.
+                        if (original != proposed && (x >= exactLeft && x < exactRight ||
+                            ++edges > 6 || Math.Abs(original - proposed) > 42)) return false;
+                    }
+                    else if (!SameInk(original, proposed, strip)) return false;
                     difference += Math.Abs(original - proposed);
                     ink += Math.Abs(original - strip.Paper);
                 }
@@ -317,7 +328,31 @@ internal static partial class OcrFontProof
 
             // A matching original always wins, even in an alternative style.
             if (strip.Row.Text.Length != 0 && Matches(strip.Row.Text)) return null;
-            var alternatives = SeparatorCandidates(strip.Row.Text).Where(Matches).Take(2).ToArray();
+            if (number.Success && number.Value.Count(char.IsAsciiLetter) <= 3 &&
+                face.Hint == TextRenderingHint.ClearTypeGridFit)
+            {
+                string candidate = native[..number.Index] + number.Value.Replace('o','0').Replace('O','0') +
+                    native[(number.Index + number.Length)..];
+                float Width(string prefix) => g.MeasureString(prefix, font, 4096, format).Width;
+                int left = Math.Max(0, (int)Width(native[..number.Index]) - Pad);
+                int end = number.Index + number.Length;
+                int right = (int)Math.Ceiling(Width(candidate[..end])) + Pad;
+                if (Matches(native, left, (int)Math.Ceiling(Width(native[..end])) + Pad)) return null;
+                if (Matches(candidate, left, right))
+                {
+                    // A mixed identifier may contain a real O. Reject a
+                    // zero if either letter case can occupy its position.
+                    for (int i = number.Index; i < end; i++)
+                        if (candidate[i] != native[i] &&
+                            (Matches(candidate[..i] + 'O' + candidate[(i+1)..], left, right) ||
+                             Matches(candidate[..i] + 'o' + candidate[(i+1)..], left, right))) return null;
+                    if (chosen is { } prior && prior.Value != candidate) return null;
+                    if (Words(strip, candidate, font, g, format) is { Count: > 0 } parts)
+                        chosen = (candidate, parts);
+                    continue;
+                }
+            }
+            var alternatives = SeparatorCandidates(strip.Row.Text).Where(text => Matches(text)).Take(2).ToArray();
             if (alternatives.Length > 1) return null;
             if (alternatives.Length == 1)
             {
