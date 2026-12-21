@@ -70,6 +70,7 @@ internal static partial class OfflineOcrEngine
                 {
                     token.ThrowIfCancellationRequested();
                     OcrFontProof.FinishWindow(primary, snapshot, token);
+                    OcrFieldLayout.Separate(primary, snapshot, token);
                     primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-panel";
                     return primary;
                 }
@@ -139,6 +140,7 @@ internal static partial class OfflineOcrEngine
                     EditorSession.OrderDenseTableRows(primary);
                 }
                 OcrFontProof.FinishWindow(primary, snapshot, token);
+                OcrFieldLayout.Separate(primary, snapshot, token);
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
                     $"layout={(verifiedMono || reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
                 return primary;

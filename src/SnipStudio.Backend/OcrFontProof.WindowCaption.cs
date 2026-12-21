@@ -32,8 +32,25 @@ internal static partial class OcrFontProof
         int paper = Pixel(w - 1, 0);
         int h = 1;
         while (h < 76 && Pixel(w - 1, h) == paper) h++;
+        // A tab bar or ribbon may use the same fill as its caption. Infer
+        // the caption height from the centered cross only in that case.
+        // The complete button trio and a stock app icon must still match.
+        bool sharedFill = h == 76;
+        if (sharedFill)
+        {
+            int first = 76, last = -1;
+            for (int y = 0; y < 48; y++)
+            for (int x = w - 36; x < w; x++)
+            {
+                if (Pixel(x, y) == paper) continue;
+                first = Math.Min(first, y);
+                last = Math.Max(last, y);
+            }
+            if (last < first) return null;
+            h = first + last + 1;
+        }
         if (h is < 22 or >= 76 || w < 6 * h || source.Height < 3 * h || (paper >>> 24) != 255 ||
-            Pixel(w - 1, h + 3) == paper) return null;
+            !sharedFill && Pixel(w - 1, h + 3) == paper) return null;
 
         // A sidebar or editor gutter can continue through one end of
         // the boundary. Require a continuous transition on the right.
@@ -60,7 +77,7 @@ internal static partial class OcrFontProof
         var max = Ink(w - 2 * h, w - h);
         var close = Ink(w - h, w);
         if (Math.Abs(max.Width - min.Width) > 1 || Math.Abs(close.Width - min.Width) > 1 ||
-            max.Height != max.Width || Math.Abs(close.Width - close.Height) > 1) return null;
+            max.Height != max.Width || Math.Abs(close.Width - close.Height) > 2) return null;
         int pen = Pixel(min.Left, min.Top);
         if ((pen >>> 24) != 255 || Math.Abs(((pen >> 8) & 255) - ((paper >> 8) & 255)) < 50) return null;
         // Pixel rounding can put both horizontal strokes on the top
@@ -71,7 +88,10 @@ internal static partial class OcrFontProof
         int cx = max.Left + max.Width / 2, cy = max.Top + max.Height / 2;
         int left = Stroke(max.Left, cy, 1, 0), right = Stroke(max.Right - 1, cy, -1, 0);
         int top = Stroke(cx, max.Top, 0, 1), bottom = Stroke(cx, max.Bottom - 1, 0, -1);
-        if (left == 0 || right == 0 || top == 0 || bottom == 0 && top != 2) return null;
+        // Scaled outlines can clip both trailing edges. Accept the
+        // remaining corner only at the same stroke weight as minimize.
+        bool corner = left == 2 && top == 2 && right == 0 && bottom == 0 && min.Height == 2;
+        if (!corner && (left == 0 || right == 0 || top == 0 || bottom == 0 && top != 2)) return null;
         int index = 0;
         foreach (var box in new[] { close, max, min })
         {
@@ -127,6 +147,7 @@ internal static partial class OcrFontProof
         int w = source.Width;
         if (result.DetectedGrid != null || result.Lines.Count < 3 || result.ProtectedGraphics.Count > 510 ||
             w is < 160 or > 8192 || source.Height < 80 || Math.Abs(result.TextAngle ?? 0) > 1) return;
+        OcrChatGraphics.ProtectAvatars(result, source, token);
         bool hasCross = result.Lines.Any(l => l.Text is "X" or "x" or "×" or "><" &&
             l.Bounds.Top < 48 && l.Bounds.Right > w - 80);
         token.ThrowIfCancellationRequested();
@@ -167,7 +188,10 @@ internal static partial class OcrFontProof
                 if (!result.ProtectedGraphics.Contains(graphic)) result.ProtectedGraphics.Add(graphic);
             foreach (var row in rows.Skip(1)) result.Lines.Remove(row);
             if (!result.IsCodeLayout && result.Lines.All(l => !l.Text.StartsWith(' ')))
+            {
                 OrderCaptionedDialog(result, source);
+                if (result.IsCaptionedDialog) RecoverDialogDashes(result, source, token);
+            }
             result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
             return;
         }
@@ -262,6 +286,61 @@ internal static partial class OcrFontProof
         result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
         if (!result.IsCodeLayout && result.Lines.Count <= 32)
             VerifyWindowRuns(result, source, h, token);
+    }
+
+    // An isolated separator between two words can fall below the OCR
+    // engine's minimum glyph height. Require centered ink in a wide gap
+    // and a matching render of the entire line before restoring it.
+    private static void RecoverDialogDashes(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        int probes = 0;
+        foreach (var line in result.Lines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (line.Words.Count is < 2 or > 24 || line.Text.Length > 100 ||
+                line.Bounds.Height is < 8 or > 30 || line.Bounds.Width > 900 ||
+                !line.RecognitionClipBounds.IsEmpty || !line.ExcludedGraphicBounds.IsEmpty ||
+                line.Words.Any(word => word.Footprint != null) ||
+                string.Join(" ", line.Words.Select(word => word.Text)) != line.Text) continue;
+            for (int i = 1; i < line.Words.Count; i++)
+            {
+                var previous = line.Words[i - 1].Bounds;
+                var next = line.Words[i].Bounds;
+                float gap = next.Left - previous.Right;
+                if (gap < .8 * line.Bounds.Height || gap > 2.4 * line.Bounds.Height) continue;
+                var box = Rectangle.Ceiling(RectangleF.Inflate(line.Bounds, 3, 3));
+                if (!new Rectangle(Point.Empty, source.Size).Contains(box) ||
+                    result.ProtectedGraphics.Any(r => r.IntersectsWith(box)) ||
+                    result.Lines.Any(other => other != line && other.Bounds.IntersectsWith(box))) continue;
+                var candidate = string.Join(" ", line.Words.Take(i).Select(word => word.Text)
+                    .Append("-").Concat(line.Words.Skip(i).Select(word => word.Text)));
+                if (Crop(source, new TextLineRegion { Text = candidate }, box) is not { } run) continue;
+                int start = (int)Math.Ceiling(previous.Right) - run.Area.Left + 1;
+                int end = (int)next.Left - run.Area.Left - 1;
+                if (start < 0 || end > run.W) continue;
+                int left = end, right = start, top = run.H, bottom = 0;
+                for (int x = start; x < end; x++)
+                for (int y = 0; y < run.H; y++)
+                {
+                    if (run.Ink[y * run.W + x] == run.Paper) continue;
+                    left = Math.Min(left, x);
+                    right = Math.Max(right, x + 1);
+                    top = Math.Min(top, y);
+                    bottom = Math.Max(bottom, y + 1);
+                }
+                if (left <= start || right >= end || right - left < 3 || bottom - top is < 1 or > 4 ||
+                    Math.Abs(top + bottom - run.H) > run.H * .4) continue;
+                if (++probes > 3) return;
+                using var canvas = new Bitmap(run.W + 64, Cell);
+                using var graphics = Graphics.FromImage(canvas);
+                using var face = FindCellFont(run, canvas, graphics, token);
+                if (face == null) continue;
+                var dash = new Rectangle(run.Area.Left + left, run.Area.Top + top, right - left, bottom - top);
+                line.Words.Insert(i, new TextWordRegion { Text = "-", Bounds = dash });
+                line.Text = candidate;
+                break;
+            }
+        }
     }
 
     // Use a separate aligned run to identify the typeface. Verify the
@@ -457,7 +536,8 @@ internal static partial class OcrFontProof
             var anchor = sorted[start].Bounds;
             while (end < sorted.Length && Center(sorted[end]) - Center(sorted[start]) <=
                 .4 * Math.Min(anchor.Height, sorted[end].Bounds.Height)) end++;
-            if (end - start > 3) return;
+            // Four compact fields can share a form row or a tab strip.
+            if (end - start > (end == sorted.Length ? 3 : 4)) return;
             Array.Sort(sorted, start, end - start, Comparer<TextLineRegion>.Create(
                 (a, b) => a.Bounds.Left.CompareTo(b.Bounds.Left)));
             for (int i = start; i < end; i++)

@@ -121,6 +121,8 @@ internal static partial class Program
         completedGroups.Add("Line and arrow endpoints plus styling commit as one undoable edit");
         CheckOcrDtoOwnership();
         CheckOcrVerticalReadingOrder();
+        CheckOcrFieldLayout();
+        CheckOcrChatGraphics();
         completedGroups.Add("Public OCR line and word ownership and exact strings");
         CheckNativeOcrSelectionIndex();
         completedGroups.Add("OCR selection preserves original row indices and duplicate-word character offsets");

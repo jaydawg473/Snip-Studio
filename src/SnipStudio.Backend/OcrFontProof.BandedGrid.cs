@@ -431,6 +431,31 @@ internal static partial class OcrFontProof
         bool ConfirmedNumber(RectangleF mark)
         {
             if(borderless || mark.Top<head.Bottom || !edges.Any(x=>x>mark.Right && x<width-1)) return false;
+            // An icon detector can claim just the right-hand end of a
+            // number (especially percentages and grouped quantities).
+            // The complete cell has already passed independent raster
+            // verification. Also require a native read of that exact token,
+            // the same physical column in other rows and an enclosed mark.
+            bool Quantity(TextLineRegion line) =>
+                System.Text.RegularExpressions.Regex.IsMatch(line.Text,
+                    @"\A[+-]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?%?\z",
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            foreach(var line in lines)
+            {
+                var box=line.Bounds;
+                if(mark.Left<=box.Left || mark.Right!=box.Right ||
+                    mark.Top<box.Top || mark.Bottom>box.Bottom ||
+                    mark.Height<box.Height*.7f || !Quantity(line)) continue;
+                var clip=line.RecognitionClipBounds;
+                if(!result.Lines.Any(l=>l.Text==line.Text &&
+                    Math.Abs(l.Bounds.Left-box.Left)<=2 && Math.Abs(l.Bounds.Right-box.Right)<=2 &&
+                    Math.Abs(l.Bounds.Top-box.Top)<=2 && Math.Abs(l.Bounds.Bottom-box.Bottom)<=2 &&
+                    clip.Contains(Rectangle.Round(l.Bounds)))) continue;
+                if(lines.Count(other=>other.RecognitionClipBounds.Left==clip.Left &&
+                    other.RecognitionClipBounds.Right==clip.Right &&
+                    Math.Abs(other.Bounds.Right-box.Right)<=3 && Quantity(other))>=3)
+                    return true;
+            }
             bool Same(RectangleF b) => mark.Left-b.Left is >=-1 and <=3 && Math.Abs(b.Right-mark.Right)<=1 &&
                 Math.Abs(b.Top-mark.Top)<=1 && Math.Abs(b.Bottom-mark.Bottom)<=1;
             var cell=lines.FirstOrDefault(r=>Same(r.Bounds));

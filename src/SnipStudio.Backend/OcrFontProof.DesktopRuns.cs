@@ -274,17 +274,18 @@ internal static partial class OcrFontProof
         }
     }
 
-    // A path can be missed in its entirety. Inspect only complete, bordered
-    // edit fields under a label and require a second, occupied field of
-    // matching geometry. Never borrow text from the neighbouring field.
-    private static IEnumerable<Strip> MissingFields(TextRecognitionResult result, Bitmap image,
+    private sealed record EditField(Rectangle Box, Strip Ink, TextLineRegion Label, bool Occupied);
+
+    // An enclosed field gives us an independent boundary even when OCR
+    // only found an interior word. Ignore open or clipped borders.
+    private static IEnumerable<EditField> BorderedFields(TextRecognitionResult result, Bitmap image,
         CancellationToken token)
     {
         if (result.Lines.Count > 40 || image.Width*image.Height > 1_600_000) yield break;
         var labels = result.Lines.Where(l => l.Bounds.Height is >= 8 and <= 28 &&
             l.Text.Any(char.IsLetter) && l.ExcludedGraphicBounds.IsEmpty).ToArray();
         if (labels.Length < 2) yield break;
-        var fields = new List<(Rectangle box, Strip strip, bool occupied)>();
+        var seen = new HashSet<Rectangle>();
         var bytes = TextRecognition.ReadPixels(image);
         int At(int x,int y) => bytes[4*(y*image.Width+x)+1];
         foreach (var label in labels)
@@ -307,16 +308,68 @@ internal static partial class OcrFontProof
                 if (bottom-y is < 12 or >= 54 ||
                     !Enumerable.Range(left,right-left+1).All(x => At(x,bottom)==border)) continue;
                 var box = Rectangle.FromLTRB(left+1,y+1,right,bottom);
-                if (fields.Any(f=>f.box==box) || result.ProtectedGraphics.Any(r=>r.IntersectsWith(box)) ||
+                if (!seen.Add(box) || result.ProtectedGraphics.Any(r=>r.IntersectsWith(box)) ||
                     Crop(image,new TextLineRegion { Text="" },box) is not { } strip) continue;
-                fields.Add((box,strip,result.Lines.Any(l => l.Bounds.IntersectsWith(box))));
+                yield return new EditField(box, strip, label, result.Lines.Any(l => l.Bounds.IntersectsWith(box)));
             }
         }
-        foreach (var field in fields.Where(f => !f.occupied))
-            if (fields.Any(other => other.occupied && other.box.Left == field.box.Left &&
-                other.box.Size == field.box.Size && other.strip.Paper == field.strip.Paper &&
-                other.strip.Pen == field.strip.Pen && Math.Abs(other.strip.Area.Left-field.strip.Area.Left)<=3))
-                yield return field.strip;
+    }
+
+    // For an entirely missed field require a second, occupied field of
+    // matching geometry. Never borrow text from the neighbouring field.
+    private static IEnumerable<Strip> MissingFields(EditField[] fields)
+    {
+        foreach (var field in fields.Where(f => !f.Occupied))
+            if (fields.Any(other => other.Occupied && other.Box.Left == field.Box.Left &&
+                other.Box.Size == field.Box.Size && other.Ink.Paper == field.Ink.Paper &&
+                other.Ink.Pen == field.Ink.Pen && Math.Abs(other.Ink.Area.Left-field.Ink.Area.Left)<=3))
+                yield return field.Ink;
+    }
+
+    private static void RecoverBorderedPaths(TextRecognitionResult result, EditField[] fields,
+        List<Strip> runs, StringFormat format, CancellationToken token)
+    {
+        int attempts = 0;
+        foreach (var field in fields.Where(f => f.Occupied))
+        {
+            token.ThrowIfCancellationRequested();
+            var occupants = result.Lines.Where(l => l.Bounds.IntersectsWith(field.Box)).ToArray();
+            if (occupants.Length != 1) continue;
+            var original = occupants[0];
+            var ink = field.Ink;
+            if (original.Text.Length < 3 || !original.Text.Contains('\\') ||
+                !original.ExcludedGraphicBounds.IsEmpty || !original.RecognitionClipBounds.IsEmpty ||
+                original.Words.Any(w => w.Footprint != null) ||
+                !((RectangleF)field.Box).Contains(original.Bounds) ||
+                !original.Bounds.IntersectsWith(ink.Area) ||
+                ink.W - original.Bounds.Width < ink.H * 2) continue;
+
+            // Learn fractional type sizes from the field label. An interior
+            // fragment cannot anchor either end of the full path reliably.
+            var sample = runs.FirstOrDefault(r => r.Row.ExcludedGraphicBounds.IsEmpty &&
+                Math.Abs(r.Area.Left-field.Label.Bounds.Left) <= 2 &&
+                Math.Abs(r.Area.Right-field.Label.Bounds.Right) <= 2 &&
+                Math.Abs(r.Area.Top-field.Label.Bounds.Top) <= 2 &&
+                Math.Abs(r.Area.Bottom-field.Label.Bounds.Bottom) <= 2);
+            if (sample == null || field.Label.Text.Length < 3) continue;
+            if (++attempts > 3) break;
+
+            var candidate = new TextLineRegion { Text = original.Text };
+            using var canvas = new Bitmap(Math.Max(sample.W, ink.W) + 64, Cell);
+            using var graphics = Graphics.FromImage(canvas);
+            if (!ReadProportionalCells([ink with { Row = candidate }], [sample with { Row = field.Label }],
+                    canvas, graphics, format, new WorkBudget(), token) ||
+                !DrivePath(candidate.Text) || !candidate.Text.Contains(original.Text, StringComparison.Ordinal) ||
+                !candidate.Words.Any(w => w.Bounds.IntersectsWith(original.Bounds))) continue;
+
+            token.ThrowIfCancellationRequested();
+            original.Text = candidate.Text;
+            original.Bounds = candidate.Bounds;
+            original.Words.Clear();
+            original.Words.AddRange(candidate.Words);
+            original.RecognitionClipBounds = field.Box;
+            result.Text = string.Join(Environment.NewLine, result.Lines.Select(line => line.Text));
+        }
     }
 
     private static void RecoverDesktopRuns(TextRecognitionResult result, Bitmap image, CancellationToken token,
@@ -341,8 +394,12 @@ internal static partial class OcrFontProof
             .DistinctBy(s => s.Area).Take(240).ToList();
         var pathSlots = new HashSet<Rectangle>();
         if (retry == null)
-            foreach (var field in MissingFields(result,image,token).Take(4))
+        {
+            var fields = BorderedFields(result,image,token).ToArray();
+            RecoverBorderedPaths(result,fields,runs,fmt,token);
+            foreach (var field in MissingFields(fields).Take(4))
                 if (pathSlots.Add(field.Area) && !runs.Any(s=>s.Area==field.Area)) runs.Add(field);
+        }
         // Let intact labels establish the typeface before attempting a path
         // for which Windows returned only an interior word. Never infer a
         // drive, filename or extension from the surrounding dialog.

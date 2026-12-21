@@ -23,6 +23,7 @@ internal static partial class OcrFontProof
             result.Lines.Any(l => l.Words.Any(w => w.Footprint != null))) return false;
         try
         {
+            if (TryEditorZone(result, source, token)) return true;
             var guides = new Dictionary<Strip,List<MonoGuide>>();
             var runs = MonoStrips(source, guides, token);
             if (runs == null || runs.Count is < 3 or > 64) return false;
@@ -91,7 +92,7 @@ internal static partial class OcrFontProof
                 if (!hints.Any(h => HasAnchor(h.Run,h.Text,font,face,sample,probe,fmt))) continue;
                 if (++attempts > 8) return false;
                 var lines = new List<TextLineRegion>();
-                var origins = new List<int>();
+                var origins = new List<(TextLineRegion Line, int X)>();
                 var budget = new WorkBudget();
                 var cache = new Dictionary<(byte,byte),Atlas>();
                 int pitch = 0;
@@ -125,7 +126,7 @@ internal static partial class OcrFontProof
                     var next = new TextLineRegion { Text=value, Bounds=run.Area };
                     next.Words.AddRange(words);
                     lines.Add(next);
-                    origins.Add(run.Area.X-atlas.Glyphs.First(c => c.Letter == value[0]).Box.Left);
+                    origins.Add((next,run.Area.X-atlas.Glyphs.First(c => c.Letter == value[0]).Box.Left));
                 }
                 if (lines.Count != runs.Count || origins.Count < 3 ||
                     lines.Count(l => l.Text.IndexOfAny(['(', ';', '=', '[', '{', '\\', '>']) >= 0) < 2 ||
@@ -135,12 +136,12 @@ internal static partial class OcrFontProof
                 // indentation. A separate editor gutter is not whitespace.
                 if (gdi)
                 {
-                    int margin = origins.Min();
-                    if (origins.Any(x => (x-margin)%pitch != 0 || x-margin > pitch*80)) continue;
-                    int index = 0;
-                    foreach (var line in lines)
-                        if (line.ExcludedGraphicBounds.IsEmpty)
-                            line.Text = new string(' ',(origins[index++]-margin)/pitch) + line.Text;
+                    // Coverage can attach a protected margin graphic to any
+                    // code line. That must not change which origin belongs to it.
+                    int margin = origins.Min(o => o.X);
+                    if (origins.Any(o => (o.X-margin)%pitch != 0 || o.X-margin > pitch*80)) continue;
+                    foreach (var (line,x) in origins)
+                        line.Text = new string(' ',(x-margin)/pitch) + line.Text;
                 }
                 lines.AddRange(labels);
                 lines.Sort((a,b) => a.Bounds.Top.CompareTo(b.Bounds.Top));
@@ -455,7 +456,8 @@ internal static partial class OcrFontProof
     }
 
     private static List<TextLineRegion>? ScaledEditor(List<Strip> runs,StringFormat format,MonoRaster raster,
-        CancellationToken token, bool independentCells=false,TextRecognitionResult? panelBody=null)
+        CancellationToken token, bool independentCells=false,TextRecognitionResult? panelBody=null,
+        bool fractionalSizes=false)
     {
         var first=runs.MaxBy(s=>s.W)!;
         if (first.H<12 || first.W<100) return null;
@@ -463,7 +465,7 @@ internal static partial class OcrFontProof
         using var g=Graphics.FromImage(canvas);
         var center=runs.Select(s=>s.H).Order().ElementAt(runs.Count/2)*1.1;
         var ordered=runs.OrderByDescending(r=>r.W).ToArray();
-        var sizes=Enumerable.Range(13,15).OrderBy(n=>Math.Abs(n-center));
+        var sizes=Enumerable.Range(13,15).Select(n=>fractionalSizes ? n+.5f : n).OrderBy(n=>Math.Abs(n-center));
         string[] families=["Consolas","Cascadia Mono","Lucida Console"];
         // Digits alone have no descenders. Search the taller em sizes for
         // isolated cells, keeping the same cumulative raster budget.
