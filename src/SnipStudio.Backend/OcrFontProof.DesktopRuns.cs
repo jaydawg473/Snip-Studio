@@ -333,7 +333,8 @@ internal static partial class OcrFontProof
         var atlases = new Dictionary<(DesktopFace,byte,byte),Atlas>();
         var widths = new Dictionary<(DesktopFace,char,char),int>();
         var budget = new WorkBudget();
-        int probes = 0, renders = 0;
+        MonoRaster? dialogRaster = null;
+        int probes = 0, fractionalProbes = 0, renders = 0;
         var changes = new List<(Strip run, TextLineRegion[] old, TextLineRegion next)>();
         var runs = retry != null ? new List<Strip> { retry } :
             DesktopRuns(image,result,token,true).Concat(DesktopRuns(image,result,token,false))
@@ -415,6 +416,19 @@ internal static partial class OcrFontProof
                 hint = hint[(delimiter+1)..];
             }
             if (hint.Length > 127) continue;
+            // ClearType can change edge coverage from cell to cell. For
+            // technical labels in a proportional dialog, consider a fixed
+            // pitch only when every glyph and separator has pixel support.
+            bool scaledLabel = !aligned && !clipped && graphic.IsEmpty && old.Length > 0 &&
+                retry == null && run.W >= 100 && run.Ink.Distinct().Take(11).Count() is >= 5 and <= 10;
+            if (scaledLabel && (old.Length > 1 && hint.IndexOfAny(['\\','{','}']) >= 0 ||
+                    hint.Contains(':') && hint.Split(' ').Any(word =>
+                        word.Length >= 5 && word.Any(char.IsAsciiDigit) && word.Any(char.IsAsciiLetter))) &&
+                MonoDialogLine(run,fmt,dialogRaster ??= new MonoRaster(image.Width+64),token) is { } fixedLine)
+            {
+                if (old.Length != 1 || fixedLine.Text != hint) changes.Add((run,old,fixedLine));
+                continue;
+            }
             var known = prior.ToArray();
             IEnumerable<DesktopFace> Candidates()
             {
@@ -433,8 +447,9 @@ internal static partial class OcrFontProof
                 }
                 // Scaled GDI+ labels can have fractional advances even
                 // when the glyphs themselves are grid fitted. Probe these
-                // only for missing spans between or after OCR fragments.
+                // for gaps and for numbers embedded in ClearType labels.
                 if (aligned || clipped || old.Length == 0 ||
+                    !(scaledLabel && hint.Any(char.IsAsciiDigit) && hint.Any(char.IsAsciiLetter)) &&
                     run.Area.Right-old[^1].Bounds.Right <= run.H &&
                     !old.Zip(old.Skip(1)).Any(p => p.Second.Bounds.Left-p.First.Bounds.Right > run.H))
                     yield break;
@@ -443,7 +458,7 @@ internal static partial class OcrFontProof
                 foreach (var family in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma" })
                 foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
                 {
-                    if (probes >= 1200) yield break;
+                    if (fractionalProbes >= 320) yield break;
                     if (half is < 20 or > 54) continue;
                     var face = new DesktopFace(family,half/2f,style,false,false,ClearType:true);
                     if (!known.Contains(face)) yield return face;
@@ -465,7 +480,8 @@ internal static partial class OcrFontProof
                 g.TextRenderingHint = draw.TextRenderingHint = hintMode;
                 if (!known.Contains(face))
                 {
-                    probes++;
+                    if(face.ClearType) fractionalProbes++;
+                    else probes++;
                     if (!(face.Name == "Consolas" && (old.Length > 1 || hint.Contains('\\'))) &&
                         !HasAnchor(run,hint,font,face,canvas,g,fmt)) continue;
                 }

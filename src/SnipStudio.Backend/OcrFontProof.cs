@@ -32,6 +32,28 @@ internal static partial class OcrFontProof
     private const int Cell = 40;
     private const int Pad = 5;
 
+    // An isolated footer can be returned in the middle of a dialog's
+    // message when native OCR treats individual buttons as columns.
+    // Keep controls independently editable and order the footer last.
+    private static void OrderDialogFooter(TextRecognitionResult result, Size size)
+    {
+        if (result.DetectedGrid!=null || result.IsCodeLayout ||
+            result.Lines.Count is <5 or >24 || Math.Abs(result.TextAngle??0)>1) return;
+        var last=result.Lines.MaxBy(l=>l.Bounds.Bottom)!.Bounds;
+        if(last.Height<6 || size.Height-last.Bottom>last.Height*4) return;
+        var footer=result.Lines.Where(l=>Math.Abs(l.Bounds.Bottom-last.Bottom)<=last.Height*.35)
+            .OrderBy(l=>l.Bounds.Left).ToArray();
+        if(footer.Length is <2 or >5 || footer.Any(l=>l.Text.Length>24 || l.Words.Count>4) ||
+            footer.Zip(footer.Skip(1)).Any(p=>p.Second.Bounds.Left-p.First.Bounds.Right<last.Height) ||
+            result.Lines.TakeLast(footer.Length).SequenceEqual(footer)) return;
+        var body=result.Lines.Except(footer).ToArray();
+        if(body.Length<3 || body.Zip(body.Skip(1)).Any(p=>p.First.Bounds.Bottom>p.Second.Bounds.Top) ||
+            footer.Min(l=>l.Bounds.Top)-body[^1].Bounds.Bottom<last.Height*1.5) return;
+        result.Lines.RemoveAll(footer.Contains);
+        result.Lines.AddRange(footer);
+        result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
+    }
+
     internal static void Recover(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -44,6 +66,7 @@ internal static partial class OcrFontProof
             if (TryReadFlatText(result, source, token)) return;
             RecoverFileColumns(result, source, token);
             RecoverDesktopRuns(result, source, token);
+            OrderDialogFooter(result, source.Size);
             var strips = new List<Strip>();
             foreach (var line in result.Lines)
             {
@@ -334,7 +357,7 @@ internal static partial class OcrFontProof
     private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, SolidBrush brush, StringFormat fmt,
         bool gdi = false, bool transparent = false)
     {
-        const string extra = "‘’“”…–—°";
+        const string extra = "‘’“”…–—°£€¥";
         int count = 94 + extra.Length;
         static char Letter(int index) => index < 94 ? (char)(index + 33) : extra[index - 94];
         using var canvas = new Bitmap(count * Cell, Cell);

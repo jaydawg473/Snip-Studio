@@ -106,36 +106,57 @@ internal static partial class OcrFontProof
     // In details views, right-justified sizes can be much shorter than
     // their neighbors. Use the date and filename to locate a missing cell,
     // then read its own ink using the size column's independently found face.
-    private static void RecoverRightAlignedSizes(TextRecognitionResult result, Bitmap source,
+    private static void RecoverFileDetails(TextRecognitionResult result, Bitmap source,
         TextLineRegion[] sizes, TextLineRegion[] files, CancellationToken token)
     {
         int left = (int)sizes.Min(l => l.Bounds.Left);
         int right = (int)Math.Ceiling(sizes.Max(l => l.Bounds.Right));
         if (sizes.Any(l => right-l.Bounds.Right > 4) || right-left > 320 || left < 4) return;
         var gaps = new List<Strip>();
+        var names = new List<(Strip Run, TextLineRegion[] Parts)>();
         var frame = new Rectangle(Point.Empty,source.Size);
         foreach (var date in result.Lines)
         {
             token.ThrowIfCancellationRequested();
-            if (gaps.Count >= 6) break;
+            if (gaps.Count >= 6 && names.Count >= 8) break;
             if (date.Bounds.Right + 8 >= left || !date.RecognitionClipBounds.IsEmpty ||
                 date.Bounds.Height is < 6 or > 30 ||
                 !Regex.IsMatch(date.Text, @"\A\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}(?:\s|\z)")) continue;
             int cy = (int)Math.Round(date.Bounds.Top + date.Bounds.Height/2);
             int half = (int)Math.Ceiling(date.Bounds.Height*.85);
+            var parts = result.Lines.Where(l => l.Bounds.Right + 8 < date.Bounds.Left &&
+                Math.Abs(l.Bounds.Top+l.Bounds.Height/2-cy) < half*.5)
+                .OrderBy(l => l.Bounds.Left).ToArray();
+            if (parts.Length is < 1 or > 2 ||
+                files.Count(f => Math.Abs(f.Bounds.Left-parts[0].Bounds.Left) < 4) < 3) continue;
+            // A region retry can return just the tail of a name. Read the
+            // whole field up to the date, keeping the icon outside the crop.
+            bool complete = Regex.IsMatch(parts[^1].Text, @"\.[A-Za-z0-9]{1,10}\z");
+            if (names.Count < 8 && (parts.Length > 1 || !complete || parts[0].Text.Contains(". ")) &&
+                parts[0].RecognitionClipBounds.IsEmpty && parts.All(p => p.Words.All(w => w.Footprint == null)) &&
+                (parts.Length == 1 || parts[1].ExcludedGraphicBounds.IsEmpty &&
+                    parts[1].Bounds.Left-parts[0].Bounds.Right <= half))
+            {
+                var field = Rectangle.FromLTRB((int)parts[0].Bounds.Left-3,cy-half,
+                    (int)date.Bounds.Left-5,cy+half);
+                if (field.Width is >= 12 and <= 1024 && frame.Contains(field) &&
+                    !result.ProtectedGraphics.Any(p => p.IntersectsWith(field)) &&
+                    !result.Lines.Any(l => l.ExcludedGraphicBounds.IntersectsWith(field) ||
+                        !parts.Contains(l) && l.Bounds.IntersectsWith(field)) &&
+                    Crop(source,parts[0],field) is { } run &&
+                    parts.All(p => p.Bounds.IntersectsWith(run.Area)) &&
+                    !names.Any(n => n.Run.Area.IntersectsWith(run.Area))) names.Add((run,parts));
+            }
+            if (gaps.Count >= 6 || !complete && !names.Any(n => n.Run.Row == parts[0])) continue;
             var box = Rectangle.FromLTRB(left-4,cy-half,Math.Min(source.Width,right+4),cy+half);
             if (!frame.Contains(box) || result.ProtectedGraphics.Any(p => p.IntersectsWith(box)) ||
                 result.Lines.Any(l => l.Bounds.IntersectsWith(box) || l.ExcludedGraphicBounds.IntersectsWith(box)) ||
                 gaps.Any(s => s.Area.IntersectsWith(box))) continue;
-            if (!result.Lines.Any(l => l.Bounds.Right + 8 < date.Bounds.Left &&
-                Math.Abs(l.Bounds.Top+l.Bounds.Height/2-cy) < half*.5 &&
-                Regex.IsMatch(l.Text, @"\.[A-Za-z0-9]{1,10}\z") &&
-                files.Count(f => Math.Abs(f.Bounds.Left-l.Bounds.Left) < 4) >= 3)) continue;
             if (Crop(source,new TextLineRegion { Text = "" },box) is { } gap &&
                 Math.Abs(gap.Area.Right-right) <= 4 && Math.Abs(gap.Area.Top+gap.H/2-cy) < half*.5)
                 gaps.Add(gap);
         }
-        if (gaps.Count == 0) return;
+        if (gaps.Count == 0 && names.Count == 0) return;
         var samples = new List<Strip>();
         foreach (var size in sizes.Take(12))
         {
@@ -148,6 +169,27 @@ internal static partial class OcrFontProof
         if (samples.Count < 3 || Identify(samples,format,token) is not { } face) return;
         var alphabets = new Dictionary<(byte,byte,FontStyle),Atlas>();
         var budget = new WorkBudget();
+        bool repaired = false;
+        foreach (var (run,parts) in names)
+        {
+            token.ThrowIfCancellationRequested();
+            if (budget.Exhausted) break;
+            if (ReadStrip(run,face,format,alphabets,budget,token) is not { } read ||
+                !Regex.IsMatch(read.Value, @"\.[A-Za-z0-9]{1,10}\z")) continue;
+            if (parts.Length == 2)
+            {
+                if (read.Value != parts[0].Text + " " + parts[1].Text &&
+                    read.Value != parts[0].Text + parts[1].Text) continue;
+                result.Lines.Remove(parts[1]);
+                if (!parts[1].RecognitionClipBounds.IsEmpty)
+                    run.Row.RecognitionClipBounds = Rectangle.Inflate(run.Area,1,1);
+            }
+            run.Row.Text = read.Value;
+            run.Row.Bounds = run.Area;
+            run.Row.Words.Clear();
+            run.Row.Words.AddRange(read.Words);
+            repaired = true;
+        }
         foreach (var gap in gaps)
         {
             token.ThrowIfCancellationRequested();
@@ -158,8 +200,31 @@ internal static partial class OcrFontProof
             gap.Row.Bounds = gap.Area;
             gap.Row.Words.AddRange(read.Words);
             result.Lines.Add(gap.Row);
-            result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
         }
+        if (repaired) OrderFileDetails(result, files, face.Size);
+        result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
+    }
+
+    // Folder rows may have neither a date nor a size. Only reorder when a
+    // single evenly spaced name column accounts for every row and heading.
+    private static void OrderFileDetails(TextRecognitionResult result, TextLineRegion[] files, int height)
+    {
+        float x = files.Select(f => f.Bounds.Left).Order().ElementAt(files.Length/2);
+        float Mid(TextLineRegion l) => l.Bounds.Top + l.Bounds.Height/2;
+        var centers = result.Lines.Where(l => Math.Abs(l.Bounds.Left-x) < 4).Select(Mid).Order().ToArray();
+        if (centers.Length < 3) return;
+        float pitch = (centers[^1]-centers[0])/(centers.Length-1);
+        if (pitch < height || pitch > height*4) return;
+        int Row(TextLineRegion l) => (int)Math.Round((Mid(l)-centers[0])/pitch);
+        if (result.Lines.Any(l => Row(l) < -1 || Row(l) >= centers.Length ||
+            Math.Abs(Mid(l)-centers[0]-Row(l)*pitch) > pitch*.25 ||
+            l.Bounds.Left < x-3*height || l.Words.Any(w => w.Footprint != null))) return;
+        var rows = result.Lines.GroupBy(Row).OrderBy(g => g.Key).ToArray();
+        if (rows.Length != centers.Length+1 || rows[0].Count() < 3 ||
+            rows.Any(r => r.Count() < 2 || r.Count() > rows[0].Count())) return;
+        var ordered = rows.SelectMany(r => r.OrderBy(l => l.Bounds.Left)).ToArray();
+        result.Lines.Clear();
+        result.Lines.AddRange(ordered);
     }
 
     // In a name-only details view, Windows may merge the final dot and
@@ -176,7 +241,7 @@ internal static partial class OcrFontProof
         var files = names.Where(l => Regex.IsMatch(l.Text, @"\.[A-Za-z0-9]{1,10}\z")).ToArray();
         if (files.Length < 3) return;
         ProtectFileIcons(result, source, files, token);
-        RecoverRightAlignedSizes(result, source, sizes, files, token);
+        RecoverFileDetails(result, source, sizes, files, token);
         if (alternate.Length is 0 or > 65536) return;
         using var canvas = new Bitmap(1088,Cell);
         using var g = Graphics.FromImage(canvas);

@@ -12,8 +12,8 @@ internal static partial class OcrFontProof
 {
     // The native provider collapses runs of spaces. A wide, empty interval
     // between two known words only nominates a boundary. Keep all spelling
-    // and geometry. Allow at most two rasterizer rounding differences
-    // in a complete RGB match. Never tolerate added or removed glyphs.
+    // and geometry. Allow slight edge-rendering differences only on ink,
+    // never in the paper between words.
     private static void RecoverInternalGaps(TextRecognitionResult result, Bitmap source,
         List<Strip> strips, StringFormat format, CancellationToken token)
     {
@@ -92,18 +92,27 @@ internal static partial class OcrFontProof
                         var bytes = TextRecognition.ReadPixels(canvas);
                         var box = Bounds(bytes,canvas.Width,0,canvas.Width,s.Paper);
                         if (box.Size != s.Area.Size || box.Right >= canvas.Width-1 || box.Bottom >= Cell-1) continue;
-                        int rounding=0;
-                        for(int y=0;y<s.H && rounding<=2;y++)
+                        int differences=0;
+                        for(int y=0;y<s.H && differences<=4;y++)
                         {
                             int offset=4*((y+box.Top)*canvas.Width+box.Left);
                             for(int x=0;x<4*s.W;x++)
                             {
-                                int delta=Math.Abs(bytes[offset+x]-pixels[4*y*s.W+x]);
+                                byte original=pixels[4*y*s.W+x], drawn=bytes[offset+x];
+                                int delta=Math.Abs(drawn-original);
                                 if(delta==0) continue;
-                                if(delta>2 || ++rounding>2) { rounding=3; break; }
+                                int bg=(x%4) switch { 0=>paper.B, 1=>paper.G, 2=>paper.R, _=>255 };
+                                // ClearType hinting can redistribute coverage
+                                // on a few channels. The ink footprint and
+                                // every inter-word boundary must stay exact.
+                                if(delta>48 || original==bg || drawn==bg || ++differences>4)
+                                {
+                                    differences=5;
+                                    break;
+                                }
                             }
                         }
-                        if(rounding>2) continue;
+                        if(differences>4) continue;
                         if (extra == 0 || chosen != null && chosen != value) { disputed = true; break; }
                         chosen = value;
                     }

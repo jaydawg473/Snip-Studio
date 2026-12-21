@@ -33,9 +33,13 @@ internal static partial class OcrFontProof
             using var g = Graphics.FromImage(canvas);
             var labels = MonoWindowLabels(result,source,runs,canvas,g,fmt,token);
             if (runs.Count < 3) return false;
-            bool terminal = labels.Count==0 && runs.All(r=>r.Paper==runs[0].Paper) &&
-                result.Lines.Any(l=>l.Text.Contains('\\'));
-            if ((labels.Count>0 || terminal) && guides.Values.All(v=>v.Count==0) &&
+            // A crop of the editor body has no separate tab or title.
+            // Syntax only selects the probe. All glyphs must still match
+            // and their origins must lie on the same column grid.
+            bool plainPanel = runs.All(r=>r.Paper==runs[0].Paper) &&
+                (result.Lines.Any(l=>l.Text.Contains('\\')) ||
+                 result.Lines.Count(l=>l.Text.IndexOfAny(['(', '{', '[', '=', ';'])>=0)>=2);
+            if ((labels.Count>0 || plainPanel) && guides.Values.All(v=>v.Count==0) &&
                 ScaledEditor(runs,fmt,raster,token) is { } body &&
                 CoversOriginal(result,body.Concat(labels)))
             {
@@ -244,6 +248,29 @@ internal static partial class OcrFontProof
             }
         }
         return glyphs;
+    }
+
+    // A path or template inside an otherwise proportional dialog has its
+    // own column origin. Keep this probe small and share the raster budget
+    // across the dialog, including rejected candidates.
+    private static TextLineRegion? MonoDialogLine(Strip run,StringFormat format,MonoRaster raster,
+        CancellationToken token)
+    {
+        if (run.H is < 10 or > 26 || run.W<100 || run.W>1800 || raster.Exhausted) return null;
+        using var canvas=new Bitmap(96,Cell);
+        using var g=Graphics.FromImage(canvas);
+        foreach (int size in Enumerable.Range(12,16).OrderBy(n=>Math.Abs(n-run.H*1.1)).Take(3))
+        {
+            token.ThrowIfCancellationRequested();
+            using var font=new Font("Consolas",size,GraphicsUnit.Pixel);
+            if (font.Name!="Consolas") return null;
+            float pitch=g.MeasureString("M",font,4096,format).Width;
+            var glyphs=PhaseAlphabet(run,font,format,raster,token);
+            if (glyphs==null) return null;
+            if (PhaseLine(run,glyphs,pitch,token) is { } read && read.Line.Text.Length>=10)
+                return read.Line;
+        }
+        return null;
     }
 
     private static List<TextLineRegion>? ScaledEditor(List<Strip> runs,StringFormat format,MonoRaster raster,

@@ -1,0 +1,666 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "1C9023419EF3F9802B204E991BE16F4C0C36E58815836CEE2C6EB0CB563A3CCB",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "Build notes (rev 3).txt",
+      "4/8/2025 8:45 AM",
+      "Text Document",
+      "4 KB",
+      "chipset_x64-2.10.msi",
+      "4/7/2025 12:06 PM",
+      "Installer Package",
+      "15,721 KB",
+      "DevConsole.exe",
+      "4/5/2025 11:28 AM",
+      "Application",
+      "488 KB",
+      "Layout - 01.svg",
+      "4/2/2025 5:49 PM",
+      "SVG File",
+      "122 KB",
+      "Local Settings",
+      "File folder",
+      "ReadMe_First.pdf",
+      "3/30/2025 7:00 AM",
+      "PDF Document",
+      "891 KB",
+      "startup-warning.log",
+      "3/29/2025 9:17 PM",
+      "Log File",
+      "36 KB",
+      "Tools.lnk",
+      "3/29/2025 1:22 PM",
+      "Shortcut",
+      "2 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "Build notes (rev 3).txt",
+        "4/8/2025 8:45 AM",
+        "Text Document",
+        "4 KB"
+      ],
+      [
+        "chipset_x64-2.10.msi",
+        "4/7/2025 12:06 PM",
+        "Installer Package",
+        "15,721 KB"
+      ],
+      [
+        "DevConsole.exe",
+        "4/5/2025 11:28 AM",
+        "Application",
+        "488 KB"
+      ],
+      [
+        "Layout - 01.svg",
+        "4/2/2025 5:49 PM",
+        "SVG File",
+        "122 KB"
+      ],
+      [
+        "Local Settings",
+        "",
+        "File folder",
+        ""
+      ],
+      [
+        "ReadMe_First.pdf",
+        "3/30/2025 7:00 AM",
+        "PDF Document",
+        "891 KB"
+      ],
+      [
+        "startup-warning.log",
+        "3/29/2025 9:17 PM",
+        "Log File",
+        "36 KB"
+      ],
+      [
+        "Tools.lnk",
+        "3/29/2025 1:22 PM",
+        "Shortcut",
+        "2 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "927767D743F4D0ADE3F5D62E26E5133317D9EC27BEF272FF867207199A8B7533",
+    "ExpectedLines": [
+      "SKU",
+      "Description",
+      "Pack",
+      "Unit cost",
+      "On hand",
+      "Extended",
+      "Bin",
+      "AB-0018K",
+      "Coupling, 3/8 in.",
+      "EA",
+      "$7.85",
+      "126",
+      "$989.10",
+      "D-12",
+      "C9R-044",
+      "Clamp set (blue)",
+      "PK",
+      "$31.60",
+      "4",
+      "$126.40",
+      "B-06",
+      "FX-607A",
+      "Flow meter, 25 L/min",
+      "EA",
+      "$1,204.89",
+      "2",
+      "$2,409.78",
+      "K01-126",
+      "Seal kit #4",
+      "$18.00",
+      "0",
+      "$0.00",
+      "A-31",
+      "SM-982Q",
+      "Gasket - nitrile",
+      "EA",
+      "$0.48",
+      "1,250",
+      "$600.00",
+      "G-02",
+      "TQ-11B",
+      "Return allowance",
+      "($15.00)",
+      "1",
+      "($15.00)",
+      "ZV-407",
+      "Relief valve",
+      "EA",
+      "3",
+      "C-17"
+    ],
+    "Table": [
+      [
+        "SKU",
+        "Description",
+        "Pack",
+        "Unit cost",
+        "On hand",
+        "Extended",
+        "Bin"
+      ],
+      [
+        "AB-0018K",
+        "Coupling, 3/8 in.",
+        "EA",
+        "$7.85",
+        "126",
+        "$989.10",
+        "D-12"
+      ],
+      [
+        "C9R-044",
+        "Clamp set (blue)",
+        "PK",
+        "$31.60",
+        "4",
+        "$126.40",
+        "B-06"
+      ],
+      [
+        "FX-607A",
+        "Flow meter, 25 L/min",
+        "EA",
+        "$1,204.89",
+        "2",
+        "$2,409.78",
+        ""
+      ],
+      [
+        "K01-126",
+        "Seal kit #4",
+        "",
+        "$18.00",
+        "0",
+        "$0.00",
+        "A-31"
+      ],
+      [
+        "SM-982Q",
+        "Gasket - nitrile",
+        "EA",
+        "$0.48",
+        "1,250",
+        "$600.00",
+        "G-02"
+      ],
+      [
+        "TQ-11B",
+        "Return allowance",
+        "",
+        "($15.00)",
+        "1",
+        "($15.00)",
+        ""
+      ],
+      [
+        "ZV-407",
+        "Relief valve",
+        "EA",
+        "",
+        "3",
+        "",
+        "C-17"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "A1044B5BB5374F0D66805575C8FF94B29C52024BE34DB062E16DBEFFAEB916D8",
+    "ExpectedLines": [
+      "Time",
+      "Level",
+      "Task ID",
+      "Source",
+      "Message",
+      "09:12:44.003",
+      "INFO",
+      "t-84",
+      "watcher",
+      "Listening on localhost:4207",
+      "09:12:44.912",
+      "DEBUG",
+      "cache",
+      "Key \"theme.v2\" is stale",
+      "09:12:45.208",
+      "WARN",
+      "t-87",
+      "indexer",
+      "Retry 1/3 after 250 ms",
+      "09:12:45.466",
+      "ERROR",
+      "t-87",
+      "reader",
+      "Cannot open R:\\Temp\\part_7.csv",
+      "09:12:45.470",
+      "INFO",
+      "t-91",
+      "scheduler",
+      "Queued job #830 (sync)",
+      "09:12:47.281",
+      "TRACE",
+      "socket",
+      "recv(): 0x0D 0x0A",
+      "09:12:49.719",
+      "INFO",
+      "t-91",
+      "writer",
+      "Saved 96 rows in 1.26 s",
+      "09:12:50.514",
+      "INFO",
+      "watcher",
+      "Ready for changes"
+    ],
+    "Table": [
+      [
+        "Time",
+        "Level",
+        "Task ID",
+        "Source",
+        "Message"
+      ],
+      [
+        "09:12:44.003",
+        "INFO",
+        "t-84",
+        "watcher",
+        "Listening on localhost:4207"
+      ],
+      [
+        "09:12:44.912",
+        "DEBUG",
+        "",
+        "cache",
+        "Key \"theme.v2\" is stale"
+      ],
+      [
+        "09:12:45.208",
+        "WARN",
+        "t-87",
+        "indexer",
+        "Retry 1/3 after 250 ms"
+      ],
+      [
+        "09:12:45.466",
+        "ERROR",
+        "t-87",
+        "reader",
+        "Cannot open R:\\Temp\\part_7.csv"
+      ],
+      [
+        "09:12:45.470",
+        "INFO",
+        "t-91",
+        "scheduler",
+        "Queued job #830 (sync)"
+      ],
+      [
+        "09:12:47.281",
+        "TRACE",
+        "",
+        "socket",
+        "recv(): 0x0D 0x0A"
+      ],
+      [
+        "09:12:49.719",
+        "INFO",
+        "t-91",
+        "writer",
+        "Saved 96 rows in 1.26 s"
+      ],
+      [
+        "09:12:50.514",
+        "INFO",
+        "",
+        "watcher",
+        "Ready for changes"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "C32E322288C78A376821DA66CB74897CAF7E7C68D350E641BA008075CBA7C520",
+    "ExpectedLines": [
+      "Region",
+      "Invoice no.",
+      "Due date",
+      "Net",
+      "VAT",
+      "Balance",
+      "Status",
+      "North",
+      "IN-00542",
+      "15 Oct 2025",
+      "£825.50",
+      "£165.10",
+      "£990.60",
+      "Due",
+      "West",
+      "IN-00543",
+      "16 Oct 2025",
+      "£1,240.00",
+      "£248.00",
+      "£0.00",
+      "Paid",
+      "Central",
+      "CR-00038",
+      "-£95.00",
+      "-£19.00",
+      "-£114.00",
+      "Credit",
+      "East",
+      "IN-00544",
+      "18 Oct 2025",
+      "£2,065.28",
+      "£2,065.28",
+      "Exempt",
+      "North",
+      "IN-00545",
+      "19 Oct 2025",
+      "£306.40",
+      "£61.28",
+      "£250.00",
+      "Partial",
+      "South",
+      "IN-00546",
+      "19 Oct 2025",
+      "£47.00",
+      "£9.40",
+      "£56.40",
+      "Due"
+    ],
+    "Table": [
+      [
+        "Region",
+        "Invoice no.",
+        "Due date",
+        "Net",
+        "VAT",
+        "Balance",
+        "Status"
+      ],
+      [
+        "North",
+        "IN-00542",
+        "15 Oct 2025",
+        "£825.50",
+        "£165.10",
+        "£990.60",
+        "Due"
+      ],
+      [
+        "West",
+        "IN-00543",
+        "16 Oct 2025",
+        "£1,240.00",
+        "£248.00",
+        "£0.00",
+        "Paid"
+      ],
+      [
+        "Central",
+        "CR-00038",
+        "",
+        "-£95.00",
+        "-£19.00",
+        "-£114.00",
+        "Credit"
+      ],
+      [
+        "East",
+        "IN-00544",
+        "18 Oct 2025",
+        "£2,065.28",
+        "",
+        "£2,065.28",
+        "Exempt"
+      ],
+      [
+        "North",
+        "IN-00545",
+        "19 Oct 2025",
+        "£306.40",
+        "£61.28",
+        "£250.00",
+        "Partial"
+      ],
+      [
+        "South",
+        "IN-00546",
+        "19 Oct 2025",
+        "£47.00",
+        "£9.40",
+        "£56.40",
+        "Due"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "0D010068578009099F2F672606661F63BA79DE56928A614356E530CF56A08039",
+    "ExpectedLines": [
+      "Test case",
+      "Branch",
+      "Run",
+      "Elapsed",
+      "Result",
+      "Owner",
+      "Auth.RefreshToken",
+      "release/4.3",
+      "00791",
+      "2.018 s",
+      "PASS",
+      "J. Chan",
+      "Csv.ParseQuoted",
+      "main",
+      "00792",
+      "0.043 s",
+      "PASS",
+      "R. Patel",
+      "Files.CopyToTemp",
+      "fix/io-67",
+      "00793",
+      "11.625 s",
+      "FAIL",
+      "Sort.MixedCase",
+      "main",
+      "00794",
+      "SKIP",
+      "D. Ruiz",
+      "UI.Zoom_125pct",
+      "feat/dpi",
+      "00795",
+      "6.539 s",
+      "PASS",
+      "J. Chan",
+      "Zip.VerifyEntry",
+      "release/4.3",
+      "00796",
+      "0.127 s",
+      "PASS"
+    ],
+    "Table": [
+      [
+        "Test case",
+        "Branch",
+        "Run",
+        "Elapsed",
+        "Result",
+        "Owner"
+      ],
+      [
+        "Auth.RefreshToken",
+        "release/4.3",
+        "00791",
+        "2.018 s",
+        "PASS",
+        "J. Chan"
+      ],
+      [
+        "Csv.ParseQuoted",
+        "main",
+        "00792",
+        "0.043 s",
+        "PASS",
+        "R. Patel"
+      ],
+      [
+        "Files.CopyToTemp",
+        "fix/io-67",
+        "00793",
+        "11.625 s",
+        "FAIL",
+        ""
+      ],
+      [
+        "Sort.MixedCase",
+        "main",
+        "00794",
+        "",
+        "SKIP",
+        "D. Ruiz"
+      ],
+      [
+        "UI.Zoom_125pct",
+        "feat/dpi",
+        "00795",
+        "6.539 s",
+        "PASS",
+        "J. Chan"
+      ],
+      [
+        "Zip.VerifyEntry",
+        "release/4.3",
+        "00796",
+        "0.127 s",
+        "PASS",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "A7BC707C6A0F584B62F22B2167B4C2E7953354B80E0B423B208EB8CCFA12275C",
+    "ExpectedLines": [
+      "Copy File",
+      "Replace the file in the destination?",
+      "The folder already contains \"summary-Q4 (2).xlsx\".",
+      "The incoming copy is 26 KB smaller.",
+      "Replace Skip Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "24620ED4A5E9C705A6BFC68B86AE0BB2DE2F1805B133DED3F7827359ED05AC88",
+    "ExpectedLines": [
+      "// Keep zero-padded order numbers intact.",
+      "function labelFor(item, qty = 1) {",
+      "    const id = String(item.id).padStart(6, \"0\");",
+      "    if (!item.active || qty <= 0) {",
+      "        return \"[\" + id + \"] (on hold)\";",
+      "    }",
+      "    const unit = qty === 1 ? \"box\" : \"boxes\";",
+      "    return id + \": \" + qty + \" \" + unit;",
+      "}",
+      "console.log(labelFor({ id: 84, active: true }, 3));"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "8B8C4493F8E989E9C00E49F1AB5E548B3F687C109601399B00BFF03FB4EBBAED",
+    "ExpectedLines": [
+      "PS D:\\Lab Files\\mixer> .\\check-audio.ps1 -Device \"Line In (2)\"",
+      "Audio Monitor 3.8.1 (x64)",
+      "Endpoint: USB Audio #02",
+      "Format: 48,000 Hz / 24-bit stereo",
+      "Peak: -6.2 dBFS (L), -5.9 dBFS (R)",
+      "WARNING: 3 frames dropped at 00:01:52.807",
+      "Recording saved to D:\\Lab Files\\takes\\mix_09.wav",
+      "Completed in 2m 04.5s.",
+      "PS D:\\Lab Files\\mixer>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "F8AB4E762FC5FB39BB75A572975970B77BEBB4905F29E8B9D798A0CA42519CBA",
+    "ExpectedLines": [
+      "Field support",
+      "Mina Lee 10:06 AM",
+      "Is bench A-07 still using build 2.6.0-rc.4?",
+      "You 10:08 AM",
+      "Yes, but I had to turn off \"Auto-detect\".",
+      "Port COM11 works at 115200 bps.",
+      "Mina Lee 10:09 AM",
+      "Thanks! I'll update ticket #4821 before lunch."
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "F78AE8316D249A51B7FF796C9AB6925474191A91E7A237B48557F1080DA010C4",
+    "ExpectedLines": [
+      "Archive Manager",
+      "Could not extract the selected files",
+      "The compressed folder ended unexpectedly.",
+      "Check that all parts were downloaded, then try again.",
+      "File: E:\\Transfer\\pilot_run-08.zip",
+      "Error code: 0x80070026 (EOF)",
+      "Close"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "5D26C19874CD19B40B71A2A11BE9DAC53ABDC725D9F2C8607A62A3DC551C95C8",
+    "ExpectedLines": [
+      "Export settings",
+      "Output folder",
+      "C:\\Work\\Labels\\April Batch",
+      "File naming pattern",
+      "{date:yyyy-MM-dd}_{index:000}.png",
+      "Preview: 2025-04-08_014.png",
+      "Open folder when finished",
+      "Export 14 files"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "7A4F097E809349B9463D5E50E9147E150E2739E274DFE526E202D1C280C32AC6",
+    "ExpectedLines": [
+      "Inspection notes - Pump 4B",
+      "Thursday, May 15, 2025 at 7:32 AM",
+      "The inlet pressure fell from 42.8 psi to 39.1 psi during startup.",
+      "No leaks were visible around the 1/2\" adapter or seal.",
+      "Follow-up",
+      "1. Recheck the gauge after 30 minutes at 65 °C.",
+      "2. Photograph tag PX-0047/B and the discharge valve.",
+      "3. Attach both photos to work order #009182."
+    ],
+    "Table": []
+  }
+]

@@ -52,10 +52,14 @@ internal static partial class OcrFontProof
             else bands.Add((y,y+1,color));
         }
         bands.RemoveAll(b=>b.Bottom-b.Top<=4);
-        if(bands.Count is <4 or >64 || bands[0].Top>4 || height-bands[^1].Bottom>4) return false;
+        if(bands.Count is <4 or >64 || bands[0].Top>4 || height-bands[^1].Bottom>6) return false;
+        // Beyond the bottom rule, allow only a uniform margin.
+        for(int y=bands[^1].Bottom+1;y<height;y++)
+            for(int x=1;x<width;x++)
+                if(Shade(x,y)!=Shade(0,y)) return false;
         var head=bands[0];
         int pitch=bands[1].Bottom-bands[1].Top;
-        if(pitch is <16 or >64 || Math.Abs(head.Bottom-head.Top-pitch)>6 ||
+        if(pitch is <16 or >64 || Math.Abs(head.Bottom-head.Top-pitch)>Math.Max(6,pitch/4) ||
             bands.Skip(1).Any(b=>Math.Abs(b.Bottom-b.Top-pitch)>3)) return false;
         var edges=new List<int>{-1};
         for(int x=0;x<width;x++)
@@ -203,7 +207,20 @@ internal static partial class OcrFontProof
             bool Same(RectangleF b) => Math.Abs(b.Left-mark.Left)<=1 && Math.Abs(b.Right-mark.Right)<=1 &&
                 Math.Abs(b.Top-mark.Top)<=1 && Math.Abs(b.Bottom-mark.Bottom)<=1;
             var cell=lines.FirstOrDefault(r=>Same(r.Bounds));
-            if(cell==null || cell.Text.Length==0 || !cell.Text.All(char.IsAsciiDigit)) return false;
+            if(cell==null)
+            {
+                // An isolated hour was sometimes tagged as a leading icon.
+                // Only reclaim its exact width in a fully decoded column
+                // containing repeated, consistently aligned timestamps.
+                var clocks=lines.Where(r=>Math.Abs(r.Bounds.Left-mark.Left)<=1 &&
+                    TimeSpan.TryParseExact(r.Text,@"hh\:mm\:ss\.fff",
+                        System.Globalization.CultureInfo.InvariantCulture,out _)).ToArray();
+                return clocks.Length>=3 && clocks.Any(r=>r.Bounds.Top==mark.Top &&
+                    r.Bounds.Bottom==mark.Bottom && Math.Abs(r.Bounds.Width/6-mark.Width)<=1 &&
+                    result.Lines.Any(l=>l.Bounds.IntersectsWith(mark) &&
+                        l.Text.StartsWith(r.Text[..2],StringComparison.Ordinal)));
+            }
+            if(cell.Text.Length==0 || !cell.Text.All(char.IsAsciiDigit)) return false;
             return result.Lines.Any(l=>l.Bounds.IntersectsWith(mark) &&
                 (l.Text==cell.Text || cell.Text=="0" && l.Text is "o" or "O") &&
                 cell.RecognitionClipBounds.Contains(Rectangle.Round(l.Bounds)));
@@ -313,7 +330,7 @@ internal static partial class OcrFontProof
     {
         double size=samples.Average(s=>s.H)*1.24;
         foreach(int px in Enumerable.Range(10,19).OrderBy(n=>Math.Abs(n-size)))
-        foreach(var name in new[]{"Segoe UI","Arial","Calibri","Consolas","Tahoma"})
+        foreach(var name in new[]{"Segoe UI","Segoe UI Semibold","Arial","Calibri","Consolas","Tahoma"})
         foreach(var style in new[]{FontStyle.Regular,FontStyle.Bold})
         {
             token.ThrowIfCancellationRequested();
