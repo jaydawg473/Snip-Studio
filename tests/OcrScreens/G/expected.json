@@ -1,0 +1,785 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "A1766A561968DE4DAAF6896C1B5A51F5263C877C25E6C8E7368230B41432C1B3",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "Flight records",
+      "11/9/2026 4:56 PM",
+      "File folder",
+      "Archive 2025",
+      "7/22/2026 9:03 AM",
+      "File folder",
+      "00214-B frame.pdf",
+      "12/3/2026 10:11 AM",
+      "PDF document",
+      "642 KB",
+      "00347-B frame.pdf",
+      "12/3/2026 10:11 AM",
+      "PDF document",
+      "641 KB",
+      "Archive list (2).csv",
+      "11/7/2026 4:05 PM",
+      "CSV file",
+      "14 KB",
+      "Bench_results_v3.xlsx",
+      "10/12/2026 2:40 PM",
+      "Excel worksheet",
+      "189 KB",
+      "Compressor test notes.txt",
+      "11/7/2026 4:06 PM",
+      "Text document",
+      "3 KB",
+      "Panel 5 - left.jpg",
+      "10/12/2026 2:52 PM",
+      "JPEG image",
+      "2,925 KB",
+      "Panel 5 - right.jpg",
+      "10/12/2026 2:52 PM",
+      "JPEG image",
+      "3,441 KB",
+      "Parts export.zip",
+      "12/4/2026 8:13 AM",
+      "ZIP archive",
+      "21,464 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "Flight records",
+        "11/9/2026 4:56 PM",
+        "File folder",
+        ""
+      ],
+      [
+        "Archive 2025",
+        "7/22/2026 9:03 AM",
+        "File folder",
+        ""
+      ],
+      [
+        "00214-B frame.pdf",
+        "12/3/2026 10:11 AM",
+        "PDF document",
+        "642 KB"
+      ],
+      [
+        "00347-B frame.pdf",
+        "12/3/2026 10:11 AM",
+        "PDF document",
+        "641 KB"
+      ],
+      [
+        "Archive list (2).csv",
+        "11/7/2026 4:05 PM",
+        "CSV file",
+        "14 KB"
+      ],
+      [
+        "Bench_results_v3.xlsx",
+        "10/12/2026 2:40 PM",
+        "Excel worksheet",
+        "189 KB"
+      ],
+      [
+        "Compressor test notes.txt",
+        "11/7/2026 4:06 PM",
+        "Text document",
+        "3 KB"
+      ],
+      [
+        "Panel 5 - left.jpg",
+        "10/12/2026 2:52 PM",
+        "JPEG image",
+        "2,925 KB"
+      ],
+      [
+        "Panel 5 - right.jpg",
+        "10/12/2026 2:52 PM",
+        "JPEG image",
+        "3,441 KB"
+      ],
+      [
+        "Parts export.zip",
+        "12/4/2026 8:13 AM",
+        "ZIP archive",
+        "21,464 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "3F5BA3658A1B50B2699C0C03722553C644A845123E32F8161B8AE567DF2440A6",
+    "ExpectedLines": [
+      "Invoice",
+      "Customer ID",
+      "Account name",
+      "Days",
+      "Credit",
+      "Balance",
+      "0010082",
+      "00477",
+      "Keystone & Sons",
+      "28",
+      "1,945.09",
+      "0010087",
+      "02486",
+      "Kite Products, Inc.",
+      "17",
+      "(46.50)",
+      "540.00",
+      "0010088",
+      "02486",
+      "Kite Products, Inc.",
+      "17",
+      "1,390.42",
+      "0010089",
+      "03105",
+      "Norwood Realty",
+      "15",
+      "271.80",
+      "0010098",
+      "00875",
+      "J & M Coatings",
+      "6",
+      "(105.11)",
+      "0.00",
+      "0010100",
+      "00281",
+      "Price Tool Co.",
+      "5",
+      "823.16",
+      "0010106",
+      "05779",
+      "Rowan Contracting",
+      "4",
+      "6,309.11",
+      "0010121",
+      "00616",
+      "Fisher Rentals",
+      "1",
+      "18.00",
+      "0010122",
+      "00616",
+      "Fisher Rentals",
+      "1",
+      "18.00"
+    ],
+    "Table": [
+      [
+        "Invoice",
+        "Customer ID",
+        "Account name",
+        "Days",
+        "Credit",
+        "Balance"
+      ],
+      [
+        "0010082",
+        "00477",
+        "Keystone & Sons",
+        "28",
+        "",
+        "1,945.09"
+      ],
+      [
+        "0010087",
+        "02486",
+        "Kite Products, Inc.",
+        "17",
+        "(46.50)",
+        "540.00"
+      ],
+      [
+        "0010088",
+        "02486",
+        "Kite Products, Inc.",
+        "17",
+        "",
+        "1,390.42"
+      ],
+      [
+        "0010089",
+        "03105",
+        "Norwood Realty",
+        "15",
+        "",
+        "271.80"
+      ],
+      [
+        "0010098",
+        "00875",
+        "J & M Coatings",
+        "6",
+        "(105.11)",
+        "0.00"
+      ],
+      [
+        "0010100",
+        "00281",
+        "Price Tool Co.",
+        "5",
+        "",
+        "823.16"
+      ],
+      [
+        "0010106",
+        "05779",
+        "Rowan Contracting",
+        "4",
+        "",
+        "6,309.11"
+      ],
+      [
+        "0010121",
+        "00616",
+        "Fisher Rentals",
+        "1",
+        "",
+        "18.00"
+      ],
+      [
+        "0010122",
+        "00616",
+        "Fisher Rentals",
+        "1",
+        "",
+        "18.00"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "3C2FDA758D29284F9AC1FA6096C3B8A693FB74FEA47BD67608CA5E82467900F6",
+    "ExpectedLines": [
+      "Time (UTC)",
+      "Level",
+      "Source",
+      "Message",
+      "08:01:44.052",
+      "Info",
+      "QueueSvc",
+      "Opened channel \"line-06\"",
+      "08:01:44.257",
+      "Info",
+      "Collector",
+      "Received 48 records",
+      "08:02:07.802",
+      "Warn",
+      "RemoteIO",
+      "Timeout after 5,000 ms",
+      "08:02:07.802",
+      "Warn",
+      "RemoteIO",
+      "Timeout after 5,000 ms",
+      "08:02:08.620",
+      "Debug",
+      "RemoteIO",
+      "Retry 1/3 on port 5042",
+      "08:02:09.191",
+      "Info",
+      "RemoteIO",
+      "Socket connected",
+      "08:02:12.455",
+      "Error",
+      "Parser",
+      "Missing key: item_id",
+      "08:02:12.498",
+      "Info",
+      "QueueSvc",
+      "Moved item 00917 to review"
+    ],
+    "Table": [
+      [
+        "Time (UTC)",
+        "Level",
+        "Source",
+        "Message"
+      ],
+      [
+        "08:01:44.052",
+        "Info",
+        "QueueSvc",
+        "Opened channel \"line-06\""
+      ],
+      [
+        "08:01:44.257",
+        "Info",
+        "Collector",
+        "Received 48 records"
+      ],
+      [
+        "08:02:07.802",
+        "Warn",
+        "RemoteIO",
+        "Timeout after 5,000 ms"
+      ],
+      [
+        "08:02:07.802",
+        "Warn",
+        "RemoteIO",
+        "Timeout after 5,000 ms"
+      ],
+      [
+        "08:02:08.620",
+        "Debug",
+        "RemoteIO",
+        "Retry 1/3 on port 5042"
+      ],
+      [
+        "08:02:09.191",
+        "Info",
+        "RemoteIO",
+        "Socket connected"
+      ],
+      [
+        "08:02:12.455",
+        "Error",
+        "Parser",
+        "Missing key: item_id"
+      ],
+      [
+        "08:02:12.498",
+        "Info",
+        "QueueSvc",
+        "Moved item 00917 to review"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "C1BDE578829E378F277463DEC6D71CD26F57C23EC21DB3002E8E185C220F75D0",
+    "ExpectedLines": [
+      "Line",
+      "Part number",
+      "Description",
+      "Unit",
+      "Ordered",
+      "Open",
+      "Bin",
+      "10",
+      "0013-K1",
+      "Spacer, 1/2 in.",
+      "EA",
+      "20",
+      "20",
+      "C-09-07",
+      "20",
+      "0R-204-A",
+      "Gasket (red)",
+      "EA",
+      "48",
+      "8",
+      "B-04-12",
+      "30",
+      "NW-14-20",
+      "Nut, 1/4-20 hex",
+      "EA",
+      "125",
+      "0",
+      "A-03-01",
+      "40",
+      "NW-14-20",
+      "Nut, 1/4-20 hex",
+      "EA",
+      "125",
+      "0",
+      "A-03-01",
+      "50",
+      "KF2019",
+      "Washer - zinc",
+      "BX",
+      "8",
+      "4",
+      "60",
+      "TR-00283",
+      "Teflon tape, 3/4\"",
+      "RL",
+      "6",
+      "6",
+      "T-11-03",
+      "70",
+      "B0140-12",
+      "Tubing, 12 mm OD",
+      "FT",
+      "26.50",
+      "1.25",
+      "R-01-15",
+      "80",
+      "852L-BLK",
+      "Label: HIGH VOLTAGE",
+      "EA",
+      "36",
+      "36"
+    ],
+    "Table": [
+      [
+        "Line",
+        "Part number",
+        "Description",
+        "Unit",
+        "Ordered",
+        "Open",
+        "Bin"
+      ],
+      [
+        "10",
+        "0013-K1",
+        "Spacer, 1/2 in.",
+        "EA",
+        "20",
+        "20",
+        "C-09-07"
+      ],
+      [
+        "20",
+        "0R-204-A",
+        "Gasket (red)",
+        "EA",
+        "48",
+        "8",
+        "B-04-12"
+      ],
+      [
+        "30",
+        "NW-14-20",
+        "Nut, 1/4-20 hex",
+        "EA",
+        "125",
+        "0",
+        "A-03-01"
+      ],
+      [
+        "40",
+        "NW-14-20",
+        "Nut, 1/4-20 hex",
+        "EA",
+        "125",
+        "0",
+        "A-03-01"
+      ],
+      [
+        "50",
+        "KF2019",
+        "Washer - zinc",
+        "BX",
+        "8",
+        "4",
+        ""
+      ],
+      [
+        "60",
+        "TR-00283",
+        "Teflon tape, 3/4\"",
+        "RL",
+        "6",
+        "6",
+        "T-11-03"
+      ],
+      [
+        "70",
+        "B0140-12",
+        "Tubing, 12 mm OD",
+        "FT",
+        "26.50",
+        "1.25",
+        "R-01-15"
+      ],
+      [
+        "80",
+        "852L-BLK",
+        "Label: HIGH VOLTAGE",
+        "EA",
+        "36",
+        "36",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "EE02CD8481E85C132AA8A91F92F36F2835A0029B2354439E6ED9165845D7C985",
+    "ExpectedLines": [
+      "Work center",
+      "Job",
+      "Operator",
+      "Start",
+      "Finish",
+      "Status",
+      "Assembly 01",
+      "008217",
+      "Reed, Ana",
+      "6:45 AM",
+      "8:09 AM",
+      "Complete",
+      "Assembly 01",
+      "008226",
+      "Reed, Ana",
+      "8:10 AM",
+      "10:38 AM",
+      "Complete",
+      "Assembly 02",
+      "008239",
+      "Ng, Alex",
+      "8:30 AM",
+      "In progress",
+      "Brake 04",
+      "008240",
+      "Davis, Erin",
+      "9:15 AM",
+      "9:57 AM",
+      "Complete",
+      "Brake 04",
+      "008251",
+      "10:00 AM",
+      "Waiting for parts",
+      "Laser 02",
+      "008144",
+      "Rivera, J.",
+      "6:47 AM",
+      "7:10 AM",
+      "Complete",
+      "Laser 02",
+      "008155",
+      "Rivera, J.",
+      "7:15 AM",
+      "Paused",
+      "Packaging",
+      "008225",
+      "Not started",
+      "Quality",
+      "008229",
+      "Cole, Kim",
+      "10:05 AM",
+      "In progress",
+      "Weld 01",
+      "008231",
+      "Chen, Ryan",
+      "8:45 AM",
+      "9:47 AM",
+      "Complete",
+      "Weld 03",
+      "008244",
+      "Walker, Pat",
+      "9:50 AM",
+      "In progress"
+    ],
+    "Table": [
+      [
+        "Work center",
+        "Job",
+        "Operator",
+        "Start",
+        "Finish",
+        "Status"
+      ],
+      [
+        "Assembly 01",
+        "008217",
+        "Reed, Ana",
+        "6:45 AM",
+        "8:09 AM",
+        "Complete"
+      ],
+      [
+        "Assembly 01",
+        "008226",
+        "Reed, Ana",
+        "8:10 AM",
+        "10:38 AM",
+        "Complete"
+      ],
+      [
+        "Assembly 02",
+        "008239",
+        "Ng, Alex",
+        "8:30 AM",
+        "",
+        "In progress"
+      ],
+      [
+        "Brake 04",
+        "008240",
+        "Davis, Erin",
+        "9:15 AM",
+        "9:57 AM",
+        "Complete"
+      ],
+      [
+        "Brake 04",
+        "008251",
+        "",
+        "10:00 AM",
+        "",
+        "Waiting for parts"
+      ],
+      [
+        "Laser 02",
+        "008144",
+        "Rivera, J.",
+        "6:47 AM",
+        "7:10 AM",
+        "Complete"
+      ],
+      [
+        "Laser 02",
+        "008155",
+        "Rivera, J.",
+        "7:15 AM",
+        "",
+        "Paused"
+      ],
+      [
+        "Packaging",
+        "008225",
+        "",
+        "",
+        "",
+        "Not started"
+      ],
+      [
+        "Quality",
+        "008229",
+        "Cole, Kim",
+        "10:05 AM",
+        "",
+        "In progress"
+      ],
+      [
+        "Weld 01",
+        "008231",
+        "Chen, Ryan",
+        "8:45 AM",
+        "9:47 AM",
+        "Complete"
+      ],
+      [
+        "Weld 03",
+        "008244",
+        "Walker, Pat",
+        "9:50 AM",
+        "",
+        "In progress"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "5F97A2DC5F447170F50F94B21E6BD57691586F483FF73271F5ADAE977D2EA913",
+    "ExpectedLines": [
+      "Windows PowerShell",
+      "PS C:\\Work\\Shipping> .\\Compare-Loads.ps1 -Dock 03",
+      "Reading C:\\Work\\Shipping\\loads_002.csv ...",
+      "Validated 182 rows in 0.38 s.",
+      "WARNING: 2 cartons need review.",
+      "  0014627: weight above limit (54.6 lb)",
+      "  0014788: no destination code",
+      "Saved report to .\\review\\dock-03.txt",
+      "PS C:\\Work\\Shipping>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "D83A959634B53B174D50E74C8D7748FD2F8015CD204FAA9E8404EB63D84949B6",
+    "ExpectedLines": [
+      "load_queue.py",
+      "from pathlib import Path",
+      "import json",
+      "def read_queue(folder: Path) -> list[str]:",
+      "    source = folder / \"queue.json\"",
+      "    if not source.is_file():",
+      "        return []",
+      "    data = json.loads(source.read_text())",
+      "    return [x[\"id\"] for x in data if x[\"ready\"]]"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "C9F8E31E023110008626027092D842CF187CBD8F2D46F74AA3B78049E4D02217",
+    "ExpectedLines": [
+      "Export report",
+      "Report name",
+      "Backlog - Open orders",
+      "Destination folder",
+      "D:\\Reports\\Weekly\\2026-12",
+      "Include column names",
+      "Open file when finished",
+      "Export",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "4349AD2E7807F25CE13A6AABF130F244BBD762E3308750A70F3EF3C30F0D9AE2",
+    "ExpectedLines": [
+      "Import Manager",
+      "Could not import the selected file",
+      "The value in row 184, column 7 is invalid.",
+      "Expected a date in MM/DD/YYYY format.",
+      "File: D:\\Receiving\\inbound_014.csv",
+      "Error code: 0x80070057",
+      "Close"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "B8D86982B82F09DDA6A291F72BCB984A338189B835F64D4F367832A5498C8078",
+    "ExpectedLines": [
+      "Dock coordination",
+      "Avery Hill    9:42 AM",
+      "Did trailer 00418 check in yet?",
+      "Jordan Price    9:44 AM",
+      "Just arrived. Driver has 16 pallets, not 18.",
+      "The seal number is 008994.",
+      "Avery Hill    9:46 AM",
+      "Thanks! Please hold it at door 5.",
+      "Type a message"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "26B1F5944C6EA0A3093F75C37B5A23B5925374187082610F73129C0E6A74DC1E",
+    "ExpectedLines": [
+      "Re: Order 007822 - updated ship date",
+      "Morgan Lee <mlee@example.com>",
+      "To: Shipping Desk",
+      "Friday, December 11, 2026  10:21 AM",
+      "Hi team,",
+      "The carrier moved pickup to Monday at 2:30 PM.",
+      "Please keep crates 01 and 02 together.",
+      "Reference: PO-003718 / Rev. B",
+      "Thanks,",
+      "Morgan"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "17BA4FB1AABDF0F3A3C2759914484019947DDDFF27A5130F5660E35E471D5125",
+    "ExpectedLines": [
+      "Backup preferences",
+      "Automatic backups",
+      "Save a local copy when closing a project.",
+      "Backup location",
+      "C:\\Projects\\Archive\\Daily",
+      "Retention",
+      "Keep the last 14 copies",
+      "Notify me if a backup fails",
+      "Apply changes"
+    ],
+    "Table": []
+  }
+]

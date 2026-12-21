@@ -55,7 +55,8 @@ internal static partial class OcrFontProof
         if(bands.Count is <4 or >64 || bands[0].Top>4 || height-bands[^1].Bottom>4) return false;
         var head=bands[0];
         int pitch=bands[1].Bottom-bands[1].Top;
-        if(pitch is <16 or >64 || bands.Any(b=>Math.Abs(b.Bottom-b.Top-pitch)>3)) return false;
+        if(pitch is <16 or >64 || Math.Abs(head.Bottom-head.Top-pitch)>6 ||
+            bands.Skip(1).Any(b=>Math.Abs(b.Bottom-b.Top-pitch)>3)) return false;
         var edges=new List<int>{-1};
         for(int x=0;x<width;x++)
         {
@@ -64,6 +65,30 @@ internal static partial class OcrFontProof
             if(!Enumerable.Range(head.Top+1,head.Bottom-head.Top-2).All(y=>Shade(x,y)==color)) continue;
             if(x==edges[^1]+1) edges[^1]=x;
             else edges.Add(x);
+        }
+        // Borderless lists can mix proportional labels with monospaced
+        // timestamps. Infer gutters only from whitespace shared by every
+        // row. Each column must still have a header and fully verified ink.
+        bool borderless=edges.Count==1 && bands.Count>=5;
+        if(borderless)
+        {
+            int blank=0;
+            bool seen=false;
+            for(int x=0;x<width;x++)
+            {
+                if((x&63)==0) token.ThrowIfCancellationRequested();
+                bool ink=false;
+                foreach(var b in bands)
+                {
+                    for(int y=b.Top;y<b.Bottom;y++)
+                        if(Shade(x,y)!=b.Color) { ink=true; break; }
+                    if(ink) break;
+                }
+                if(!ink) { blank++; continue; }
+                if(seen && blank>=Math.Max(24,pitch)) edges.Add(x-blank/2);
+                seen=true;
+                blank=0;
+            }
         }
         if(width-edges[^1]>4) edges.Add(width);
         if(edges.Count is <4 or >17 || (edges.Count-1)*bands.Count>240 ||
@@ -103,15 +128,17 @@ internal static partial class OcrFontProof
         using var fmt=StringFormat.GenericTypographic;
         fmt.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         var budget=new WorkBudget();
-        foreach(var group in cells.GroupBy(c=>c.Area.Top<head.Bottom))
+        int Group(Strip cell) => cell.Area.Top<head.Bottom ? -1 :
+            borderless ? edges.FindIndex(x=>x>cell.Area.Left) : 0;
+        foreach(var group in cells.GroupBy(Group))
         {
             var samples=group.Where(c=>c.Row.Text.Length>=3).Take(5).ToArray();
-            if(samples.Length==0) return false;
-            using var face=IdentifyBandedFont(samples,canvas,g,token);
+            if(samples.Length==0 && !borderless) return false;
+            using var face=samples.Length==0 ? null : IdentifyBandedFont(samples,canvas,g,token);
             if(face==null)
             {
                 var rows=group.ToList();
-                if(!group.Key && rows.Count>=6 && rows.Select(s=>(s.Paper,s.Pen)).Distinct().Take(17).Count()<=16 &&
+                if(group.Key>=0 && rows.Count>=6 && rows.Select(s=>(s.Paper,s.Pen)).Distinct().Take(17).Count()<=16 &&
                     ScaledEditor(rows,fmt,new MonoRaster(width+64),token,independentCells:true) is { } decoded)
                 {
                     for(int i=0;i<rows.Count;i++)
@@ -121,7 +148,7 @@ internal static partial class OcrFontProof
                         rows[i].Row.Words.AddRange(decoded[i].Words);
                     }
                 }
-                else if(!ReadProportionalCells(rows.ToArray(),samples,canvas,g,fmt,budget,token)) return false;
+                else if(samples.Length==0 || !ReadProportionalCells(rows.ToArray(),samples,canvas,g,fmt,budget,token)) return false;
                 continue;
             }
             var maps=new Dictionary<(byte,byte),Atlas>();
@@ -158,7 +185,7 @@ internal static partial class OcrFontProof
         var lines=cells.Select(c=>c.Row).ToArray();
         bool Divider(RectangleF word)
         {
-            if (word.Width>3 || word.Height<10) return false;
+            if (borderless || word.Width>3 || word.Height<10) return false;
             int x=(int)Math.Round(word.Left+word.Width/2);
             int y=(int)(word.Top+word.Height/2);
             if(x<=0 || x>=width-1 || y<=0 || y>=height-1) return false;
@@ -167,8 +194,24 @@ internal static partial class OcrFontProof
                 Shade(edge,y)!=b.Color &&
                 Enumerable.Range(b.Top,b.Bottom-b.Top).All(j=>Shade(edge,j)==Shade(edge,y)));
         }
-        if(!CoversOriginal(result,lines,Divider)) return false;
+        // The provider sometimes labels the right-aligned quantity beside a
+        // part number as its icon. Require both a separate native numeric
+        // read and a proven cell, with the same extent to one pixel.
+        bool ConfirmedNumber(RectangleF mark)
+        {
+            if(borderless || mark.Top<head.Bottom || !edges.Any(x=>x>mark.Right && x<width-1)) return false;
+            bool Same(RectangleF b) => Math.Abs(b.Left-mark.Left)<=1 && Math.Abs(b.Right-mark.Right)<=1 &&
+                Math.Abs(b.Top-mark.Top)<=1 && Math.Abs(b.Bottom-mark.Bottom)<=1;
+            var cell=lines.FirstOrDefault(r=>Same(r.Bounds));
+            if(cell==null || cell.Text.Length==0 || !cell.Text.All(char.IsAsciiDigit)) return false;
+            return result.Lines.Any(l=>l.Bounds.IntersectsWith(mark) &&
+                (l.Text==cell.Text || cell.Text=="0" && l.Text is "o" or "O") &&
+                cell.RecognitionClipBounds.Contains(Rectangle.Round(l.Bounds)));
+        }
+        var numbers=result.ProtectedGraphics.Where(ConfirmedNumber).ToHashSet();
+        if(!CoversOriginal(result,lines,Divider,numbers)) return false;
         token.ThrowIfCancellationRequested();
+        result.ProtectedGraphics.RemoveAll(numbers.Contains);
         result.Lines.Clear();
         result.Lines.AddRange(lines);
         result.DetectedGrid=grid;

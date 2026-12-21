@@ -84,6 +84,7 @@ internal static partial class OcrFontProof
             }
             using var format = StringFormat.GenericTypographic;
             format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+            RecoverInternalGaps(result, source, strips, format, token);
             if (Identify(strips, format, token) is not { } face) return;
             AddMissingSizes(result, source, strips, face.Size, token);
             var alphabets = new Dictionary<(byte, byte, FontStyle), Atlas>();

@@ -206,10 +206,11 @@ internal static partial class OcrFontProof
     }
 
     private static bool CoversOriginal(TextRecognitionResult result, IEnumerable<TextLineRegion> replacements,
-        Func<RectangleF,bool>? divider = null)
+        Func<RectangleF,bool>? divider = null, HashSet<RectangleF>? numericCells = null)
     {
         var runs = replacements.ToArray();
-        if (runs.Any(r => result.ProtectedGraphics.Any(p=>r.Bounds.IntersectsWith(p)))) return false;
+        if (runs.Any(r => result.ProtectedGraphics.Any(p=>r.Bounds.IntersectsWith(p) &&
+            numericCells?.Contains(p)!=true))) return false;
         bool Covered(RectangleF word)
         {
             float cy=word.Top+word.Height/2;
@@ -220,7 +221,8 @@ internal static partial class OcrFontProof
         }
         foreach (var line in result.Lines)
         {
-            if (!line.ExcludedGraphicBounds.IsEmpty)
+            if (!line.ExcludedGraphicBounds.IsEmpty &&
+                numericCells?.Contains(line.ExcludedGraphicBounds)!=true)
             {
                 var replacement = runs.FirstOrDefault(r=>r.Bounds.IntersectsWith(line.Bounds));
                 if (replacement==null || replacement.Bounds.IntersectsWith(line.ExcludedGraphicBounds) ||

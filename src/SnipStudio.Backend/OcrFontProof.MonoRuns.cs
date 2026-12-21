@@ -19,7 +19,7 @@ internal static partial class OcrFontProof
         token.ThrowIfCancellationRequested();
         if (!result.Available || result.DetectedGrid != null || result.Lines.Count is < 3 or > 160 ||
             source.Width is < 80 or > 2400 || source.Height > 1600 || Math.Abs(result.TextAngle ?? 0) > 2 ||
-            result.Lines.Count(l => l.Text.IndexOfAny(['(', ';', '=', '[', '{', '\\', '>']) >= 0) < 2 ||
+            result.Lines.Count(l => l.Text.IndexOfAny(['(', ';', '=', '[', '{', '\\', '>', ':']) >= 0) < 2 ||
             result.Lines.Any(l => l.Words.Any(w => w.Footprint != null))) return false;
         try
         {
@@ -33,7 +33,9 @@ internal static partial class OcrFontProof
             using var g = Graphics.FromImage(canvas);
             var labels = MonoWindowLabels(result,source,runs,canvas,g,fmt,token);
             if (runs.Count < 3) return false;
-            if (labels.Count>0 && guides.Values.All(v=>v.Count==0) &&
+            bool terminal = labels.Count==0 && runs.All(r=>r.Paper==runs[0].Paper) &&
+                result.Lines.Any(l=>l.Text.Contains('\\'));
+            if ((labels.Count>0 || terminal) && guides.Values.All(v=>v.Count==0) &&
                 ScaledEditor(runs,fmt,raster,token) is { } body &&
                 CoversOriginal(result,body.Concat(labels)))
             {
@@ -168,7 +170,7 @@ internal static partial class OcrFontProof
                 run.Row.Text=native.Text;
                 using var font=FindCellFont(run,canvas,g,token);
                 var words=font!=null ? Words(run,native.Text,font,g,format,true) :
-                    BoldPanelWords(run,canvas,g,format,token);
+                    PanelWords(run,canvas,g,format,token);
                 if (words is not { Count: > 0 }) continue;
                 run.Row.Bounds=run.Area;
                 run.Row.Words.AddRange(words);
@@ -180,15 +182,16 @@ internal static partial class OcrFontProof
         return labels;
     }
 
-    private static List<TextWordRegion>? BoldPanelWords(Strip s,Bitmap canvas,Graphics g,
+    private static List<TextWordRegion>? PanelWords(Strip s,Bitmap canvas,Graphics g,
         StringFormat format,CancellationToken token)
     {
         using var brush=new SolidBrush(Gray(s.Pen));
         foreach (int size in Enumerable.Range(10,17).OrderBy(n=>Math.Abs(n-s.H*1.2)))
         foreach (string name in new[] { "Segoe UI","Arial","Tahoma" })
+        foreach (var style in new[] { FontStyle.Regular,FontStyle.Bold })
         {
             token.ThrowIfCancellationRequested();
-            using var font=new Font(name,size,FontStyle.Bold,GraphicsUnit.Pixel);
+            using var font=new Font(name,size,style,GraphicsUnit.Pixel);
             g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
             if (g.MeasureString(s.Row.Text,font,4096,format).Width>canvas.Width-2*Pad) continue;
             g.Clear(Gray(s.Paper));
@@ -252,8 +255,15 @@ internal static partial class OcrFontProof
         using var g=Graphics.FromImage(canvas);
         var center=runs.Select(s=>s.H).Order().ElementAt(runs.Count/2)*1.1;
         var ordered=runs.OrderByDescending(r=>r.W).ToArray();
-        foreach (int size in Enumerable.Range(13,15).OrderBy(n=>Math.Abs(n-center)).Take(5))
-        foreach (string name in new[] { "Consolas","Cascadia Mono","Lucida Console" })
+        var sizes=Enumerable.Range(13,15).OrderBy(n=>Math.Abs(n-center));
+        string[] families=["Consolas","Cascadia Mono","Lucida Console"];
+        // Digits alone have no descenders. Search the taller em sizes for
+        // isolated cells, keeping the same cumulative raster budget.
+        int limit=(int)Math.Floor(runs.Max(s=>s.H)*1.58);
+        var faces=independentCells ?
+            families.SelectMany(name=>sizes.Where(n=>n<=limit).Select(n=>(size:n,name))) :
+            sizes.Take(5).SelectMany(n=>families.Select(name=>(size:n,name)));
+        foreach (var (size,name) in faces)
         {
             token.ThrowIfCancellationRequested();
             using var font=new Font(name,size,GraphicsUnit.Pixel);
@@ -333,7 +343,21 @@ internal static partial class OcrFontProof
                     if (v!=s.Ink[y*s.W+x+k]) { ok=false; break; }
                 }
                 if (!ok) continue;
-                if (selected!=null && (selected.Value!=glyph.Value || selected.Width!=glyph.Width)) return null;
+                if (selected!=null && (selected.Value!=glyph.Value || selected.Width!=glyph.Width))
+                {
+                    // A short glyph can be a prefix of a wider one. Reject
+                    // that interpretation only if it leaves a stroke in the
+                    // same cell, before the next glyph could start.
+                    if (selected.Width==glyph.Width) return null;
+                    var shorter=selected.Width<glyph.Width ? selected : glyph;
+                    int end=Math.Min(s.W,(int)Math.Floor(x-shorter.Bearing+pitch*.95));
+                    bool stroke=false;
+                    for (int k=x+shorter.Width;k<end && !stroke;k++)
+                    for (int y=0;y<s.H;y++)
+                        if (s.Ink[y*s.W+k]!=s.Paper) { stroke=true; break; }
+                    if (!stroke) return null;
+                    if (shorter==glyph) continue;
+                }
                 selected=glyph; chosenY=y0; spaces=gap;
             }
             if (selected==null) return null;
@@ -410,6 +434,25 @@ internal static partial class OcrFontProof
                 if (++counts[v] > counts[bg[y]]) bg[y] = v;
             }
             if (counts[bg[y]] < w/2) return null;
+        }
+        // A single inset tab can occupy less than half of the title bar.
+        // Use its local background only when the complete rectangle is
+        // visible, with flat margins and no icons on either side.
+        int a0=0,b0=w;
+        while (a0<w && pixels[a0]==bg[0]) a0++;
+        while (b0>a0 && pixels[b0-1]==bg[0]) b0--;
+        if (a0>0 && b0<w && b0-a0>=24)
+        {
+            byte shade=pixels[a0];
+            int row=0;
+            while (row<h && row<64 && bg[row]==bg[0] &&
+                pixels[row*w+a0]==shade && pixels[row*w+b0-1]==shade &&
+                pixels.AsSpan(row*w,a0).IndexOfAnyExcept(bg[0])<0 &&
+                pixels.AsSpan(row*w+b0,w-b0).IndexOfAnyExcept(bg[0])<0) row++;
+            if (row is >= 12 and < 64 && row<h &&
+                pixels.AsSpan(a0,b0-a0).IndexOfAnyExcept(shade)<0 &&
+                pixels.AsSpan((row-1)*w+a0,b0-a0).IndexOfAnyExcept(shade)<0)
+                Array.Fill(bg,shade,0,row);
         }
         // An indentation guide may run behind a glyph. Require a long
         // straight section and a continuation of the same shade, then draw

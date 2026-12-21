@@ -274,6 +274,51 @@ internal static partial class OcrFontProof
         }
     }
 
+    // A path can be missed in its entirety. Inspect only complete, bordered
+    // edit fields under a label and require a second, occupied field of
+    // matching geometry. Never borrow text from the neighbouring field.
+    private static IEnumerable<Strip> MissingFields(TextRecognitionResult result, Bitmap image,
+        CancellationToken token)
+    {
+        if (result.Lines.Count > 40 || image.Width*image.Height > 1_600_000) yield break;
+        var labels = result.Lines.Where(l => l.Bounds.Height is >= 8 and <= 28 &&
+            l.Text.Any(char.IsLetter) && l.ExcludedGraphicBounds.IsEmpty).ToArray();
+        if (labels.Length < 2) yield break;
+        var fields = new List<(Rectangle box, Strip strip, bool occupied)>();
+        var bytes = TextRecognition.ReadPixels(image);
+        int At(int x,int y) => bytes[4*(y*image.Width+x)+1];
+        foreach (var label in labels)
+        {
+            token.ThrowIfCancellationRequested();
+            int start = Math.Max(0,(int)label.Bounds.Left-4);
+            int top = Math.Max(1,(int)Math.Ceiling(label.Bounds.Bottom));
+            for (int y=top;y<Math.Min(image.Height-12,top+28);y++)
+            for (int left=start;left<=start+9 && left<image.Width-54;left++)
+            {
+                int border=At(left,y);
+                if (border == At(left,y-1) || border != At(left,y+1) || border != At(left+50,y) ||
+                    border == At(left+1,y+1)) continue;
+                int right = left+1;
+                while (right+1<image.Width && At(right+1,y)==border) right++;
+                if (right-left is < 54 or > 1150 || At(right,y+1)!=border) continue;
+                int bottom=y+1;
+                while (bottom+1<image.Height && bottom-y<54 && At(left,bottom+1)==border &&
+                    At(right,bottom+1)==border) bottom++;
+                if (bottom-y is < 12 or >= 54 ||
+                    !Enumerable.Range(left,right-left+1).All(x => At(x,bottom)==border)) continue;
+                var box = Rectangle.FromLTRB(left+1,y+1,right,bottom);
+                if (fields.Any(f=>f.box==box) || result.ProtectedGraphics.Any(r=>r.IntersectsWith(box)) ||
+                    Crop(image,new TextLineRegion { Text="" },box) is not { } strip) continue;
+                fields.Add((box,strip,result.Lines.Any(l => l.Bounds.IntersectsWith(box))));
+            }
+        }
+        foreach (var field in fields.Where(f => !f.occupied))
+            if (fields.Any(other => other.occupied && other.box.Left == field.box.Left &&
+                other.box.Size == field.box.Size && other.strip.Paper == field.strip.Paper &&
+                other.strip.Pen == field.strip.Pen && Math.Abs(other.strip.Area.Left-field.strip.Area.Left)<=3))
+                yield return field.strip;
+    }
+
     private static void RecoverDesktopRuns(TextRecognitionResult result, Bitmap image, CancellationToken token,
         Strip? retry = null, string? suffix = null)
     {
@@ -293,6 +338,10 @@ internal static partial class OcrFontProof
         var runs = retry != null ? new List<Strip> { retry } :
             DesktopRuns(image,result,token,true).Concat(DesktopRuns(image,result,token,false))
             .DistinctBy(s => s.Area).Take(240).ToList();
+        var pathSlots = new HashSet<Rectangle>();
+        if (retry == null)
+            foreach (var field in MissingFields(result,image,token).Take(4))
+                if (pathSlots.Add(field.Area) && !runs.Any(s=>s.Area==field.Area)) runs.Add(field);
         // When a right-aligned number is missing, first establish the font
         // from an occupied cell in that column. Long labels with icons can
         // otherwise consume the font probes before we reach the numbers.
@@ -307,7 +356,7 @@ internal static partial class OcrFontProof
         foreach (var gap in runs)
         {
             token.ThrowIfCancellationRequested();
-            if (gap.W > 150 || result.Lines.Any(l => l.Bounds.IntersectsWith(gap.Area))) continue;
+            if (gap.W > 150 || pathSlots.Contains(gap.Area) || result.Lines.Any(l => l.Bounds.IntersectsWith(gap.Area))) continue;
             var column = numeric.Where(l => Math.Abs(l.Bounds.Right-gap.Area.Right) < 3).ToArray();
             if (column.Length < 3)
             {
@@ -331,7 +380,7 @@ internal static partial class OcrFontProof
         var timeSlots = possibleTimes.Where(box => possibleTimes.Count(other =>
             Math.Abs(box.Left-other.Left) < 3 && Math.Abs(box.Width-other.Width) < 5) >= 3).ToHashSet();
         foreach (var observed in runs.OrderBy(s => anchors.Contains(s.Area) ? 0 : gaps.Contains(s.Area) ? 1 :
-                         timeSlots.Contains(s.Area) ? 3 : 2)
+                         pathSlots.Contains(s.Area) ? 4 : timeSlots.Contains(s.Area) ? 3 : 2)
                      .ThenByDescending(s => s.W))
         {
             var run = observed;
@@ -356,7 +405,7 @@ internal static partial class OcrFontProof
                     Math.Abs(left.Bounds.Right-old[0].Bounds.Right) < 3 &&
                     Math.Abs(left.Bounds.Top-other.Bounds.Top) < 3)) >= 2);
             bool missingTime = old.Length == 0 && timeSlots.Contains(run.Area);
-            if (old.Length == 0 && !missingTime && !gaps.Contains(run.Area)) continue;
+            if (old.Length == 0 && !missingTime && !gaps.Contains(run.Area) && !pathSlots.Contains(run.Area)) continue;
             string hint = string.Join(" ",old.Select(l => l.Text));
             if (suffix != null) hint += " " + suffix;
             if (!graphic.IsEmpty && old.Length == 1 && old[0].Bounds.Left < graphic.Right)
@@ -384,12 +433,13 @@ internal static partial class OcrFontProof
                 }
                 // Scaled GDI+ labels can have fractional advances even
                 // when the glyphs themselves are grid fitted. Probe these
-                // only for missing spans between unaligned OCR fragments.
-                if (aligned || clipped || old.Length < 2 ||
+                // only for missing spans between or after OCR fragments.
+                if (aligned || clipped || old.Length == 0 ||
+                    run.Area.Right-old[^1].Bounds.Right <= run.H &&
                     !old.Zip(old.Skip(1)).Any(p => p.Second.Bounds.Left-p.First.Bounds.Right > run.H))
                     yield break;
                 int center = (int)Math.Round(run.H*1.16*2);
-                foreach (int half in Enumerable.Range(center-5,11).OrderBy(n => Math.Abs(n-center)))
+                foreach (int half in Enumerable.Range(center-5,13).OrderBy(n => Math.Abs(n-center)))
                 foreach (var family in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma" })
                 foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
                 {
@@ -421,9 +471,14 @@ internal static partial class OcrFontProof
                 }
                 bool Matches(string value)
                 {
-                    if (++renders > 450) return false;
-                    if (face.Gdi) return CellMatches(run,value,font,proofCanvas,draw,face.Transparent);
-                    using var brush = new SolidBrush(Gray(run.Pen));
+                    if (face.Gdi) return ++renders <= 450 && CellMatches(run,value,font,proofCanvas,draw,face.Transparent);
+                    foreach (var tone in Tones(run,hintMode))
+                        if (++renders <= 450 && MatchesBrush(value,tone.Pen)) return true;
+                    return false;
+                }
+                bool MatchesBrush(string value, byte pen)
+                {
+                    using var brush = new SolidBrush(Gray(pen));
                     draw.Clear(Gray(run.Paper));
                     draw.DrawString(value,font,brush,Pad,Pad,fmt);
                     draw.Flush();
@@ -491,12 +546,12 @@ internal static partial class OcrFontProof
                     clipped && !(face.Name == "Consolas" && value.Contains('\\')) &&
                         !(DrivePath(value) && DrivePath(hint) && value[..3] == hint[..3] &&
                             old.Zip(old.Skip(1)).All(p => p.Second.Bounds.Left-p.First.Bounds.Right <= run.H)) ||
-                    old.Length == 0 && (missingTime ? !IsClockCell(value) :
+                    old.Length == 0 && (pathSlots.Contains(run.Area) ? !DrivePath(value) : missingTime ? !IsClockCell(value) :
                         !(StorageSize.IsMatch(value) || value.TrimStart('-').All(char.IsAsciiDigit)))) continue;
                 if (Words(run,value,font,draw,fmt,face.Gdi) is not { Count: > 0 } words) continue;
                 if (!prior.Contains(face) && prior.Count < 6) prior.Add(face);
                 var next = new TextLineRegion { Text=value, Bounds=run.Area, ExcludedGraphicBounds=graphic };
-                if (clipped) next.RecognitionClipBounds = Rectangle.Inflate(run.Area,1,1);
+                if (clipped || pathSlots.Contains(run.Area)) next.RecognitionClipBounds = Rectangle.Inflate(run.Area,1,1);
                 next.Words.AddRange(words);
                 changes.Add((run,old,next));
                 break;
@@ -509,8 +564,14 @@ internal static partial class OcrFontProof
         changes.RemoveAll(c => timeSlots.Contains(c.run.Area) &&
             times.Count(t => Math.Abs(t.Left-c.run.Area.Left) < 3) < 3);
         if (changes.Count == 0) return;
-        foreach (var (_,old,next) in changes)
+        foreach (var (run,old,next) in changes)
         {
+            if (pathSlots.Contains(run.Area))
+            {
+                int slot = result.Lines.FindIndex(l => l.Bounds.Top >= next.Bounds.Bottom);
+                result.Lines.Insert(slot < 0 ? result.Lines.Count : slot,next);
+                continue;
+            }
             if (!next.ExcludedGraphicBounds.IsEmpty && !result.ProtectedGraphics.Contains(next.ExcludedGraphicBounds))
                 result.ProtectedGraphics.Add(next.ExcludedGraphicBounds);
             int index = old.Length > 0 ? result.Lines.FindIndex(l => old.Contains(l)) :
