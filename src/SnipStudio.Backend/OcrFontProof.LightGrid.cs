@@ -67,11 +67,14 @@ internal static partial class OcrFontProof
         {
             token.ThrowIfCancellationRequested();
             var box = grid.Cell(col,row);
-            // The outside frame can be one pixel thicker at the corner.
-            if (box.Left <= 2 && box.Right > 4)
+            // Native header bevels can extend the frame by a pixel. Trim
+            // only a continuous top-left edge with a brighter inner face.
+            if (row == 0 && col == 0 && box.Left <= 2)
             {
-                int i = (box.Top+box.Height/2)*width+box.Left;
-                if (bytes[i*4+1] <= 222 && bytes[i*4+5] > 222)
+                int corner = (box.Top*width+box.Left)*4+1;
+                int shade = bytes[corner];
+                if (shade < bytes[corner+4*width+4] && shade == bytes[corner+4] &&
+                    Enumerable.Range(1,box.Height-1).All(dy => bytes[corner+dy*width*4] == shade))
                     box = Rectangle.FromLTRB(box.Left+1,box.Top,box.Right,box.Bottom);
             }
             var hint = result.Lines.FirstOrDefault(l => ((RectangleF)box).Contains(l.Bounds));
