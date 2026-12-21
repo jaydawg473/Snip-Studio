@@ -1,0 +1,367 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace SnipStudio;
+
+internal static partial class OcrFontProof
+{
+    // Windows text controls advance in integral cells. Editors can instead
+    // position each run independently with fractional advances and guides.
+    internal static bool TryReadMonoRows(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!result.Available || result.DetectedGrid != null || result.Lines.Count is < 3 or > 160 ||
+            source.Width is < 80 or > 2400 || source.Height > 1600 || Math.Abs(result.TextAngle ?? 0) > 2 ||
+            result.Lines.Count(l => l.Text.IndexOfAny(['(', ';', '=', '[', '{', '\\', '>']) >= 0) < 2 ||
+            result.Lines.Any(l => l.Words.Any(w => w.Footprint != null))) return false;
+        try
+        {
+            var guides = new Dictionary<Strip,List<MonoGuide>>();
+            var runs = MonoStrips(source, guides, token);
+            if (runs == null || runs.Count is < 3 or > 64) return false;
+            using var fmt = StringFormat.GenericTypographic;
+            fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+            using var canvas = new Bitmap(source.Width + 64, Cell);
+            var raster = new MonoRaster(canvas.Width);
+            using var g = Graphics.FromImage(canvas);
+            using var sample = new Bitmap(96, Cell);
+            using var probe = Graphics.FromImage(sample);
+            var hints = runs.Skip(1).OrderByDescending(r => r.W).Select(r =>
+                (Run:r, Text:string.Join(" ",result.Lines.Where(l => l.Bounds.IntersectsWith(r.Area))
+                    .OrderBy(l => l.Bounds.Left).Select(l => l.Text))))
+                .Where(x => x.Text.Length >= 3 && x.Run.W >= 48).Take(4).ToArray();
+            if (hints.Length < 2) return false;
+            int attempts = 0;
+            foreach (int size in Enumerable.Range(10,14).OrderBy(n => Math.Abs(n - hints.Average(x => x.Run.H)*1.1)))
+            foreach (string family in new[] { "Consolas", "Cascadia Mono", "Courier New", "Lucida Console" })
+            {
+                using var font = new Font(family,size,GraphicsUnit.Pixel);
+                if (font.Name != family) continue;
+                foreach (var mode in new[] { TextRenderingHint.SystemDefault, TextRenderingHint.AntiAliasGridFit,
+                    TextRenderingHint.ClearTypeGridFit })
+                {
+                    token.ThrowIfCancellationRequested();
+                    bool gdi = mode == TextRenderingHint.SystemDefault;
+                    var face = new DesktopFace(family,size,FontStyle.Regular,gdi,false);
+                    probe.TextRenderingHint = g.TextRenderingHint = mode;
+                    if (!hints.Any(h => HasAnchor(h.Run,h.Text,font,face,sample,probe,fmt))) continue;
+                    if (++attempts > 8) return false;
+                    var lines = new List<TextLineRegion>();
+                    var origins = new List<int>();
+                    var budget = new WorkBudget();
+                    var cache = new Dictionary<(byte,byte),Atlas>();
+                    int pitch = 0;
+                    foreach (var run in runs.OrderByDescending(r => r.W))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (result.ProtectedGraphics.Any(p => p.IntersectsWith(run.Area)) && run != runs[0]) break;
+                        using var brush = new SolidBrush(Gray(run.Pen));
+                        var key = (run.Paper,run.Pen);
+                        if (!cache.TryGetValue(key,out var atlas))
+                        {
+                            if (!raster.Reserve(94*Cell)) return false;
+                            cache[key] = atlas = MakeAtlas(font,mode,run.Paper,brush,fmt,gdi);
+                        }
+                        if (atlas.Space < 6 || atlas.IdenticalStems) break;
+                        pitch = (int)atlas.Space;
+                        string? value = gdi ? Decode(run,atlas,s =>
+                            raster.Reserve(run.W+2*Pad+8) && CellMatches(run,s,font,canvas,g),
+                            budget,token,static (_,_) => 0) :
+                            FractionalRow(run,atlas,font,fmt,canvas,g,brush,guides[run],raster,token);
+                        if (raster.Exhausted) return false;
+                        if (value == null && run == runs[0] && runs[1].Paper != run.Paper &&
+                            MonoHeading(result,source,run,fmt,token) is { } title)
+                        {
+                            lines.Add(title);
+                            continue;
+                        }
+                        if (value == null || budget.Exhausted ||
+                            result.ProtectedGraphics.Any(p => p.IntersectsWith(run.Area)) ||
+                            Words(run,value,font,g,fmt,gdi) is not { Count: > 0 } words) break;
+                        var next = new TextLineRegion { Text=value, Bounds=run.Area };
+                        next.Words.AddRange(words);
+                        lines.Add(next);
+                        origins.Add(run.Area.X-atlas.Glyphs.First(c => c.Letter == value[0]).Box.Left);
+                    }
+                    if (lines.Count != runs.Count || origins.Count < 3 ||
+                        lines.Count(l => l.Text.IndexOfAny(['(', ';', '=', '[', '{', '\\', '>']) >= 0) < 2 ||
+                        !CoversOriginal(result,lines)) continue;
+
+                    // Only integral advances on a common origin prove literal
+                    // indentation. A separate editor gutter is not whitespace.
+                    if (gdi)
+                    {
+                        int margin = origins.Min();
+                        if (origins.Any(x => (x-margin)%pitch != 0 || x-margin > pitch*80)) continue;
+                        int index = 0;
+                        foreach (var line in lines)
+                            if (line.ExcludedGraphicBounds.IsEmpty)
+                                line.Text = new string(' ',(origins[index++]-margin)/pitch) + line.Text;
+                    }
+                    lines.Sort((a,b) => a.Bounds.Top.CompareTo(b.Bounds.Top));
+                    token.ThrowIfCancellationRequested();
+                    result.Lines.Clear();
+                    result.Lines.AddRange(lines);
+                    foreach (var line in lines)
+                        if (!line.ExcludedGraphicBounds.IsEmpty && !result.ProtectedGraphics.Contains(line.ExcludedGraphicBounds))
+                            result.ProtectedGraphics.Add(line.ExcludedGraphicBounds);
+                    // Text already includes all verified whitespace. The
+                    // heuristic layout pass would indent these rows twice.
+                    result.IsCodeLayout = false;
+                    result.Text = string.Join(Environment.NewLine,lines.Select(l => l.Text));
+                    return true;
+                }
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or ExternalException or InvalidOperationException)
+        {
+            // The provider's result is retained on an unavailable font or raster.
+        }
+        return false;
+    }
+
+    private static TextLineRegion? MonoHeading(TextRecognitionResult result, Bitmap image, Strip top,
+        StringFormat format, CancellationToken token)
+    {
+        // A proportional title beside an icon is outside the code grid.
+        var header = new TextRecognitionResult();
+        header.Lines.AddRange(result.Lines.Where(l => l.Bounds.IntersectsWith(top.Area)));
+        foreach (var run in DesktopRuns(image,header,token,true))
+        {
+            if (run.Row.ExcludedGraphicBounds.IsEmpty || run.Area.Right != top.Area.Right) continue;
+            string hint = string.Join(" ",header.Lines.OrderBy(l => l.Bounds.Left).Select(l => l.Text));
+            int split = hint.IndexOf(' ');
+            if (split is 1 or 2) hint = hint[(split+1)..];
+            run.Row.Text = hint;
+            if (Identify([run],format,token) is not { } face ||
+                ReadStrip(run,face,format,new(),new(),token) is not { } decoded) continue;
+            run.Row.Bounds = run.Area;
+            run.Row.Text = decoded.Value;
+            run.Row.Words.AddRange(decoded.Words);
+            return run.Row;
+        }
+        return null;
+    }
+
+    private readonly record struct MonoGuide(int X,int Height,byte Shade);
+
+    private static List<Strip>? MonoStrips(Bitmap image,Dictionary<Strip,List<MonoGuide>> guides,
+        CancellationToken token)
+    {
+        int w = image.Width, h = image.Height;
+        var pixels = WinUI.Backend.OcrMonospace.Green(image);
+        var bg = new byte[h];
+        var counts = new int[256];
+        for (int y=0; y<h; y++)
+        {
+            Array.Clear(counts);
+            for (int x=0; x<w; x++)
+            {
+                byte v = pixels[y*w+x];
+                if (++counts[v] > counts[bg[y]]) bg[y] = v;
+            }
+            if (counts[bg[y]] < w/2) return null;
+        }
+        // An indentation guide may run behind a glyph. Require a long
+        // straight section and a continuation of the same shade, then draw
+        // it underneath the proposed text during pixel verification.
+        var rule = new bool[pixels.Length];
+        for (int x=0; x<w; x++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (int y=0; y<h;)
+            {
+                int first = y++;
+                while (y<h && pixels[y*w+x] == pixels[first*w+x]) y++;
+                if (y-first < 32) continue;
+                for (int j=first; j<y; j++) rule[j*w+x] = true;
+                byte shade = pixels[first*w+x];
+                if (shade==bg[first] || Math.Abs(shade-bg[first])>60) continue;
+                for (int j=y; j<Math.Min(h,y+24) && bg[j]==bg[first]; j++)
+                    if (pixels[j*w+x]==shade) rule[j*w+x]=true;
+            }
+        }
+        var rows = new List<Strip>();
+        int start = -1, end = -1, left = w, right = 0;
+        for (int y=0; y<=h+2; y++)
+        {
+            if (y<h)
+            {
+                int a = 0, b = w;
+                while (a<b && pixels[y*w+a]!=bg[y]) a++;
+                while (a<b && pixels[y*w+b-1]!=bg[y]) b--;
+                for (int x=a;x<b;x++)
+                {
+                    if (pixels[y*w+x]==bg[y] || rule[y*w+x]) continue;
+                    if (start<0) start=y;
+                    end=y;
+                    left=Math.Min(left,x);
+                    right=Math.Max(right,x+1);
+                }
+            }
+            if (start<0 || y-end<3) continue;
+            if (end-start is < 4 or > 28 || start==0 || end==h-1 || rows.Count>=64) return null;
+            var box = Rectangle.FromLTRB(left,start,right,end+1);
+            var ink = new byte[box.Width*box.Height];
+            byte paper=bg[start], pen=paper;
+            for (int j=start;j<=end;j++)
+            {
+                if (bg[j]!=paper) return null;
+                for (int x=left;x<right;x++)
+                {
+                    byte v=pixels[j*w+x];
+                    ink[(j-start)*box.Width+x-left]=v;
+                    if (Math.Abs(v-paper)>Math.Abs(pen-paper)) pen=v;
+                }
+            }
+            if (Math.Abs(pen-paper)<70) return null;
+            var run = new Strip(new TextLineRegion(),box,ink,paper,pen);
+            rows.Add(run);
+            var behind = new List<MonoGuide>();
+            for (int x=left;x<right;x++)
+            {
+                int before=(start-1)*w+x, after=(end+1)*w+x;
+                if (!rule[before] || pixels[before]==paper || bg[start-1]!=paper) continue;
+                int extent=0;
+                if (rule[after] && pixels[before]==pixels[after] && bg[end+1]==paper)
+                    extent=box.Height;
+                else
+                    while (extent<box.Height && rule[before+(extent+1)*w] &&
+                        pixels[before+(extent+1)*w]==pixels[before]) extent++;
+                if (extent>0) behind.Add(new(x-left,extent,pixels[before]));
+            }
+            if (behind.Count > 4) return null;
+            guides.Add(run,behind);
+            start=-1; left=w; right=0;
+        }
+        return rows;
+    }
+
+    // A per-image scratch set shared by all rows, offsets and faces. Only
+    // the green plane is needed, at most 95 * 2464 * 40 bytes. Also bound
+    // cumulative atlas, ruler and proof readback across font attempts.
+    private sealed class MonoRaster(int stride)
+    {
+        private readonly byte[]?[] rulers = new byte[95][];
+        private readonly byte[] scan = new byte[stride*4];
+        private int remaining = 128*1024*1024;
+        internal bool Exhausted => remaining < 0;
+        internal bool Reserve(int width) => !Exhausted && (remaining -= width*Cell*4) >= 0;
+
+        internal byte[] Read(Bitmap canvas,int width,char letter)
+        {
+            var green = rulers[letter-' '] ??= new byte[stride*Cell];
+            var data = canvas.LockBits(new Rectangle(0,0,width,Cell),ImageLockMode.ReadOnly,
+                PixelFormat.Format32bppArgb);
+            try
+            {
+                for (int y=0;y<Cell;y++)
+                {
+                    Marshal.Copy(data.Scan0+y*data.Stride,scan,0,width*4);
+                    for (int x=0;x<width;x++) green[y*width+x]=scan[4*x+1];
+                }
+            }
+            finally { canvas.UnlockBits(data); }
+            return green;
+        }
+    }
+
+    // At fractional advances even the same glyph can have different edge
+    // coverage in successive cells. Render a ruler for each character at
+    // the candidate pitch, then verify the winning string including edges.
+    private static string? FractionalRow(Strip run, Atlas atlas, Font font, StringFormat format,
+        Bitmap canvas, Graphics g, SolidBrush brush, List<MonoGuide> guides, MonoRaster raster, CancellationToken token)
+    {
+        int X(int col) => (int)Math.Round(col*atlas.Space);
+        int count = (int)Math.Ceiling(run.W/atlas.Space)+2;
+        if (count > 200) return null;
+        int width = X(count)+Pad*2;
+        if (width > canvas.Width) return null;
+        var rulers = new Dictionary<char,byte[]>();
+        void Render(string value,int x0,int y0)
+        {
+            g.Clear(Gray(run.Paper));
+            foreach (var guide in guides)
+            {
+                using var shade = new SolidBrush(Gray(guide.Shade));
+                g.FillRectangle(shade,Pad-x0+guide.X,Pad-y0,1,guide.Height);
+            }
+            g.DrawString(value,font,brush,Pad,Pad,format);
+            g.Flush();
+        }
+        byte At(int x,int y) => (uint)x < run.W && (uint)y < run.H ?
+            run.Ink[y*run.W+x] : run.Paper;
+        string? best = null;
+        var offsets = new HashSet<(int,int)>();
+        foreach (var glyph in atlas.Glyphs)
+        {
+            if (glyph.Box.Height > run.H || glyph.Box.Width > run.W) continue;
+            int y = 0;
+            while (y<run.H && At(glyph.Anchor,y)==run.Paper) y++;
+            int top=y-glyph.First;
+            if (top<0 || top+glyph.Box.Height>run.H) continue;
+            bool ok=true;
+            for (int j=0;j<glyph.Box.Height;j++)
+                if (At(glyph.Anchor,j+top)!=glyph.Mask[j*glyph.Box.Width+glyph.Anchor]) { ok=false; break; }
+            if (ok) offsets.Add((-glyph.Box.Left,top-glyph.Box.Top));
+        }
+        foreach (var (x0,y0) in offsets)
+        {
+            token.ThrowIfCancellationRequested();
+            if (guides.Count != 0) rulers.Clear();
+            int n=(int)Math.Ceiling((run.W-x0-1)/atlas.Space);
+            if (n<1 || n>=count || y0>Pad || Pad-y0+run.H>Cell) continue;
+            var chars = new char[n];
+            bool complete=true;
+            for (int col=0;col<n;col++)
+            {
+                // Interior columns are independent of the two adjacent
+                // bearings. All omitted columns are checked in the final pass.
+                int a=X(col)+1,b=X(col+1)-1;
+                char found='\0';
+                for (char c=' '; c<='~'; c++)
+                {
+                    if (!rulers.TryGetValue(c,out var pixels))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (!raster.Reserve(width)) return null;
+                        Render(new string(c,count),x0,y0);
+                        rulers[c]=pixels=raster.Read(canvas,width,c);
+                    }
+                    bool matches=true;
+                    for (int y=0;matches && y<Cell;y++)
+                    for (int x=a;x<b;x++)
+                        if (pixels[y*width+Pad+x]!=At(x0+x,y-Pad+y0))
+                        { matches=false; break; }
+                    if (!matches) continue;
+                    if (found!='\0') { found='\0'; break; }
+                    found=c;
+                }
+                if (found=='\0') { complete=false; break; }
+                chars[col]=found;
+            }
+            if (!complete || chars[0]==' ' || chars[^1]==' ') continue;
+            string value = new(chars);
+            if (!raster.Reserve(width)) return null;
+            Render(value,x0,y0);
+            var proof=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
+            var area=Bounds(proof,width,0,width,run.Paper);
+            if (area.Size!=run.Area.Size || area.X!=Pad-x0 || area.Y!=Pad-y0) continue;
+            for (int y=0;complete && y<run.H;y++)
+            for (int x=0;x<run.W;x++)
+                if (proof[4*((area.Y+y)*width+area.X+x)+1]!=At(x,y))
+                { complete=false; break; }
+            if (!complete) continue;
+            if (best!=null && best!=value) return null;
+            best=value;
+        }
+        return best;
+    }
+}

@@ -40,6 +40,7 @@ internal static partial class OcrFontProof
         try
         {
             if (TryReadLightGrid(result, source, token)) return;
+            if (TryReadFlatText(result, source, token)) return;
             RecoverFileColumns(result, source, token);
             RecoverDesktopRuns(result, source, token);
             var strips = new List<Strip>();
@@ -331,14 +332,16 @@ internal static partial class OcrFontProof
     private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, SolidBrush brush, StringFormat fmt,
         bool gdi = false, bool transparent = false)
     {
-        const int count = 94;
+        const string extra = "‘’“”…–—";
+        int count = 94 + extra.Length;
+        static char Letter(int index) => index < 94 ? (char)(index + 33) : extra[index - 94];
         using var canvas = new Bitmap(count * Cell, Cell);
         using var g = Graphics.FromImage(canvas);
         g.TextRenderingHint = hint;
         g.Clear(Gray(bg));
         for (int i = 0; i < count; i++)
         {
-            string value = ((char)(i+33)).ToString();
+            string value = Letter(i).ToString();
             if (gdi) DrawCell(g, value, font, i*Cell + Pad, brush.Color, Gray(bg), transparent);
             else g.DrawString(value, font, brush, i*Cell + Pad, Pad, fmt);
         }
@@ -366,7 +369,7 @@ internal static partial class OcrFontProof
                 if (weight > best) { best = weight; anchor = x; first = firstInk; }
             }
             r.Offset(-start-Pad,-Pad);
-            char c = (char)(i+33);
+            char c = Letter(i);
             glyphs.Add(new(c, r, Advance(c.ToString()), anchor, first, mask));
         }
         return new(glyphs.ToArray(), Advance(" "));
@@ -430,29 +433,40 @@ internal static partial class OcrFontProof
                         // GDI uses integral advances. Enforce them before exploring
                         // overlapping marks that could otherwise exhaust the search.
                         spaces = Math.Max(0, (int)Math.Round(gap / atlas.Space));
-                        if (spaces > 3 || spaces > 0 && gap != spaces * atlas.Space) continue;
+                        if (spaces > 3) continue;
                     }
                     int origin = count == 0 ? top[left+glyph.Anchor] - glyph.First - box.Top : vertical;
                     int y = origin + box.Top;
                     if (y < 0 || y + box.Height > s.H) continue;
                     int peak = left + glyph.Anchor;
-                    if (top[peak] != y + glyph.First || !SameInk(s.Ink[(y+glyph.First)*s.W+peak], glyph.Mask[glyph.First*box.Width+glyph.Anchor], s)) continue;
+                    // A kerned comma or underscore can share its anchor
+                    // column with a taller preceding letter.
+                    if ((peak >= end || kerning == null) && top[peak] != y + glyph.First ||
+                        !SameInk(s.Ink[(y+glyph.First)*s.W+peak], glyph.Mask[glyph.First*box.Width+glyph.Anchor], s)) continue;
                     bool ok = true;
                     for (int col = 0; ok && col < box.Width; col++)
                     {
                         // A GDI descender such as j can extend two columns back
                         // across a separator. The whole-line proof checks both.
                         int overlap = kerning != null && box.Width >= 4 ? 2 : box.Width > 2 ? 1 : 0;
-                        if (left+col < end || col >= box.Width-overlap) continue;
+                        bool shared = left+col < end || col >= box.Width-overlap;
                         for (int j = 0; j < s.H; j++)
                         {
                             byte value = j < y || j >= y+box.Height ? s.Paper : glyph.Mask[(j-y)*box.Width+col];
-                            if (!SameInk(value, s.Ink[j*s.W+left+col], s)) { ok = false; break; }
+                            byte observed = s.Ink[j*s.W+left+col];
+                            // Neighbours can add ink at a shared bearing, but
+                            // cannot erase the interior of this stroke.
+                            if (shared ? observed == s.Paper && Math.Abs(value-s.Paper)>24 :
+                                !SameInk(value, observed, s)) { ok = false; break; }
                         }
                     }
                     if (!ok) continue;
-                    if (kerning != null && count > 0 && spaces == 0 &&
-                        gap != kerning(chars[count-1], glyph.Letter)) continue;
+                    if (kerning != null && count > 0)
+                    {
+                        float advance = spaces == 0 ? kerning(chars[count-1], glyph.Letter) :
+                            spaces * atlas.Space + kerning(chars[count-1], ' ') + kerning(' ', glyph.Letter);
+                        if (gap != advance) continue;
+                    }
                     int n = count;
                     if (count + spaces >= chars.Length) continue;
                     for (int k = 0; k < spaces; k++) chars[n++] = ' ';

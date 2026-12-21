@@ -112,12 +112,13 @@ internal static partial class OfflineOcrEngine
                 NativeRecovery.RecoverSpacedFilenameExtensions(primary, snapshot, token);
                 global::SnipStudio.OcrPunctuationRecovery.Recover(primary, snapshot, token);
                 var reading = OcrMonospace.TryRead(primary, snapshot, token);
-                if ((reading ?? OcrCodeLayout.TryArrange(primary)) is { } code)
+                bool verifiedMono = reading == null && OcrFontProof.TryReadMonoRows(primary, snapshot, token);
+                if (!verifiedMono && (reading ?? OcrCodeLayout.TryArrange(primary)) is { } code)
                 {
                     ApplyCode(primary, code);
                     if (reading == null) OcrCodeGlyphs.Recover(primary, snapshot, token);
                 }
-                else
+                else if (!verifiedMono)
                 {
                     OcrChatGraphics.Protect(primary, snapshot, token);
                     OcrShortWordRecovery.Recover(primary, snapshot, token);
@@ -127,10 +128,11 @@ internal static partial class OfflineOcrEngine
                     OcrIdentifierGlyphs.Recover(primary, snapshot, token);
                     global::SnipStudio.OcrPunctuationRecovery.VerifyPrintedRows(primary, snapshot, token);
                     OcrFontProof.Recover(primary, snapshot, token);
+                    await OcrFontProof.ReviewTruncatedRunsAsync(primary, snapshot, token).ConfigureAwait(false);
                     EditorSession.OrderDenseTableRows(primary);
                 }
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
-                    $"layout={(reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
+                    $"layout={(verifiedMono || reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
                 return primary;
             }
         });

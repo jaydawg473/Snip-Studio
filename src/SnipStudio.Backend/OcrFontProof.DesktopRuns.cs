@@ -6,6 +6,7 @@ using System.Drawing.Text;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace SnipStudio;
 
@@ -192,10 +193,92 @@ internal static partial class OcrFontProof
         return false;
     }
 
-    private static void RecoverDesktopRuns(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    // Windows can omit a complete identifier containing underscores. On a
+    // temporary copy, separate its components for an independent spelling
+    // hint. Only the original, unmodified strip can prove the final text.
+    internal static async Task ReviewTruncatedRunsAsync(TextRecognitionResult result, Bitmap image,
+        CancellationToken token)
+    {
+        if (!result.Available || result.DetectedGrid != null || result.IsCodeLayout ||
+            Math.Abs(result.TextAngle ?? 0) > 2 || image.Width is < 50 or > 2400 || image.Height > 1800 ||
+            result.Lines.Count is < 2 or > 160 || result.Lines.Count(l => DrivePath(l.Text)) >= 3) return;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromMilliseconds(750));
+        try
+        {
+            await ReviewSuffixesAsync(result,image,budget.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && budget.IsCancellationRequested)
+        {
+            // The independent suffix retry is optional.
+        }
+        catch (Exception error) when (error is ArgumentException or System.Runtime.InteropServices.ExternalException)
+        {
+            // An unavailable raster or font must not invalidate the first read.
+        }
+    }
+
+    private static async Task ReviewSuffixesAsync(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    {
+        int attempts = 0;
+        foreach (var run in DesktopRuns(image,result,token,true).DistinctBy(s => s.Area).Take(240).ToList())
+        {
+            token.ThrowIfCancellationRequested();
+            if (!run.Row.ExcludedGraphicBounds.IsEmpty || run.H < 8 ||
+                result.ProtectedGraphics.Any(g => g.IntersectsWith(run.Area))) continue;
+            var old = result.Lines.Where(l => l.Bounds.IntersectsWith(run.Area)).ToArray();
+            if (old.Length != 1 || !old[0].ExcludedGraphicBounds.IsEmpty || !old[0].RecognitionClipBounds.IsEmpty ||
+                old[0].Words.Any(w => w.Footprint != null) || Math.Abs(old[0].Bounds.Left-run.Area.Left) > 3) continue;
+            int start = (int)Math.Ceiling(old[0].Bounds.Right)-run.Area.Left;
+            if (start < 12 || run.W-start is < 28 or > 480) continue;
+            // Require a clear gap after the last recognized word and low,
+            // isolated horizontal strokes on the final scan line.
+            bool Clear(int x) => Enumerable.Range(0,run.H).All(y => run.Ink[y*run.W+x] == run.Paper);
+            if (!Clear(start) || !Clear(start+1)) continue;
+            int bottom = (run.H-1)*run.W;
+            var rules = new List<Rectangle>();
+            for (int x=start;x<run.W;)
+            {
+                if (run.Ink[bottom+x] == run.Paper) { x++; continue; }
+                int left = x++;
+                while (x < run.W && run.Ink[bottom+x] != run.Paper) x++;
+                if (left <= start || x == run.W || x-left < Math.Max(4,run.H/3) || x-left > run.H ||
+                    !Enumerable.Range(left,x-left).All(i => run.Ink[bottom-run.W+i] == run.Paper)) continue;
+                rules.Add(new Rectangle(left-start+6,run.H+5,x-left,1));
+            }
+            if (rules.Count == 0) continue;
+            if (++attempts > 2) break;
+            using var crop = new Bitmap(run.W-start+12,run.H+12);
+            using (var g = Graphics.FromImage(crop))
+            using (var paper = new SolidBrush(Gray(run.Paper)))
+            {
+                g.Clear(paper.Color);
+                g.DrawImage(image,new Rectangle(6,6,run.W-start,run.H),
+                    new Rectangle(run.Area.X+start,run.Area.Y,run.W-start,run.H),GraphicsUnit.Pixel);
+                g.FillRectangles(paper,rules.ToArray());
+            }
+            using var large = new Bitmap(crop.Width*3,crop.Height*3);
+            using (var g = Graphics.FromImage(large))
+            {
+                g.Clear(Gray(run.Paper));
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.DrawImage(crop,0,0,large.Width,large.Height);
+            }
+            var read = await TextRecognition.RecognizeAsync(large,token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            TextRecognition.RecordRecoveryRead(result,read);
+            if (read.Available && read.Lines.Count == 1 && Math.Abs(read.TextAngle ?? 0) <= 2 &&
+                read.RawText is { Length: >= 3 and <= 100 } suffix && suffix.Contains(' '))
+                RecoverDesktopRuns(result,image,token,run,suffix);
+        }
+    }
+
+    private static void RecoverDesktopRuns(TextRecognitionResult result, Bitmap image, CancellationToken token,
+        Strip? retry = null, string? suffix = null)
     {
         if (result.DetectedGrid != null || image.Width is < 50 or > 2400 || image.Height > 1800 || result.Lines.Count < 2 ||
             result.Lines.Count(l => DrivePath(l.Text)) >= 3) return;
+        if (retry == null) ProtectLeadingControls(result,image,token);
         using var canvas = new Bitmap(96,Cell);
         using var g = Graphics.FromImage(canvas);
         using var fmt = StringFormat.GenericTypographic;
@@ -206,7 +289,8 @@ internal static partial class OcrFontProof
         var budget = new WorkBudget();
         int probes = 0, renders = 0;
         var changes = new List<(Strip run, TextLineRegion[] old, TextLineRegion next)>();
-        var runs = DesktopRuns(image,result,token,true).Concat(DesktopRuns(image,result,token,false))
+        var runs = retry != null ? new List<Strip> { retry } :
+            DesktopRuns(image,result,token,true).Concat(DesktopRuns(image,result,token,false))
             .DistinctBy(s => s.Area).Take(240).ToList();
         // When a right-aligned number is missing, first establish the font
         // from an occupied cell in that column. Long labels with icons can
@@ -273,6 +357,7 @@ internal static partial class OcrFontProof
             bool missingTime = old.Length == 0 && timeSlots.Contains(run.Area);
             if (old.Length == 0 && !missingTime && !gaps.Contains(run.Area)) continue;
             string hint = string.Join(" ",old.Select(l => l.Text));
+            if (suffix != null) hint += " " + suffix;
             if (!graphic.IsEmpty && old.Length == 1 && old[0].Bounds.Left < graphic.Right)
             {
                 int delimiter = hint.IndexOf(' ');
@@ -360,7 +445,20 @@ internal static partial class OcrFontProof
                 var value = Decode(run,atlas,s => Matches(s) &&
                     (!atlas.IdenticalStems || KeepsIdenticalLetters(s,hint)),
                     budget,token,face.Gdi ? Pair : null);
+                // Adjacent single quotation marks can multiply the search
+                // paths for a double quote. Retry only its typography, with
+                // every other character fixed to the original OCR reading.
+                if (value == null && !budget.Exhausted && old.Length == 1 && hint == old[0].Text &&
+                    hint.Contains('"'))
+                {
+                    var letters = hint.ToHashSet();
+                    var quoted = new Atlas(atlas.Glyphs.Where(glyph =>
+                        glyph.Letter is '“' or '”' || letters.Contains(glyph.Letter)).ToArray(),atlas.Space);
+                    value = Decode(run,quoted,s => s.Replace('“','"').Replace('”','"') == hint && Matches(s),
+                        budget,token,face.Gdi ? Pair : null);
+                }
                 if (value == null || budget.Exhausted ||
+                    suffix != null && !value.Replace('_',' ').EndsWith(" " + suffix,StringComparison.Ordinal) ||
                     aligned && !(face.Name == "Consolas" && LogTimestamp.IsMatch(value)) ||
                     clipped && !(face.Name == "Consolas" && value.Contains('\\')) ||
                     old.Length == 0 && (missingTime ? !IsClockCell(value) :
@@ -400,6 +498,89 @@ internal static partial class OcrFontProof
             result.Lines.All(l => l.Bounds.Bottom <= logs[0].Bounds.Top || logs.Contains(l)))
             result.Lines.Sort((a,b) => a.Bounds.Top.CompareTo(b.Bounds.Top));
         result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
+    }
+
+    // A small status light or checkbox can be recognized as the first
+    // word. Require the actual graphic, not a particular OCR spelling.
+    private static void ProtectLeadingControls(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    {
+        bool changed = false;
+        foreach (var line in result.Lines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (line.Words.Count is < 2 or > 128 || !line.ExcludedGraphicBounds.IsEmpty ||
+                !line.RecognitionClipBounds.IsEmpty || result.ProtectedGraphics.Count >= 512 ||
+                line.Words.Any(w => w.Footprint != null)) continue;
+            var first = line.Words[0];
+            var box = first.Bounds;
+            if (first.Text.Length is < 1 or > 2 || first.Text.Any(char.IsDigit) ||
+                !line.Text.StartsWith(first.Text + " ",StringComparison.Ordinal) ||
+                box.Width is < 7 or > 24 || box.Height is < 7 or > 24 ||
+                Math.Abs(box.Width-box.Height) > 2 || line.Words[1].Text.Length < 2 ||
+                line.Words[1].Bounds.Left-box.Right is < 3 or > 26) continue;
+            var graphic = Rectangle.FromLTRB((int)Math.Floor(box.Left),(int)Math.Floor(box.Top),
+                (int)Math.Ceiling(box.Right),(int)Math.Ceiling(box.Bottom));
+            if (line.Words.Skip(1).Any(w => w.Bounds.Left < graphic.Right+2) ||
+                result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(graphic)) ||
+                !IsFlatControl(image,graphic)) continue;
+            line.ExcludedGraphicBounds = graphic;
+            if (!result.ProtectedGraphics.Contains(graphic)) result.ProtectedGraphics.Add(graphic);
+            line.Words.RemoveAt(0);
+            line.Bounds = line.Words.Select(w => w.Bounds).Aggregate(RectangleF.Union);
+            line.Text = line.Text[first.Text.Length..].TrimStart();
+            changed = true;
+        }
+        if (changed) result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
+    }
+
+    private static bool IsFlatControl(Bitmap image, Rectangle box)
+    {
+        var sample = Rectangle.Inflate(box,2,2);
+        if (!new Rectangle(Point.Empty,image.Size).Contains(sample)) return false;
+        var pixels = TextRecognition.ReadPixels(image,sample);
+        int At(int x, int y) => BitConverter.ToInt32(pixels,4*(y*sample.Width+x));
+        int cx = sample.Width/2, cy = sample.Height/2;
+        int fill = At(cx,cy);
+        var color = Color.FromArgb(fill);
+        if (color.A != 255) return false;
+        // Measure uninterrupted fill along both axes. Letters and list
+        // numbers normally have holes or an open side.
+        int l = cx, r = cx, t = cy, b = cy;
+        while (l > 0 && At(l-1,cy) == fill) l--;
+        while (r+1 < sample.Width && At(r+1,cy) == fill) r++;
+        while (t > 0 && At(cx,t-1) == fill) t--;
+        while (b+1 < sample.Height && At(cx,b+1) == fill) b++;
+        int w = r-l+1, h = b-t+1;
+        if (w < 7 || h < 7 || Math.Abs(w-h) > 1 || l < 2 || t < 2 ||
+            r >= sample.Width-2 || b >= sample.Height-2) return false;
+        int chroma = Math.Max(color.R,Math.Max(color.G,color.B))-Math.Min(color.R,Math.Min(color.G,color.B));
+        if (chroma >= 70 && w >= box.Width-1 && h >= box.Height-1)
+        {
+            // Saturated, solid badge with four rounded corners.
+            if (At(l,t) == fill || At(r,t) == fill || At(l,b) == fill || At(r,b) == fill) return false;
+            int count = 0;
+            for (int y=t;y<=b;y++)
+            for (int x=l;x<=r;x++)
+            {
+                if (At(x,y) == fill) count++;
+                else if (Math.Abs(x-cx) < w/3 && Math.Abs(y-cy) < h/3) return false;
+            }
+            return count*10 >= w*h*7;
+        }
+        // A checkbox has a flat inset and a single, contrasting rim on
+        // all four sides. Require a different surface outside the frame.
+        if (l < 3 || t < 3 || r >= sample.Width-3 || b >= sample.Height-3 ||
+            w < box.Width-4 || h < box.Height-4) return false;
+        int rim = At(l-1,cy), paper = At(l-2,cy);
+        if (paper == fill || paper == rim || Math.Abs(Color.FromArgb(rim).G-color.G) < 60) return false;
+        for (int y=t+2;y<=b-2;y++)
+            if (At(l-1,y) != rim || At(r+1,y) != rim || At(l-2,y) != paper || At(r+2,y) != paper) return false;
+        for (int x=l+2;x<=r-2;x++)
+            if (At(x,t-1) != rim || At(x,b+1) != rim || At(x,t-2) != paper || At(x,b+2) != paper) return false;
+        for (int y=t+1;y<b;y++)
+        for (int x=l+1;x<r;x++)
+            if (At(x,y) != fill) return false;
+        return true;
     }
 
     // Some raster fonts draw I and l identically. Preserve the recognizer's

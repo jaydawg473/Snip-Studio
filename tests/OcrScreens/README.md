@@ -26,3 +26,7 @@ if ($score.Count -ne @{B=12;C=8;D=6}[$set] -or ($score | Where-Object { !$_.Exac
 The runner can return a nonzero exit code on an imperfect read. Keep the report and score the whole set. A missing screenshot counts as a failure. Exact requires every visible nonempty text region in order with the original punctuation, case and spacing, and every table cell at the original position including blanks. Decorative graphics are excluded. B and C omit leading code indentation. Only visible path characters are expected. Cell counts are diagnostic and never substitute for exact screens.
 
 CopyAll checks the text returned by the copy command, allowing CRLF or LF. It is blank for older reports lacking that field. Workflow checks the runner's recognition, selection, editable conversion, alignment, undo and redo assertions. These checks do not exercise another application reading the system clipboard.
+
+Count a complete screenshot only if Exact, CopyAll and Workflow are all true. Use a separate score for every new group of screenshots, with inputs, expected labels and build frozen before opening the results. Keep the original first-run score if a group is reused for development.
+
+The regression labels are deliberately strict. For example, B05 expects a capital I where the font also renders a lowercase l identically. D04 expects the two action buttons on one line. C08 expects separate text regions for the three buttons. Keep discrepancies visible even if a human could understand the output.

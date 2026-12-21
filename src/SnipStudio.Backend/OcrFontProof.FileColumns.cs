@@ -38,9 +38,10 @@ internal static partial class OcrFontProof
     {
         if (result.DetectedGrid != null || source.Width > 4096) return;
         var paths = result.Lines.Where(l => DrivePath(l.Text)).ToArray();
-        if (paths.Length < 3) return;
+        if (paths.Length == 0) return;
         int start = (int)paths.Select(l => l.Bounds.Left).Order().ElementAt(paths.Length / 2);
-        if (start < 3 || paths.Count(l => Math.Abs(l.Bounds.Left - start) < 4) < 3) return;
+        int alignedPaths = paths.Count(l => Math.Abs(l.Bounds.Left - start) < 4);
+        if (start < 3 || alignedPaths < Math.Min(3,paths.Length)) return;
         var sizes = result.Lines.Where(l => l.Bounds.Left > start + 40 && l.Bounds.Height is >= 6 and <= 24
             && l.Text.Length <= 24 && StorageSize.IsMatch(l.Text)).OrderBy(l => l.Bounds.Right).ToList();
         var columns = new List<(int Left, int Right)>();
@@ -53,24 +54,37 @@ internal static partial class OcrFontProof
                     (int)Math.Ceiling(sizes[end-1].Bounds.Right)));
             i = end;
         }
-        if (columns.Count is 0 or > 4) return;
+        // Details views also use left-aligned sizes of varying widths. Don't
+        // mistake a few equal-width values for the full column.
+        if (sizes.Count >= 3 && sizes.Max(l => l.Bounds.Left) - sizes.Min(l => l.Bounds.Left) < 4)
+        {
+            columns.Clear();
+            columns.Add(((int)sizes.Min(l => l.Bounds.Left), (int)Math.Ceiling(sizes[^1].Bounds.Right)));
+        }
+        if (columns.Count is 0 or > 4 || alignedPaths < 3 && columns.Count < 2) return;
         using var canvas = new Bitmap(Math.Min(2048, source.Width + 64), Cell);
         using var g = Graphics.FromImage(canvas);
         using var fmt = StringFormat.GenericTypographic;
-        using var face = FindColumnFont(source, sizes, canvas, g, token);
+        using var face = FindColumnFont(source, sizes, canvas, g, token, out bool transparent);
         if (face == null) return;
         int half = Math.Max(7, (int)(face.Size * .75));
         int after = columns[^1].Right;
-        var dates = result.Lines.Where(l => l.Bounds.Left > after + 5 &&
-            Regex.IsMatch(l.Text, @"\A\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}")).ToArray();
+        var dateCells = result.Lines.Where(l => l.Bounds.Left > start + 40 &&
+            Regex.IsMatch(l.Text, @"\A\d{1,4}(?:[/.-]\d{1,2}[/.-]\d{1,4}| [A-Za-z]{3,9} \d{4}\b)")).ToArray();
+        var dates = dateCells.Where(l => l.Bounds.Left > after + 5).ToArray();
+        var beforeSize = dateCells.Where(l => l.Bounds.Right < columns[0].Left - 4).ToArray();
+        int pathEnd = columns[0].Left - 4;
+        if (beforeSize.Length >= 3 && beforeSize.Max(l => l.Bounds.Left) - beforeSize.Min(l => l.Bounds.Left) < 4)
+            pathEnd = (int)beforeSize.Min(l => l.Bounds.Left) - 4;
+        else beforeSize = Array.Empty<TextLineRegion>();
         var rows = new List<int>();
-        foreach (var line in sizes.Concat(paths).Concat(dates))
+        foreach (var line in sizes.Concat(paths).Concat(dates).Concat(beforeSize))
         {
             int center = (int)Math.Round(line.Bounds.Top + line.Bounds.Height / 2);
             if (!rows.Any(c => Math.Abs(c - center) < half)) rows.Add(center);
         }
         if (rows.Count < 3 || rows.Count > 80) return;
-        var ranges = new List<(int Left, int Right)> { (start - 3, columns[0].Left - 4) };
+        var ranges = new List<(int Left, int Right)> { (start - 3, pathEnd) };
         foreach (var col in columns)
             ranges.Add((col.Left - 3, Math.Min(source.Width, col.Right + 3)));
         if (dates.Length >= 3)
@@ -122,14 +136,15 @@ internal static partial class OcrFontProof
                 updated.Any(other => other.Bounds.IntersectsWith(strip.Area))) continue;
             var current = result.Lines.Where(l => l.Bounds.IntersectsWith(box)).ToArray();
             if (current.Any(l => !l.Bounds.IntersectsWith(strip.Area) ||
-                !l.RecognitionClipBounds.IsEmpty && (index != 0 || current.Length < 2) ||
+                !l.RecognitionClipBounds.IsEmpty && !(index == 0 && current.Length >= 2 ||
+                    sizeColumn && current.Length == 1 && l.RecognitionClipBounds.Contains(strip.Area)) ||
                 !l.ExcludedGraphicBounds.IsEmpty && !units.Contains(l.ExcludedGraphicBounds) ||
                 Math.Abs(l.Bounds.Top + l.Bounds.Height / 2 - cy) >= half ||
                 l.Bounds.Left < box.Left - 1 || l.Bounds.Right > box.Right + 1 ||
                 replaced.Contains(l) || l.Words.Any(w => w.Footprint != null))) continue;
             var graphics = result.ProtectedGraphics.Where(p => p.IntersectsWith(box)).ToArray();
             if (graphics.Length > 0 && !sizeColumn) continue;
-            bool Matches(string text) => CellMatches(strip, text, face, canvas, g);
+            bool Matches(string text) => CellMatches(strip, text, face, canvas, g, transparent);
             if (current.Length == 1 && Matches(current[0].Text))
             {
                 // The icon detector sometimes treats a ClearType unit suffix
@@ -148,7 +163,8 @@ internal static partial class OcrFontProof
             {
                 if (atlases.Count >= 6) continue;
                 using var brush = new SolidBrush(Gray(strip.Pen));
-                atlas = MakeAtlas(face, TextRenderingHint.SystemDefault, strip.Paper, brush, fmt, gdi:true);
+                atlas = MakeAtlas(face, TextRenderingHint.SystemDefault, strip.Paper, brush, fmt,
+                    gdi:true, transparent:transparent);
                 atlases.Add(key, atlas);
             }
             string? value = Decode(strip, atlas, Matches, budget, token, Kerning);
@@ -161,10 +177,51 @@ internal static partial class OcrFontProof
             // The old fragment clips end inside the path. Restrict any new
             // mask to the freshly verified run, including its ClearType fringe.
             if (current.Any(l => !l.RecognitionClipBounds.IsEmpty))
-                line.RecognitionClipBounds = Rectangle.Intersect(box, Rectangle.Inflate(strip.Area,1,1));
+                line.RecognitionClipBounds = sizeColumn ? current[0].RecognitionClipBounds :
+                    Rectangle.Intersect(box, Rectangle.Inflate(strip.Area,1,1));
             line.Words.AddRange(words);
             updated.Add(line);
             replaced.UnionWith(current);
+        }
+        // A single native path is only a crop hint. Require repeated proof
+        // of actual drive roots before accepting a sparsely recognized list.
+        if (alignedPaths < 3 && updated.Count(l => DrivePath(l.Text) &&
+            Math.Abs(l.Bounds.Left-start) < 4) < 3) return;
+        // A provider line can span adjacent size headings. Split at a
+        // wide word gap straddling the first column's right edge, only
+        // when both groups independently reproduce the original pixels.
+        for (int i = 1; i < columns.Count; i++)
+        {
+            int edge = columns[i-1].Right;
+            foreach (var heading in result.Lines.Where(l => l.Bounds.Bottom < rows.Min() - half &&
+                l.Bounds.Top >= rows.Min() - 4*half && l.Bounds.Left < edge && l.Bounds.Right > edge &&
+                l.RecognitionClipBounds.IsEmpty && l.ExcludedGraphicBounds.IsEmpty &&
+                !replaced.Contains(l) && l.Words.All(w => w.Footprint == null)))
+            {
+                token.ThrowIfCancellationRequested();
+                var parts = heading.Words.OrderBy(w => w.Bounds.Left).ToArray();
+                int cut = Array.FindIndex(parts, w => w.Bounds.Left > edge);
+                if (cut <= 0 || parts[cut-1].Bounds.Right >= edge ||
+                    parts[cut].Bounds.Left - parts[cut-1].Bounds.Right < face.Size ||
+                    string.Join(" ",parts.Select(w => w.Text)) != heading.Text) continue;
+                var halves = new List<TextLineRegion>();
+                foreach (var part in new[] { parts[..cut], parts[cut..] })
+                {
+                    var bounds = part.Select(w => w.Bounds).Aggregate(RectangleF.Union);
+                    var box = Rectangle.Intersect(new Rectangle(Point.Empty,source.Size),
+                        Rectangle.Ceiling(RectangleF.Inflate(bounds,3,3)));
+                    var item = new TextLineRegion { Text = string.Join(" ",part.Select(w => w.Text)), Bounds = bounds };
+                    if (box.Width < 4 || box.Width > canvas.Width-32 || box.Height is < 8 or > 40 ||
+                        result.ProtectedGraphics.Any(p => p.IntersectsWith(box)) ||
+                        Crop(source,item,box) is not { } strip ||
+                        !CellMatches(strip,item.Text,face,canvas,g,transparent)) break;
+                    item.Words.AddRange(part);
+                    halves.Add(item);
+                }
+                if (halves.Count != 2) continue;
+                updated.AddRange(halves);
+                replaced.Add(heading);
+            }
         }
         if (updated.Count == 0 && units.Count == 0) return;
         token.ThrowIfCancellationRequested();
@@ -238,27 +295,34 @@ internal static partial class OcrFontProof
     }
 
     private static Font? FindColumnFont(Bitmap source, List<TextLineRegion> sizes, Bitmap canvas,
-        Graphics g, CancellationToken token)
+        Graphics g, CancellationToken token, out bool transparent)
     {
+        transparent = false;
         foreach (var sample in sizes.DistinctBy(l => l.Text).Take(3))
         {
             var box = Rectangle.Intersect(new Rectangle(Point.Empty, source.Size),
                 Rectangle.Ceiling(RectangleF.Inflate(sample.Bounds, 3, 3)));
             if (box.Width is < 10 or > 320 || box.Height < 8) continue;
-            if (Crop(source, sample, box) is { } seed &&
-                FindCellFont(seed, canvas, g, token) is { } face) return face;
+            if (Crop(source, sample, box) is not { } seed) continue;
+            if (FindCellFont(seed, canvas, g, token) is { } face) return face;
+            if (FindCellFont(seed, canvas, g, token, true) is { } overlay)
+            {
+                transparent = true;
+                return overlay;
+            }
         }
         return null;
     }
 
-    private static Font? FindCellFont(Strip seed, Bitmap canvas, Graphics g, CancellationToken token)
+    private static Font? FindCellFont(Strip seed, Bitmap canvas, Graphics g, CancellationToken token,
+        bool transparent = false)
     {
         foreach (int size in Enumerable.Range(10, 16).OrderBy(n => Math.Abs(n * .8 - seed.H)))
         foreach (string family in new[] { "Segoe UI", "Tahoma", "Arial", "Calibri" })
         {
             token.ThrowIfCancellationRequested();
             var face = new Font(family, size, GraphicsUnit.Pixel);
-            if (CellMatches(seed, seed.Row.Text, face, canvas, g)) return face;
+            if (CellMatches(seed, seed.Row.Text, face, canvas, g, transparent)) return face;
             face.Dispose();
         }
         return null;
