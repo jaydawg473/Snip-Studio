@@ -682,7 +682,8 @@ internal static partial class OcrFontProof
         var paper = Color.FromArgb(source[2],source[1],source[0]);
         using var sample = new Bitmap(area.Width,area.Height);
         using var g = Graphics.FromImage(sample);
-        foreach (var icon in new[] { SystemIcons.Error, SystemIcons.Warning, SystemIcons.Information, SystemIcons.Question })
+        foreach (var icon in new[] { SystemIcons.Error, SystemIcons.Warning, SystemIcons.Information,
+            SystemIcons.Question, SystemIcons.Application, SystemIcons.Shield })
         {
             g.Clear(paper);
             g.DrawIcon(icon,new Rectangle(1,1,box.Width,box.Height));

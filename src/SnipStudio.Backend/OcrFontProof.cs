@@ -54,6 +54,22 @@ internal static partial class OcrFontProof
         result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
     }
 
+    internal static void FinishWindow(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        if (!result.Available || result.DetectedGrid != null || result.Lines.Count == 0 ||
+            Math.Abs(result.TextAngle ?? 0) > 1) return;
+        try
+        {
+            RecoverButtonLabels(result, source, token);
+            OrderDialogFooter(result, source.Size);
+            RecoverWindowCaption(result, source, token);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
+        {
+            // Keep the existing OCR result when the native rasterizer is unavailable.
+        }
+    }
+
     internal static void Recover(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -66,7 +82,6 @@ internal static partial class OcrFontProof
             if (TryReadFlatText(result, source, token)) return;
             RecoverFileColumns(result, source, token);
             RecoverDesktopRuns(result, source, token);
-            OrderDialogFooter(result, source.Size);
             var strips = new List<Strip>();
             foreach (var line in result.Lines)
             {
@@ -191,7 +206,10 @@ internal static partial class OcrFontProof
                 atlas = MakeAtlas(font, face.Hint, strip.Paper, brush, format);
                 alphabets.Add(key, atlas);
             }
-            var value = Decode(strip, atlas, Matches, budget, token);
+            // Preserve the native spelling of identifiable words when I and l
+            // render alike, so those stems do not mask a proven punctuation edit.
+            var value = Decode(strip, atlas, text => Matches(text) &&
+                (!atlas.IdenticalStems || KeepsIdenticalLetters(text, strip.Row.Text)), budget, token);
             if (budget.Exhausted) return null;
             if (value == null) continue;
             if (chosen is { } prev && prev.Value != value) return null;
@@ -355,7 +373,7 @@ internal static partial class OcrFontProof
     // Draw the printable alphabet once per combination of font and colors.
     // Proportional advances are fractional but the glyphs are grid fitted.
     private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, SolidBrush brush, StringFormat fmt,
-        bool gdi = false, bool transparent = false)
+        bool gdi = false, bool transparent = false, float baselineOffset = 0)
     {
         const string extra = "‘’“”…–—°£€¥";
         int count = 94 + extra.Length;
@@ -368,7 +386,7 @@ internal static partial class OcrFontProof
         {
             string value = Letter(i).ToString();
             if (gdi) DrawCell(g, value, font, i*Cell + Pad, brush.Color, Gray(bg), transparent);
-            else g.DrawString(value, font, brush, i*Cell + Pad, Pad, fmt);
+            else g.DrawString(value, font, brush, i*Cell + Pad, Pad + baselineOffset, fmt);
         }
         g.Flush();
         var p = TextRecognition.ReadPixels(canvas);

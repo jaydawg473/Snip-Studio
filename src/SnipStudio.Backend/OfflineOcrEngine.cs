@@ -69,6 +69,7 @@ internal static partial class OfflineOcrEngine
                 if (OcrFontProof.TryVerifyPanel(primary, snapshot, token))
                 {
                     token.ThrowIfCancellationRequested();
+                    OcrFontProof.FinishWindow(primary, snapshot, token);
                     primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-panel";
                     return primary;
                 }
@@ -137,6 +138,7 @@ internal static partial class OfflineOcrEngine
                     await OcrFontProof.ReviewTruncatedRunsAsync(primary, snapshot, token).ConfigureAwait(false);
                     EditorSession.OrderDenseTableRows(primary);
                 }
+                OcrFontProof.FinishWindow(primary, snapshot, token);
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
                     $"layout={(verifiedMono || reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
                 return primary;

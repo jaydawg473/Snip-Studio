@@ -52,6 +52,28 @@ internal static partial class OcrFontProof
             else bands.Add((y,y+1,color));
         }
         bands.RemoveAll(b=>b.Bottom-b.Top<=4);
+        // A single selection splits an otherwise uniform list into two
+        // runs. Use its height as the pitch only when the visible runs
+        // are whole multiples of it (allow a device-pixel rounding error).
+        bool selected=false;
+        if(bands.Count==4 && bands[1].Color==bands[3].Color &&
+            bands[1].Bottom==bands[2].Top && bands[2].Bottom==bands[3].Top)
+        {
+            int step=bands[2].Bottom-bands[2].Top;
+            var split=new List<(int Top,int Bottom,int Color)>{bands[0]};
+            if(step is >=16 and <=64)
+            {
+                foreach(var run in bands.Skip(1))
+                {
+                    int span=run.Bottom-run.Top;
+                    int count=(int)Math.Round((double)span/step);
+                    if(count is <1 or >60 || Math.Abs(span-count*step)>count) { split.Clear();break; }
+                    for(int i=0;i<count;i++)
+                        split.Add((run.Top+i*span/count,run.Top+(i+1)*span/count,run.Color));
+                }
+                if(split.Count>4) { bands=split; selected=true; }
+            }
+        }
         // Details lists may have only a heading and a single selected
         // row. Derive the pitch from a repeated vertical band of ink in
         // the body. Require clear margins, a complete final row and header
@@ -91,7 +113,7 @@ internal static partial class OcrFontProof
                     if(Shade(x,y)!=Shade(0,y)) return false;
         var head=bands[0];
         int pitch=bands[1].Bottom-bands[1].Top;
-        if(pitch is <16 or >64 || Math.Abs(head.Bottom-head.Top-pitch)>Math.Max(6,pitch/4) ||
+        if(pitch is <16 or >64 || Math.Abs(head.Bottom-head.Top-pitch)>Math.Max(6,(pitch+3)/4) ||
             bands.Skip(1).Any(b=>Math.Abs(b.Bottom-b.Top-pitch)>3)) return false;
         var edges=new List<int>{-1};
         for(int x=0;x<width;x++)
@@ -106,7 +128,7 @@ internal static partial class OcrFontProof
         // timestamps. Infer gutters only from whitespace shared by every
         // row. Each column must still have a header and fully verified ink.
         bool borderless=edges.Count==1 && bands.Count>=5;
-        if(uniform && borderless) return false;
+        if((uniform || selected) && borderless) return false;
         if(borderless)
         {
             int blank=0;
@@ -143,7 +165,7 @@ internal static partial class OcrFontProof
             while(right>left && Shade(right-1,b.Top+1)!=b.Color) right--;
             if(left>edges[col]+4 || right<edges[col+1]-3) return false;
             var box=Rectangle.FromLTRB(left,b.Top+1,right,b.Bottom-1);
-            if(uniform && row>0 && col==0 && box.Width>64)
+            if((uniform || selected) && row>0 && col==0 && box.Width>64)
             {
                 // In Windows details lists, verify the icon and its entire
                 // margin before separating the first text cell.
@@ -157,7 +179,12 @@ internal static partial class OcrFontProof
                     if(side>=12 && side<=box.Height-2)
                     {
                         var icon=new Rectangle(first,box.Top+(box.Height-side)/2,side,side);
-                        if(IsSystemDialogIcon(source,icon) || IsListIcon(icon))
+                        // Transparent icon margins can make the apparent ink
+                        // narrower than the icon. Only restore them on exact
+                        // agreement with a Windows icon and its surroundings.
+                        Rectangle stock=MatchListGraphic(source,box,icon,icons.FirstOrDefault(),token);
+                        if(!stock.IsEmpty) icon=stock;
+                        if(!stock.IsEmpty || IsListIcon(icon))
                         {
                             icons.Add(icon);
                             box=Rectangle.FromLTRB(icon.Right+1,box.Top,box.Right,box.Bottom);
@@ -172,6 +199,7 @@ internal static partial class OcrFontProof
             else
             {
                 if(row==0) return false;
+                if(selected && col==0) return false;
                 int first = 4*(box.Top*width+left);
                 for(int y=box.Top;y<box.Bottom;y++)
                 for(int x=left;x<right;x++)
@@ -261,6 +289,15 @@ internal static partial class OcrFontProof
             }
         }
         var lines=cells.Select(c=>c.Row).ToArray();
+        // A stock information icon can be recognized as an isolated O.
+        // Account for those pixels only when the actual icon, including
+        // the transparent border, was reproduced and stays protected.
+        foreach(var icon in icons)
+        {
+            var first=lines.FirstOrDefault(l=>l.Bounds.Top<icon.Bottom && l.Bounds.Bottom>icon.Top &&
+                l.Bounds.Left>icon.Right && l.Bounds.Left<edges[1]);
+            if(first!=null && IsSystemDialogIcon(source,icon)) first.ExcludedGraphicBounds=icon;
+        }
         bool Divider(RectangleF word)
         {
             if (borderless || word.Width>3 || word.Height<10) return false;
@@ -326,19 +363,61 @@ internal static partial class OcrFontProof
         return true;
     }
 
+    private static Rectangle MatchListGraphic(Bitmap source,Rectangle box,Rectangle ink,Rectangle first,
+        CancellationToken token)
+    {
+        if(!first.IsEmpty)
+        {
+            if(ink.Left<first.Left || ink.Right>first.Right) return Rectangle.Empty;
+            ink=new Rectangle(first.Left,box.Top+(box.Height-first.Height)/2,first.Width,first.Height);
+        }
+        foreach(int dy in new[]{0,1,-1})
+        {
+            token.ThrowIfCancellationRequested();
+            var candidate=ink;
+            candidate.Offset(0,dy);
+            if(box.Contains(candidate) && IsSystemDialogIcon(source,candidate)) return candidate;
+        }
+        return Rectangle.Empty;
+    }
+
     private static bool ReadProportionalCells(Strip[] group, Strip[] samples, Bitmap canvas, Graphics g,
         StringFormat format, WorkBudget budget, CancellationToken token)
     {
-        g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
-        var faces=new List<(string Name,float Size,FontStyle Style)>();
+        foreach(var hint in new[]{TextRenderingHint.ClearTypeGridFit,TextRenderingHint.AntiAliasGridFit})
+        {
+            g.TextRenderingHint=hint;
+            if(MatchGridTypeface(group,samples,canvas,g,format,budget,token)) return true;
+            if(budget.Exhausted) break;
+        }
+        return false;
+    }
+
+    private static bool MatchGridTypeface(Strip[] group, Strip[] samples, Bitmap canvas, Graphics g,
+        StringFormat format, WorkBudget budget, CancellationToken token)
+    {
+        var faces=new List<(string Name,float Size,FontStyle Style,float Offset)>();
+        float baselineOffset=0;
+        // A vertically centered GDI+ label can land on a quarter-pixel
+        // baseline. Learn that phase from actual ink, separately for
+        // headers and body. Use the same phase to decode and re-render.
+        int phases=g.TextRenderingHint==TextRenderingHint.AntiAliasGridFit ? 4 : 1;
         double guess=samples.Average(s=>s.H)*1.25;
         using var brush=new SolidBrush(Color.Black);
+        using var singleLine=(StringFormat)format.Clone();
+        singleLine.FormatFlags=StringFormatFlags.NoWrap|StringFormatFlags.MeasureTrailingSpaces;
         bool Matches(Strip s, string text, Font font, bool checkSeparator=false)
+        {
+            if(RenderMatches(s,text,font,format,checkSeparator)) return true;
+            return text.Contains('\\') && g.TextRenderingHint==TextRenderingHint.AntiAliasGridFit &&
+                RenderMatches(s,text,font,singleLine,checkSeparator);
+        }
+        bool RenderMatches(Strip s, string text, Font font, StringFormat layout, bool checkSeparator)
         {
             if(text.Length==0 || Math.Abs(g.MeasureString(text,font,4096,format).Width-s.W)>7+text.Length*.65) return false;
             g.Clear(Gray(s.Paper));
             brush.Color=Gray(s.Pen);
-            g.DrawString(text,font,brush,Pad,Pad,format);
+            g.DrawString(text,font,brush,Pad,Pad+baselineOffset,layout);
             g.Flush();
             int width=s.W+2*Pad+8;
             var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
@@ -372,8 +451,12 @@ internal static partial class OcrFontProof
                 {
                     token.ThrowIfCancellationRequested();
                     using var font=new Font(name,px,style,GraphicsUnit.Pixel);
-                    if(Tones(sample,g.TextRenderingHint).Any(s=>Matches(s,s.Row.Text,font)))
-                        faces.Add((name,px,style));
+                    for(int p=0;p<phases;p++)
+                    {
+                        baselineOffset=p/4f;
+                        if(Tones(sample,g.TextRenderingHint).Any(s=>Matches(s,s.Row.Text,font)))
+                            faces.Add((name,px,style,baselineOffset));
+                    }
                 }
                 if(faces.Count>=12) break;
             }
@@ -387,6 +470,7 @@ internal static partial class OcrFontProof
             foreach(var face in family.OrderByDescending(f=>f.Size%1==0))
             {
                 using var font=new Font(face.Name,face.Size,face.Style,GraphicsUnit.Pixel);
+                baselineOffset=face.Offset;
                 var cache=new Dictionary<(byte,byte),Atlas>();
                 foreach(var cell in group)
                 {
@@ -401,11 +485,26 @@ internal static partial class OcrFontProof
                             {
                                 if(cache.Count>=16) return false;
                                 brush.Color=Gray(s.Pen);
-                                atlas=MakeAtlas(font,g.TextRenderingHint,s.Paper,brush,format);
+                                atlas=MakeAtlas(font,g.TextRenderingHint,s.Paper,brush,format,baselineOffset:baselineOffset);
                                 cache.Add((s.Paper,s.Pen),atlas);
                             }
                             value=Decode(s,atlas,t=>Matches(s,t,font) &&
                                 (!atlas.IdenticalStems || KeepsIdenticalLetters(t,s.Row.Text)),budget,token);
+                            // The slash and colon in a bare volume root can
+                            // share a pixel column. Verify the entire short
+                            // label when segmentation fails, rejecting ties.
+                            if(value==null && s.Row.Text.Length<=3 && s.W>=s.H && s.W<=s.H*2 &&
+                                g.TextRenderingHint==TextRenderingHint.AntiAliasGridFit)
+                            {
+                                for(char drive='A';drive<='Z';drive++)
+                                {
+                                    if(--budget.Renders<=0) return false;
+                                    string root=drive+":\\";
+                                    if(!Matches(s,root,font)) continue;
+                                    if(value!=null) { value=null;break; }
+                                    value=root;
+                                }
+                            }
                             // An isolated hyphen can be lost between an initial
                             // and a number. Require a unique complete rendering.
                             string hint=s.Row.Text;
@@ -428,7 +527,7 @@ internal static partial class OcrFontProof
                             // long paths. Use the same raster as the cell proof.
                             g.Clear(Gray(s.Paper));
                             brush.Color=Gray(s.Pen);
-                            g.DrawString(prefix,font,brush,Pad,Pad,format);
+                            g.DrawString(prefix,font,brush,Pad,Pad+baselineOffset,format);
                             g.Flush();
                             int width=s.W+2*Pad+8;
                             var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));

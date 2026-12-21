@@ -53,6 +53,7 @@ namespace SnipStudio
         internal int IndependentRegions { get; set; }
         internal int RetriedRegions { get; set; }
         internal bool IsCodeLayout { get; set; }
+        internal bool IsCaptionedDialog { get; set; }
         internal string TimingBreakdown { get; set; }
 #endif
         public string Language { get; set; }
