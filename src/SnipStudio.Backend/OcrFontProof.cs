@@ -492,8 +492,12 @@ internal static partial class OcrFontProof
                     {
                         // A GDI descender such as j can extend two columns back
                         // across a separator. The whole-line proof checks both.
+                        // With small GDI fonts a following crossbar can
+                        // overhang the last column of a two-pixel period.
+                        // The full candidate must still match every pixel.
                         int overlap = kerning != null && glyph.Letter=='f' && box.Width>=6 ? 3 :
-                            kerning != null && box.Width >= 4 ? 2 : box.Width > 2 ? 1 : 0;
+                            kerning != null && box.Width >= 4 ? 2 :
+                            box.Width > 2 || kerning != null && box.Width == 2 && glyph.Letter=='.' ? 1 : 0;
                         bool shared = left+col < end || col >= box.Width-overlap;
                         for (int j = 0; j < s.H; j++)
                         {

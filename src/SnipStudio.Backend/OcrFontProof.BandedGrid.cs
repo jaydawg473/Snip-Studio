@@ -165,7 +165,7 @@ internal static partial class OcrFontProof
             while(right>left && Shade(right-1,b.Top+1)!=b.Color) right--;
             if(left>edges[col]+4 || right<edges[col+1]-3) return false;
             var box=Rectangle.FromLTRB(left,b.Top+1,right,b.Bottom-1);
-            if((uniform || selected) && row>0 && col==0 && box.Width>64)
+            if(!borderless && row>0 && col==0 && box.Width>64)
             {
                 // In Windows details lists, verify the icon and its entire
                 // margin before separating the first text cell.
@@ -184,7 +184,7 @@ internal static partial class OcrFontProof
                         // agreement with a Windows icon and its surroundings.
                         Rectangle stock=MatchListGraphic(source,box,icon,icons.FirstOrDefault(),token);
                         if(!stock.IsEmpty) icon=stock;
-                        if(!stock.IsEmpty || IsListIcon(icon))
+                        if(!stock.IsEmpty || (uniform || selected) && IsListIcon(icon))
                         {
                             icons.Add(icon);
                             box=Rectangle.FromLTRB(icon.Right+1,box.Top,box.Right,box.Bottom);

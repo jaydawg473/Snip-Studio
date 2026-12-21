@@ -1,0 +1,572 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "F9EF2756811456B3AA836C6833C307B541E27087B0C86A41FB4083351BD7E42E",
+    "ExpectedLines": [
+      "Full path",
+      "Date modified",
+      "Type",
+      "Size",
+      "C:\\Builds\\R18\\bin\\map_04.dll",
+      "12/04/26 9:41 AM",
+      "Application",
+      "842 KB",
+      "C:\\Builds\\R18\\bin\\probe-x64.exe",
+      "12/04/26 9:43 AM",
+      "Application",
+      "2,031 KB",
+      "D:\\Archive\\Q3\\JOB-6817-A.zip",
+      "10/29/26 1:07 PM",
+      "ZIP archive",
+      "15.6 MB",
+      "D:\\Archive\\Q3\\JOB-6817-A\\notes.txt",
+      "10/28/26 4:32 PM",
+      "Text file",
+      "3 KB",
+      "E:\\Images\\WS-014\\disk_2.vhdx",
+      "09/12/26 8:52 AM",
+      "Disk image",
+      "23.1 GB",
+      "F:\\Sync\\staging",
+      "File folder"
+    ],
+    "Table": [
+      [
+        "Full path",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "C:\\Builds\\R18\\bin\\map_04.dll",
+        "12/04/26 9:41 AM",
+        "Application",
+        "842 KB"
+      ],
+      [
+        "C:\\Builds\\R18\\bin\\probe-x64.exe",
+        "12/04/26 9:43 AM",
+        "Application",
+        "2,031 KB"
+      ],
+      [
+        "D:\\Archive\\Q3\\JOB-6817-A.zip",
+        "10/29/26 1:07 PM",
+        "ZIP archive",
+        "15.6 MB"
+      ],
+      [
+        "D:\\Archive\\Q3\\JOB-6817-A\\notes.txt",
+        "10/28/26 4:32 PM",
+        "Text file",
+        "3 KB"
+      ],
+      [
+        "E:\\Images\\WS-014\\disk_2.vhdx",
+        "09/12/26 8:52 AM",
+        "Disk image",
+        "23.1 GB"
+      ],
+      [
+        "F:\\Sync\\staging",
+        "",
+        "File folder",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "67B8E20A0214301837B182692B596CB8889BA8B7410379A5B3189023798FC19F",
+    "ExpectedLines": [
+      "Level",
+      "Date and Time",
+      "Source",
+      "Event ID",
+      "Task Category",
+      "Information",
+      "4/18/2026 3:12:05 PM",
+      "Service Control Manager",
+      "7036",
+      "None",
+      "Warning",
+      "4/18/2026 3:10:42 PM",
+      "DistributedCOM",
+      "10016",
+      "None",
+      "Error",
+      "4/18/2026 3:09:51 PM",
+      "Disk",
+      "7",
+      "Information",
+      "4/18/2026 3:06:22 PM",
+      "Kernel-General",
+      "16",
+      "None",
+      "Warning",
+      "4/18/2026 2:58:03 PM",
+      "DNS Client Events",
+      "1014",
+      "(1014)"
+    ],
+    "Table": [
+      [
+        "Level",
+        "Date and Time",
+        "Source",
+        "Event ID",
+        "Task Category"
+      ],
+      [
+        "Information",
+        "4/18/2026 3:12:05 PM",
+        "Service Control Manager",
+        "7036",
+        "None"
+      ],
+      [
+        "Warning",
+        "4/18/2026 3:10:42 PM",
+        "DistributedCOM",
+        "10016",
+        "None"
+      ],
+      [
+        "Error",
+        "4/18/2026 3:09:51 PM",
+        "Disk",
+        "7",
+        ""
+      ],
+      [
+        "Information",
+        "4/18/2026 3:06:22 PM",
+        "Kernel-General",
+        "16",
+        "None"
+      ],
+      [
+        "Warning",
+        "4/18/2026 2:58:03 PM",
+        "DNS Client Events",
+        "1014",
+        "(1014)"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "FDB255687B14EF8263333B277B20EC7BBF431B230CEFD5951E8EB153543ECE8A",
+    "ExpectedLines": [
+      "Line ID",
+      "Item No.",
+      "Description",
+      "Qty",
+      "UOM",
+      "Unit cost",
+      "Tax",
+      "Net amount",
+      "00010",
+      "AX-00182",
+      "Bearing, 3/8\" ID",
+      "42",
+      "EA",
+      "$4.25",
+      "$14.28",
+      "$192.78",
+      "00020",
+      "CBL-9B-7",
+      "Cable (black), 7 ft",
+      "6",
+      "PK",
+      "$28.50",
+      "$13.68",
+      "$184.68",
+      "00030",
+      "STL/304",
+      "Sheet 24 x 36",
+      "12.50",
+      "LB",
+      "$6.12",
+      "$6.12",
+      "$82.62",
+      "00040",
+      "MTR.04-6",
+      "Motor, 2 HP",
+      "2",
+      "EA",
+      "$1,085.00",
+      "$173.60",
+      "$2,343.60",
+      "00050",
+      "Freight & handling",
+      "1",
+      "$55.00",
+      "$55.00",
+      "00060",
+      "ADJ-03",
+      "Return credit",
+      "-1",
+      "EA",
+      "$17.30",
+      "($17.30)"
+    ],
+    "Table": [
+      [
+        "Line ID",
+        "Item No.",
+        "Description",
+        "Qty",
+        "UOM",
+        "Unit cost",
+        "Tax",
+        "Net amount"
+      ],
+      [
+        "00010",
+        "AX-00182",
+        "Bearing, 3/8\" ID",
+        "42",
+        "EA",
+        "$4.25",
+        "$14.28",
+        "$192.78"
+      ],
+      [
+        "00020",
+        "CBL-9B-7",
+        "Cable (black), 7 ft",
+        "6",
+        "PK",
+        "$28.50",
+        "$13.68",
+        "$184.68"
+      ],
+      [
+        "00030",
+        "STL/304",
+        "Sheet 24 x 36",
+        "12.50",
+        "LB",
+        "$6.12",
+        "$6.12",
+        "$82.62"
+      ],
+      [
+        "00040",
+        "MTR.04-6",
+        "Motor, 2 HP",
+        "2",
+        "EA",
+        "$1,085.00",
+        "$173.60",
+        "$2,343.60"
+      ],
+      [
+        "00050",
+        "",
+        "Freight & handling",
+        "1",
+        "",
+        "$55.00",
+        "",
+        "$55.00"
+      ],
+      [
+        "00060",
+        "ADJ-03",
+        "Return credit",
+        "-1",
+        "EA",
+        "$17.30",
+        "",
+        "($17.30)"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "B2B600B42BD02C7C95228CD5D400E907DF9CCDE574201E1BE3108429C197BAB2",
+    "ExpectedLines": [
+      "Bay",
+      "Volume",
+      "Format",
+      "Capacity",
+      "Free",
+      "Status",
+      "01",
+      "OS (C:)",
+      "NTFS",
+      "476.9 GB",
+      "82.7 GB",
+      "Healthy",
+      "02",
+      "Data (D:)",
+      "ReFS",
+      "3.64 TB",
+      "1.02 TB",
+      "Healthy",
+      "03",
+      "USB (G:)",
+      "exFAT",
+      "29.8 GB",
+      "690 MB",
+      "Low space",
+      "04",
+      "Empty"
+    ],
+    "Table": [
+      [
+        "Bay",
+        "Volume",
+        "Format",
+        "Capacity",
+        "Free",
+        "Status"
+      ],
+      [
+        "01",
+        "OS (C:)",
+        "NTFS",
+        "476.9 GB",
+        "82.7 GB",
+        "Healthy"
+      ],
+      [
+        "02",
+        "Data (D:)",
+        "ReFS",
+        "3.64 TB",
+        "1.02 TB",
+        "Healthy"
+      ],
+      [
+        "03",
+        "USB (G:)",
+        "exFAT",
+        "29.8 GB",
+        "690 MB",
+        "Low space"
+      ],
+      [
+        "04",
+        "",
+        "",
+        "",
+        "",
+        "Empty"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "D20F1C3C81B1A996040A625CD3FED226CFD17A5DF844513FB6E5497AEF11B0FF",
+    "ExpectedLines": [
+      "Rack ID",
+      "Lot / Batch",
+      "Cycle No.",
+      "Setpoint",
+      "Actual",
+      "Offset",
+      "Result",
+      "B-07",
+      "LT0429-1",
+      "00378",
+      "72.0 °F",
+      "71.8 °F",
+      "-0.2 °F",
+      "PASS",
+      "B-08",
+      "LT0429-1",
+      "00379",
+      "72.0 °F",
+      "74.6 °F",
+      "+2.6 °F",
+      "FAIL",
+      "B-09",
+      "LT0429-2",
+      "00380",
+      "65.5 °F",
+      "65.5 °F",
+      "0.0 °F",
+      "PASS",
+      "C-10",
+      "LT0430-8",
+      "00381",
+      "60.0 °F",
+      "Pending",
+      "C-11",
+      "00382",
+      "60.0 °F",
+      "Hold"
+    ],
+    "Table": [
+      [
+        "Rack ID",
+        "Lot / Batch",
+        "Cycle No.",
+        "Setpoint",
+        "Actual",
+        "Offset",
+        "Result"
+      ],
+      [
+        "B-07",
+        "LT0429-1",
+        "00378",
+        "72.0 °F",
+        "71.8 °F",
+        "-0.2 °F",
+        "PASS"
+      ],
+      [
+        "B-08",
+        "LT0429-1",
+        "00379",
+        "72.0 °F",
+        "74.6 °F",
+        "+2.6 °F",
+        "FAIL"
+      ],
+      [
+        "B-09",
+        "LT0429-2",
+        "00380",
+        "65.5 °F",
+        "65.5 °F",
+        "0.0 °F",
+        "PASS"
+      ],
+      [
+        "C-10",
+        "LT0430-8",
+        "00381",
+        "60.0 °F",
+        "",
+        "",
+        "Pending"
+      ],
+      [
+        "C-11",
+        "",
+        "00382",
+        "60.0 °F",
+        "",
+        "",
+        "Hold"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "F53E2A6A842D9EF2338566BDD7988B1207189A0831C0534C32BAC6FA2EC9AC80",
+    "ExpectedLines": [
+      "Copy Folder",
+      "Replace the file in the destination?",
+      "The destination already has a file named \"B-42_rev3.dxf\".",
+      "Last modified on 8/31/2026 at 10:05 AM",
+      "Replace",
+      "Skip this file",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "F793B68FCCC203EE9E7E8D809350951441457672496C23D517E3E3D0A4AB88B8",
+    "ExpectedLines": [
+      "review.js - Code Editor",
+      "function total(items, tax = 0.0825) {",
+      "    let amount = 0;",
+      "    for (const { qty, price } of items) {",
+      "        if (qty <= 0 || price == null) continue;",
+      "        amount += qty * price;",
+      "    }",
+      "    return (amount * (1 + tax)).toFixed(2);",
+      "}",
+      "console.log(\"Net: $\" + total(order.lines));",
+      "Ln 9, Col 44",
+      "UTF-8",
+      "JavaScript"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "6F2CBFD2A977F3DDEA350AB883149C40ED2DE8CA7DD180AEB388050AACD8BE88",
+    "ExpectedLines": [
+      "Windows PowerShell",
+      "PS D:\\Ops\\logs> .\\verify.ps1 -RunId \"AB-2397\" -Verbose",
+      "VERBOSE: Reading .\\samples\\input_09.json",
+      "[11:03:25.418] Scanned 1,028 records in 2.71 s",
+      "WARNING: Missing value at row 306, column 5 (Rate)",
+      "[11:03:25.430] Saved .\\out\\AB-2397.log",
+      "Completed with 1 warning.",
+      "PS D:\\Ops\\logs>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "AC59A6C81F4BC14EBE0711E93EF88D67BB3A3BA80B179D75DADCF6D49A284ECF",
+    "ExpectedLines": [
+      "Line 4 - Team chat",
+      "Casey M.",
+      "9:07 AM",
+      "Did the revised packing list for PO #73106 arrive?",
+      "I have 18 kits here, but the slip shows 16.",
+      "9:09 AM",
+      "Yes, use pack-list_v2.pdf from the shared drive.",
+      "The other 2 are on line 0050.",
+      "Type a message"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "A90952D84509CDD38328ABE3C1CE1F66069CF4BBF54756B010E88106680E7DA6",
+    "ExpectedLines": [
+      "Import Wizard - Error",
+      "Could not open the selected workbook.",
+      "File: C:\\Inbound\\April\\2026-04-17_Final.xlsx",
+      "Error 0x80070020: The file is in use by another process.",
+      "Try Again",
+      "Close"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "4CE050B091FDEF229FB6091414608817D6C59E13CCE5C8A62ED0EC15E541806B",
+    "ExpectedLines": [
+      "Print Settings",
+      "Page layout",
+      "Printer:",
+      "Office-Laser-03",
+      "Paper size:",
+      "Letter (8.5 x 11 in)",
+      "Copies:",
+      "2",
+      "Page range:",
+      "1-3, 6, 9-11",
+      "Print",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "0FD55D5D430ADAE0EC1B4B2DBD5B038B0E5A2B53F220FD105BD7B405944932EE",
+    "ExpectedLines": [
+      "Sync Monitor",
+      "Uploading 142 of 180 files",
+      "\\\\LAB-FS02\\Projects\\Archive\\Run_26-04\\frame_0142.png",
+      "78.9% complete",
+      "12.4 MB/s",
+      "About 35 seconds left",
+      "Pause",
+      "Cancel"
+    ],
+    "Table": []
+  }
+]

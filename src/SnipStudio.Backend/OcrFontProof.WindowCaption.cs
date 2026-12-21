@@ -16,7 +16,7 @@ internal static partial class OcrFontProof
         int w = source.Width;
         if (result.DetectedGrid != null || result.Lines.Count < 3 || result.ProtectedGraphics.Count > 510 ||
             w is < 160 or > 8192 || source.Height < 80 || Math.Abs(result.TextAngle ?? 0) > 1 ||
-            !result.Lines.Any(l => l.Text is "X" or "x" or "×" && l.Bounds.Top < 48 && l.Bounds.Right > w - 80)) return;
+            !result.Lines.Any(l => l.Text is "X" or "x" or "×" or "><" && l.Bounds.Top < 48 && l.Bounds.Right > w - 80)) return;
 
         token.ThrowIfCancellationRequested();
         var pixels = TextRecognition.ReadPixels(source, new Rectangle(0, 0, w, 80));
@@ -31,9 +31,9 @@ internal static partial class OcrFontProof
         var title = caption[0];
         var close = caption[1];
         var box = close.Bounds;
-        if (close.Text is not ("X" or "x" or "×") || close.Words.Count != 1 ||
+        if (close.Text is not ("X" or "x" or "×" or "><") || close.Words.Count != 1 ||
             Math.Abs(box.Top + box.Height / 2 - h / 2f) > h * .12 ||
-            Math.Abs(w - box.Right + box.Width / 2 - .7 * h) > h * .18 ||
+            Math.Abs(w - box.Right + box.Width / 2 - .7 * h) > h * .18 + 1 ||
             box.Width < .22 * h || box.Width > .55 * h || box.Height < .22 * h || box.Height > .55 * h ||
             title.Words.Count == 0 || title.Bounds.Top < h * .12 || title.Bounds.Bottom > h * .9 ||
             title.Bounds.Right > w - 2 * h) return;
@@ -64,6 +64,7 @@ internal static partial class OcrFontProof
         var cross = Ink(w - h * 5 / 4, w, out _);
         if (cross.Width < .22 * h || cross.Width > .48 * h || Math.Abs(cross.Width - cross.Height) > 1 ||
             !RectangleF.Inflate(box, 2, 2).Contains(cross)) return;
+        double tolerance = cross.Width >= 20 ? 1.1 : .8;
         for (int y = 0; y < cross.Height; y++)
         {
             double diagonal = y * (cross.Width - 1.0) / (cross.Height - 1);
@@ -71,8 +72,8 @@ internal static partial class OcrFontProof
             for (int x = 0; x < cross.Width; x++)
             {
                 if (Pixel(cross.Left + x, cross.Top + y) == paper) continue;
-                bool rising = Math.Abs(cross.Width - 1 - x - diagonal) <= .8;
-                bool falling = Math.Abs(x - diagonal) <= .8;
+                bool rising = Math.Abs(cross.Width - 1 - x - diagonal) <= tolerance;
+                bool falling = Math.Abs(x - diagonal) <= tolerance;
                 if (!rising && !falling) return;
                 a |= rising;
                 b |= falling;
@@ -80,6 +81,13 @@ internal static partial class OcrFontProof
             if (!a || !b) return;
         }
 
+        // Some application icons have transparent top and bottom margins.
+        // Restore that square before checking the full native color raster.
+        // A colored initial in the same position must remain editable.
+        var square = new Rectangle(icon.Left, icon.Top - (icon.Width - icon.Height + 1) / 2,
+            icon.Width, icon.Width);
+        icon = MatchListGraphic(source, new Rectangle(0, 0, h, h), square, Rectangle.Empty, token);
+        if (icon.IsEmpty) return;
         var first = title.Words[0];
         bool prefix = RectangleF.Inflate(icon, 2, 2).Contains(first.Bounds);
         if (prefix && (title.Words.Count < 2 || !title.Text.StartsWith(first.Text + " ", StringComparison.Ordinal) ||
@@ -94,17 +102,17 @@ internal static partial class OcrFontProof
             title.Bounds = title.Words.Select(word => word.Bounds).Aggregate(RectangleF.Union);
             title.ExcludedGraphicBounds = icon;
         }
-        result.ProtectedGraphics.Add(icon);
-        result.ProtectedGraphics.Add(cross);
+        if (!result.ProtectedGraphics.Contains(icon)) result.ProtectedGraphics.Add(icon);
+        if (!result.ProtectedGraphics.Contains(cross)) result.ProtectedGraphics.Add(cross);
         result.Lines.Remove(close);
-        if (!result.IsCodeLayout) OrderCaptionedDialog(result, source.Size);
+        if (!result.IsCodeLayout) OrderCaptionedDialog(result, source);
         result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
         if (!result.IsCodeLayout && result.Lines.Count <= 32)
             VerifyWindowRuns(result, source, h, token);
     }
 
-    // Use a separate aligned run to identify the typeface. Publish a join
-    // only if the entire combined line renders with exactly one space.
+    // Use a separate aligned run to identify the typeface. Verify the
+    // entire combined line, including the space after a numbered prefix.
     private static void VerifyWindowRuns(TextRecognitionResult result, Bitmap source, int bar, CancellationToken token)
     {
         var runs = new List<(Strip Strip, TextLineRegion First, TextLineRegion? Second)>();
@@ -173,6 +181,47 @@ internal static partial class OcrFontProof
             if (second == null ? run.Row.Text == original : run.Row.Text != original) continue;
             verified.Add((first, second, run.Row));
         }
+        // A missed token may leave two complete fragments. Keep both
+        // verbatim and require visible ink and an exact full-line proof
+        // before replacing the apparent column gap with recovered text.
+        var occupied = verified.SelectMany(v => new[] { v.First, v.Second }).ToHashSet();
+        foreach (var (left, first, following) in runs)
+        {
+            token.ThrowIfCancellationRequested();
+            if (budget.Exhausted || attempts >= 12) break;
+            if (following != null || occupied.Contains(first) || continuations.Contains(first)) continue;
+            var right = runs.Where(r => r.Second == null && !occupied.Contains(r.First) &&
+                !continuations.Contains(r.First) && r.Strip.Paper == left.Paper &&
+                Math.Abs(r.Strip.Pen - left.Pen) <= 10 &&
+                Math.Abs(r.Strip.Area.Bottom - left.Area.Bottom) <= 4 &&
+                r.Strip.Area.Left - left.Area.Right >= left.H &&
+                r.Strip.Area.Left - left.Area.Right <= 12 * left.H).ToArray();
+            if (right.Length != 1) continue;
+            var second = right[0].First;
+            var area = Rectangle.Union(left.Area, right[0].Strip.Area);
+            var box = Rectangle.Inflate(area, 3, 3);
+            if (area.Width > 900 || !new Rectangle(Point.Empty, source.Size).Contains(box) ||
+                result.ProtectedGraphics.Any(p => p.IntersectsWith(box)) ||
+                lines.Any(l => l != first && l != second && l.Bounds.IntersectsWith(box))) continue;
+            var row = new TextLineRegion { Text = first.Text + " " + second.Text };
+            if (Crop(source, row, box) is not { } full || full.Area.Left != area.Left ||
+                full.Area.Right != area.Right || full.Paper != left.Paper ||
+                !Enumerable.Range(0, full.H).Any(y => full.Ink.AsSpan(y * full.W + left.W,
+                    right[0].Strip.Area.Left - left.Area.Right).ContainsAnyExcept(full.Paper))) continue;
+            var seed = runs.FirstOrDefault(r => r.Second == null && r.First != first &&
+                r.First.Text.Length >= 6 && r.Strip.Paper == full.Paper &&
+                Math.Abs(r.Strip.Pen - full.Pen) <= 10 && Math.Abs(r.Strip.H - full.H) <= 4 &&
+                Math.Abs(r.Strip.Area.Left - full.Area.Left) <= 3).Strip;
+            if (seed == null) continue;
+            attempts++;
+            if (!ReadProportionalCells(new[] { full }, new[] { seed }, canvas, g, format, budget, token) ||
+                row.Text.Length <= first.Text.Length + second.Text.Length + 2 ||
+                !row.Text.StartsWith(first.Text + " ", StringComparison.Ordinal) ||
+                !row.Text.EndsWith(" " + second.Text, StringComparison.Ordinal)) continue;
+            occupied.Add(first);
+            occupied.Add(second);
+            verified.Add((first, second, row));
+        }
         if (verified.Count == 0) return;
         token.ThrowIfCancellationRequested();
         foreach (var (first, second, row) in verified)
@@ -187,9 +236,10 @@ internal static partial class OcrFontProof
     }
 
     // Native OCR may read the right side of a dialog as a separate column.
-    // Only accept unambiguous non-overlapping rows ending in paired controls.
-    private static void OrderCaptionedDialog(TextRecognitionResult result, Size size)
+    // Accept non-overlapping rows above paired controls or a framed input.
+    private static void OrderCaptionedDialog(TextRecognitionResult result, Bitmap source)
     {
+        var size = source.Size;
         var lines = result.Lines;
         if (lines.Count is < 5 or > 24) return;
         static float Center(TextLineRegion l) => l.Bounds.Top + l.Bounds.Height / 2;
@@ -213,14 +263,51 @@ internal static partial class OcrFontProof
             if (end == sorted.Length)
             {
                 var button = sorted[^1];
-                if (end - start != 2 || button.Text.Length > 20 || button.Words.Count > 3 ||
+                if (size.Height - button.Bounds.Bottom > button.Bounds.Height * 4) return;
+                if (end - start == 1)
+                {
+                    if (!HasBottomInput(source, button.Bounds)) return;
+                }
+                else if (button.Text.Length > 20 || button.Words.Count > 3 ||
                     size.Width - button.Bounds.Right > button.Bounds.Height * 6 ||
-                    size.Height - button.Bounds.Bottom > button.Bounds.Height * 4) return;
+                    end - start == 3 && (sorted[^2].Bounds.Left < size.Width / 2 ||
+                        sorted[^2].Text.Length > 20 || sorted[^2].Words.Count > 3)) return;
             }
             start = end;
         }
         lines.Clear();
         lines.AddRange(sorted);
         result.IsCaptionedDialog = true;
+    }
+
+    private static bool HasBottomInput(Bitmap source, RectangleF label)
+    {
+        if (label.Left > source.Width / 5 || label.Height is < 7 or > 40) return false;
+        int w = source.Width;
+        int top = Math.Max(0, (int)(label.Top - 2 * label.Height));
+        int bottom = Math.Min(source.Height, (int)(label.Bottom + 2 * label.Height));
+        if (top >= bottom || label.Bottom >= bottom) return false;
+        var pixels = TextRecognition.ReadPixels(source, Rectangle.FromLTRB(0, top, w, bottom));
+        int At(int x, int y) => BitConverter.ToInt32(pixels, 4 * ((y - top) * w + x));
+        int mid = (int)(label.Top + label.Height / 2);
+        int left = (int)label.Left - 3;
+        if (left < 2 || mid < top) return false;
+        int paper = At(left, mid);
+        while (left > 0 && At(left, mid) == paper) left--;
+        if (left == 0) return false;
+        int edge = At(left, mid);
+        int upper = mid, lower = mid;
+        while (upper > top && At(left, upper - 1) == edge) upper--;
+        while (lower + 1 < bottom && At(left, lower + 1) == edge) lower++;
+        if (upper >= label.Top || lower <= label.Bottom) return false;
+        for (int x = left + 1; x < w; x++)
+        {
+            if (At(x, upper) != edge || At(x, lower) != edge) return false;
+            if (x < w * .85 || x <= label.Right || At(x, mid) != edge) continue;
+            for (int y = upper; y <= lower; y++)
+                if (At(x, y) != edge) return false;
+            return true;
+        }
+        return false;
     }
 }

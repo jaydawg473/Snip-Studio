@@ -29,10 +29,12 @@ internal static partial class OcrFontProof
             using var fmt = StringFormat.GenericTypographic;
             fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
             using var canvas = new Bitmap(source.Width + 64, Cell);
-            var raster = new MonoRaster(canvas.Width);
             using var g = Graphics.FromImage(canvas);
             if (guides.Values.All(v=>v.Count==0) &&
-                TryPanelBody(result,runs,canvas,g,fmt,raster,token)) return true;
+                TryPanelBody(result,runs,canvas,g,fmt,token)) return true;
+            // A rejected mixed-panel probe must leave the ordinary editor
+            // and integral-cell probes their full original raster budget.
+            var raster = new MonoRaster(canvas.Width);
             var labels = MonoWindowLabels(result,source,runs,canvas,g,fmt,token);
             if (runs.Count < 3) return false;
             // A crop of the editor body has no separate tab or title.
@@ -153,19 +155,62 @@ internal static partial class OcrFontProof
     // editor may draw a whole string (including its indentation) at a
     // fractional baseline, with different foreground colors on each row.
     private static bool TryPanelBody(TextRecognitionResult result,List<Strip> runs,Bitmap canvas,
-        Graphics g,StringFormat fmt,MonoRaster raster,CancellationToken token)
+        Graphics g,StringFormat fmt,CancellationToken token)
     {
         if (runs.Count<4 || runs[0].Paper==runs[1].Paper) return false;
         var body=runs.Skip(1).TakeWhile(s=>s.Paper==runs[1].Paper).ToArray();
         if (body.Length<3 || body.Length<runs.Count-2 || body.Max(s=>s.W)<100) return false;
         int top=body[0].Area.Top,bottom=body[^1].Area.Bottom;
         var panels=result.Lines.Where(l=>l.Bounds.Bottom<=top || l.Bounds.Top>=bottom).ToArray();
-        if (!panels.Any(l=>l.Bounds.IntersectsWith(runs[0].Area)) ||
+        if (!panels.Any(l=>l.Text.Length>=2 && l.Bounds.IntersectsWith(runs[0].Area) &&
+                l.Bounds.Width>runs[0].H) ||
             panels.Any(l=>l.Words.Any(w=>w.Bounds.Bottom>top && w.Bounds.Top<bottom))) return false;
+        // Include both the title and status strip. Allow space before
+        // the title for a leading app icon, never for a missing suffix.
+        bool CoveredPanel(Strip panel,bool title)
+        {
+            var labels=panels.Where(l=>!string.IsNullOrWhiteSpace(l.Text) &&
+                l.Bounds.IntersectsWith(panel.Area)).ToArray();
+            if (labels.Length==0) return false;
+            int start=title ? Math.Clamp((int)labels.Min(l=>l.Bounds.Left)-panel.Area.Left,0,panel.H*2) : 0;
+            for (int x=start;x<panel.W;x++)
+            {
+                int px=x+panel.Area.Left;
+                if (labels.Any(l=>px>=l.Bounds.Left-3 && px<l.Bounds.Right+3)) continue;
+                for (int y=0;y<panel.H;y++)
+                    if (panel.Ink[y*panel.W+x]!=panel.Paper) return false;
+            }
+            return true;
+        }
+        if (!CoveredPanel(runs[0],true) ||
+            body.Length==runs.Count-2 && !CoveredPanel(runs[^1],false)) return false;
+        // Only the body is replaced. Keep coverage checks and changes to
+        // recognition clips off the native panel objects, even on failure.
+        var original=new TextRecognitionResult();
+        original.Lines.AddRange(result.Lines.Where(l=>!panels.Contains(l)));
+        original.ProtectedGraphics.AddRange(result.ProtectedGraphics);
+        bool CommitBody(List<TextLineRegion> lines)
+        {
+            if (!CoversOriginal(original,lines)) return false;
+            token.ThrowIfCancellationRequested();
+            result.Lines.Clear();
+            // Subpixel differences in native boxes on one horizontal bar
+            // must not put its rightmost label ahead of its leftmost one.
+            result.Lines.AddRange(panels.Where(l=>l.Bounds.Bottom<=top).OrderBy(l=>l.Bounds.Left));
+            result.Lines.AddRange(lines.OrderBy(l=>l.Bounds.Top));
+            result.Lines.AddRange(panels.Where(l=>l.Bounds.Top>=bottom).OrderBy(l=>l.Bounds.Left));
+            result.IsCodeLayout=false;
+            result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
+            return true;
+        }
         var first=body.MinBy(s=>s.Area.Left)!;
-        // Grayscale antialiasing uses more coverage levels than the
-        // ClearType green plane. Keep the latter on its existing path.
-        if (first.H<10 || first.Ink.Distinct().Count() is < 9 or > 17) return false;
+        var raster=new MonoRaster(canvas.Width);
+        // ClearType has fewer green levels than grayscale antialiasing.
+        int levels=first.Ink.Distinct().Count();
+        if (levels<=8)
+            return ScaledEditor(body.ToList(),fmt,raster,token,panelBody:original) is { } scaled &&
+                CommitBody(scaled);
+        if (first.H<10 || levels>17) return false;
         double center=body.Select(s=>s.H).Order().ElementAt(body.Length/2)+1;
         g.TextRenderingHint=TextRenderingHint.AntiAlias;
         foreach (int size in Enumerable.Range(13,15).OrderBy(n=>Math.Abs(n-center)).Take(5))
@@ -211,14 +256,7 @@ internal static partial class OcrFontProof
                         lines.Add(line);
                     }
                     if (lines.Count!=body.Length || !lines.Any(l=>l.Text[0]!=' ')) continue;
-                    lines.AddRange(panels);
-                    if (!CoversOriginal(result,lines)) continue;
-                    token.ThrowIfCancellationRequested();
-                    result.Lines.Clear();
-                    result.Lines.AddRange(lines.OrderBy(l=>l.Bounds.Top));
-                    result.IsCodeLayout=false;
-                    result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
-                    return true;
+                    if (CommitBody(lines)) return true;
                 }
             }
         }
@@ -354,7 +392,7 @@ internal static partial class OcrFontProof
     }
 
     private static List<TextLineRegion>? ScaledEditor(List<Strip> runs,StringFormat format,MonoRaster raster,
-        CancellationToken token, bool independentCells=false)
+        CancellationToken token, bool independentCells=false,TextRecognitionResult? panelBody=null)
     {
         var first=runs.MaxBy(s=>s.W)!;
         if (first.H<12 || first.W<100) return null;
@@ -370,8 +408,11 @@ internal static partial class OcrFontProof
         var faces=independentCells ?
             families.SelectMany(name=>sizes.Where(n=>n<=limit).Select(n=>(size:n,name))) :
             sizes.Take(5).SelectMany(n=>families.Select(name=>(size:n,name)));
-        foreach (var (size,name) in faces)
+        var candidates=faces.ToList();
+        int initialCount=candidates.Count;
+        for (int candidate=0;candidate<candidates.Count;candidate++)
         {
+            var (size,name)=candidates[candidate];
             token.ThrowIfCancellationRequested();
             using var font=new Font(name,size,GraphicsUnit.Pixel);
             if (font.Name!=name) continue;
@@ -379,6 +420,7 @@ internal static partial class OcrFontProof
             var grids=new Dictionary<(byte,byte),List<PhaseGlyph>>();
             var lines=new List<(TextLineRegion Line,float X,float Last)>();
             var edges=independentCells ? null : new List<EdgeShade>();
+            TextLineRegion? edgeLine=null;
             foreach (var s in ordered)
             {
                 var key=(s.Paper,s.Pen);
@@ -388,18 +430,33 @@ internal static partial class OcrFontProof
                     if (glyphs==null) return null;
                     grids.Add(key,glyphs);
                 }
+                int previous=edges?.Count??0;
                 if (PhaseLine(s,glyphs,nominal,token,edges) is not { } line) break;
+                if (edges!=null && edges.Count>previous) edgeLine=line.Line;
                 lines.Add(line);
             }
             if (lines.Count!=runs.Count || lines[0].Line.Text.Length<10) continue;
-            // ClearType may round a diagonal edge differently. Accept a
-            // single inconsistent shade per row only if the same letter
-            // shows the same change at the same coordinate on multiple
-            // rows AND at two distinct fractional positions. No missing or
-            // additional ink, isolated discrepancy or changed digit passes.
-            if (edges is { Count: > 0 } && (edges.Count<3 ||
+            // A single interior letter shade in a mixed panel may differ
+            // only on an entire row already read verbatim at this location.
+            // Corrections elsewhere still require exact pixels. Otherwise
+            // require the same repeated edge at distinct glyph positions.
+            bool confirmed=panelBody!=null && edges is { Count:1 } && edgeLine!=null &&
+                edgeLine.Text.Length>=10 && panelBody.Lines.Any(l=>l.Text==edgeLine.Text &&
+                    Math.Abs(l.Bounds.Left-edgeLine.Bounds.Left)<=3 &&
+                    Math.Abs(l.Bounds.Right-edgeLine.Bounds.Right)<=3 &&
+                    Math.Abs(l.Bounds.Top-edgeLine.Bounds.Top)<=3 &&
+                    Math.Abs(l.Bounds.Bottom-edgeLine.Bounds.Bottom)<=3);
+            if (!confirmed && edges is { Count: > 0 } && (edges.Count<3 ||
                 edges.Select(e=>(e.Letter,e.X,e.Y,e.Direction)).Distinct().Count()!=1 ||
-                edges.Select(e=>e.Bearing).Distinct().Count()<2)) continue;
+                edges.Select(e=>e.Bearing).Distinct().Count()<2))
+            {
+                // ClearType's cached edge rounding may vary with the last
+                // scaled font. Re-render one near match after the other
+                // faces, under the same work budget and acceptance rules.
+                if (panelBody!=null && edges.Count==1 && candidates.Count==initialCount)
+                    candidates.Add((size,name));
+                continue;
+            }
             // Each table cell has its own origin. Preserve row-major order
             // without interpreting column gaps as leading spaces.
             if (independentCells)
