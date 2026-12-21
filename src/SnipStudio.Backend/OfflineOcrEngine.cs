@@ -66,6 +66,12 @@ internal static partial class OfflineOcrEngine
                     primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-grid";
                     return primary;
                 }
+                if (OcrFontProof.TryVerifyPanel(primary, snapshot, token))
+                {
+                    token.ThrowIfCancellationRequested();
+                    primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-panel";
+                    return primary;
+                }
                 string host = Path.Combine(AppContext.BaseDirectory, "translation", "runtime", "node.exe");
                 try
                 {

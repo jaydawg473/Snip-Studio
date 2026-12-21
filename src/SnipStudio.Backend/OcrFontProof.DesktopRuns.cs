@@ -370,13 +370,13 @@ internal static partial class OcrFontProof
             {
                 foreach (var saved in known) yield return saved;
                 if (hint.Length < 3) yield break;
-                foreach (int size in Enumerable.Range(10,12).OrderBy(n => Math.Abs(n-run.H*1.16)))
-                foreach (var family in new[] { "Segoe UI", "Arial", "Consolas", "Tahoma" })
+                foreach (int size in Enumerable.Range(10,run.H >= 18 ? 18 : 12).OrderBy(n => Math.Abs(n-run.H*1.16)))
+                foreach (var family in new[] { "Segoe UI", "Arial", "Consolas", "Tahoma", "Times New Roman" })
                 foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
                 for (int mode=0; mode<3; mode++)
                 {
                     if (probes >= 1200) yield break;
-                    if (run.H < size*.55 || run.H > size*1.25 ||
+                    if (run.H < size*.55 || run.H > size*1.25 || family == "Times New Roman" && mode != 0 ||
                         (family is "Consolas" or "Tahoma") && style == FontStyle.Bold) continue;
                     var face = new DesktopFace(family,size,style,mode!=1,mode==2);
                     if (!known.Contains(face)) yield return face;
@@ -445,6 +445,16 @@ internal static partial class OcrFontProof
                 var value = Decode(run,atlas,s => Matches(s) &&
                     (!atlas.IdenticalStems || KeepsIdenticalLetters(s,hint)),
                     budget,token,face.Gdi ? Pair : null);
+                // A rectangular GDI label clips the left bearing at its
+                // origin. Only permit a one-column overhang for a confirmed
+                // initial. The full render must still match every source pixel.
+                if (value == null && !budget.Exhausted && face.Gdi && old.Length == 1 && hint.Length > 2 &&
+                    LeadingOverhang(run,atlas,hint[0]) is { } extended)
+                {
+                    value = Decode(extended,atlas,s => s[0] == hint[0] && ++renders <= 450 &&
+                        CellMatches(extended,s,font,proofCanvas,draw,face.Transparent) &&
+                        (!atlas.IdenticalStems || KeepsIdenticalLetters(s,hint)),budget,token,Pair);
+                }
                 // Adjacent single quotation marks can multiply the search
                 // paths for a double quote. Retry only its typography, with
                 // every other character fixed to the original OCR reading.
@@ -460,7 +470,9 @@ internal static partial class OcrFontProof
                 if (value == null || budget.Exhausted ||
                     suffix != null && !value.Replace('_',' ').EndsWith(" " + suffix,StringComparison.Ordinal) ||
                     aligned && !(face.Name == "Consolas" && LogTimestamp.IsMatch(value)) ||
-                    clipped && !(face.Name == "Consolas" && value.Contains('\\')) ||
+                    clipped && !(face.Name == "Consolas" && value.Contains('\\')) &&
+                        !(DrivePath(value) && DrivePath(hint) && value[..3] == hint[..3] &&
+                            old.Zip(old.Skip(1)).All(p => p.Second.Bounds.Left-p.First.Bounds.Right <= run.H)) ||
                     old.Length == 0 && (missingTime ? !IsClockCell(value) :
                         !(StorageSize.IsMatch(value) || value.TrimStart('-').All(char.IsAsciiDigit)))) continue;
                 if (Words(run,value,font,draw,fmt,face.Gdi) is not { Count: > 0 } words) continue;
@@ -500,6 +512,27 @@ internal static partial class OcrFontProof
         result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
     }
 
+    private static Strip? LeadingOverhang(Strip run, Atlas atlas, char initial)
+    {
+        var glyph = atlas.Glyphs.FirstOrDefault(g => g.Letter == initial);
+        if (glyph == null || glyph.Box.Left != -1 || glyph.Box.Width is < 6 ||
+            glyph.Box.Width >= run.W || glyph.Box.Height > run.H) return null;
+        int width = glyph.Box.Width;
+        for (int y=0;y<glyph.Box.Height;y++)
+        for (int x=1;x<width-2;x++)
+            if (glyph.Mask[y*width+x] != run.Ink[y*run.W+x-1]) return null;
+        var bytes = new byte[(run.W+1)*run.H];
+        for (int y=0;y<run.H;y++)
+        {
+            bytes[y*(run.W+1)] = y < glyph.Box.Height ? glyph.Mask[y*width] : run.Paper;
+            Array.Copy(run.Ink,y*run.W,bytes,y*(run.W+1)+1,run.W);
+        }
+        var box = run.Area;
+        box.X--;
+        box.Width++;
+        return run with { Area = box, Ink = bytes };
+    }
+
     // A small status light or checkbox can be recognized as the first
     // word. Require the actual graphic, not a particular OCR spelling.
     private static void ProtectLeadingControls(TextRecognitionResult result, Bitmap image, CancellationToken token)
@@ -515,14 +548,20 @@ internal static partial class OcrFontProof
             var box = first.Bounds;
             if (first.Text.Length is < 1 or > 2 || first.Text.Any(char.IsDigit) ||
                 !line.Text.StartsWith(first.Text + " ",StringComparison.Ordinal) ||
-                box.Width is < 7 or > 24 || box.Height is < 7 or > 24 ||
-                Math.Abs(box.Width-box.Height) > 2 || line.Words[1].Text.Length < 2 ||
-                line.Words[1].Bounds.Left-box.Right is < 3 or > 26) continue;
-            var graphic = Rectangle.FromLTRB((int)Math.Floor(box.Left),(int)Math.Floor(box.Top),
-                (int)Math.Ceiling(box.Right),(int)Math.Ceiling(box.Bottom));
+                line.Words[1].Text.Length < 2 || line.Words[1].Bounds.Left-box.Right < 3) continue;
+            Rectangle graphic;
+            if (first.Text == "!" && WarningDisc(image,box) is { } disc)
+                graphic = disc;
+            else
+            {
+                if (box.Width is < 7 or > 24 || box.Height is < 7 or > 24 ||
+                    Math.Abs(box.Width-box.Height) > 2 || line.Words[1].Bounds.Left-box.Right > 26) continue;
+                graphic = Rectangle.FromLTRB((int)Math.Floor(box.Left),(int)Math.Floor(box.Top),
+                    (int)Math.Ceiling(box.Right),(int)Math.Ceiling(box.Bottom));
+                if (!IsFlatControl(image,graphic)) continue;
+            }
             if (line.Words.Skip(1).Any(w => w.Bounds.Left < graphic.Right+2) ||
-                result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(graphic)) ||
-                !IsFlatControl(image,graphic)) continue;
+                result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(graphic))) continue;
             line.ExcludedGraphicBounds = graphic;
             if (!result.ProtectedGraphics.Contains(graphic)) result.ProtectedGraphics.Add(graphic);
             line.Words.RemoveAt(0);
@@ -531,6 +570,36 @@ internal static partial class OcrFontProof
             changed = true;
         }
         if (changed) result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
+    }
+
+    // Keep a warning icon separate from its heading only when the mark
+    // is surrounded by a solid coloured circle with a distinct exterior.
+    private static Rectangle? WarningDisc(Bitmap image, RectangleF mark)
+    {
+        if (mark.Height is < 12 or > 54 || mark.Width > mark.Height*.45f) return null;
+        int cx = (int)(mark.Left+mark.Width/2), cy = (int)(mark.Top+mark.Height/2);
+        int reach = (int)Math.Ceiling(mark.Height)+2;
+        var box = new Rectangle(cx-reach,cy-reach,reach*2+1,reach*2+1);
+        if (!new Rectangle(Point.Empty,image.Size).Contains(box)) return null;
+        var bytes = TextRecognition.ReadPixels(image,box);
+        int At(int x,int y) => BitConverter.ToInt32(bytes,4*((reach+y)*box.Width+reach+x));
+        int offset = (int)Math.Ceiling(mark.Width/2)+2;
+        int fill = At(offset,0), outside = At(reach,0);
+        var color = Color.FromArgb(fill);
+        if (color.A != 255 || fill == outside ||
+            Math.Max(color.R,Math.Max(color.G,color.B))-Math.Min(color.R,Math.Min(color.G,color.B)) < 70)
+            return null;
+        int radius = offset;
+        while (radius < reach && At(radius,0) == fill) radius++;
+        if (radius < mark.Height*.65 || radius+2 > reach) return null;
+        for (int y=-reach;y<=reach;y++)
+        for (int x=-reach;x<=reach;x++)
+        {
+            int distance = x*x+y*y;
+            if (distance > (radius+2)*(radius+2) && At(x,y) != outside) return null;
+            if (distance < (radius-2)*(radius-2) && !mark.Contains(cx+x,cy+y) && At(x,y) != fill) return null;
+        }
+        return new Rectangle(cx-radius-2,cy-radius-2,2*radius+5,2*radius+5);
     }
 
     private static bool IsFlatControl(Bitmap image, Rectangle box)

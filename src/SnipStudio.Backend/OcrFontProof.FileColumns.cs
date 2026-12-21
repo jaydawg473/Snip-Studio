@@ -31,6 +31,65 @@ internal static partial class OcrFontProof
     private static bool DrivePath(string value) => value.Length > 3 && char.IsAsciiLetter(value[0])
         && value[1] == ':' && value[2] == '\\';
 
+    // In a name-only details view, Windows may merge the final dot and
+    // extension into a single glyph. An independent read can propose a
+    // complete spelling, but it must reproduce every pixel of this name.
+    private static void ReviewFileExtensions(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        string alternate = result.RecoveryRawText;
+        if (alternate.Length is 0 or > 65536) return;
+        var sizes = result.Lines.Where(l => StorageSize.IsMatch(l.Text)).ToArray();
+        if (sizes.Length < 3) return;
+        var names = result.Lines.Where(l => l.Text.Length is >= 5 and <= 120 &&
+            sizes.Any(s => s.Bounds.Left > l.Bounds.Right + 8 &&
+                Math.Abs(s.Bounds.Top-l.Bounds.Top) < 5)).ToArray();
+        var files = names.Where(l => Regex.IsMatch(l.Text, @"\.[A-Za-z0-9]{1,10}\z")).ToArray();
+        if (files.Length < 3) return;
+        using var canvas = new Bitmap(1088,Cell);
+        using var g = Graphics.FromImage(canvas);
+        using var fmt = StringFormat.GenericTypographic;
+        int remaining = 6;
+        foreach (var line in names)
+        {
+            token.ThrowIfCancellationRequested();
+            if (remaining == 0) break;
+            if (files.Contains(line) || files.Count(f => Math.Abs(f.Bounds.Left-line.Bounds.Left) < 4) < 3 ||
+                !line.RecognitionClipBounds.IsEmpty || line.Words.Any(w => w.Footprint != null)) continue;
+            var box = Rectangle.Ceiling(RectangleF.Inflate(line.Bounds,3,3));
+            if (box.Width is < 10 or > 1024 || box.Height is < 8 or > 36 ||
+                !new Rectangle(Point.Empty,source.Size).Contains(box) ||
+                line.ExcludedGraphicBounds.IntersectsWith(box) || result.ProtectedGraphics.Any(b => b.IntersectsWith(box)) ||
+                result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(box))) continue;
+            // Preserve the stem verbatim. Reject conflicting alternative
+            // reads, and never use the extension of a neighboring row.
+            var readings = new HashSet<string>(StringComparer.Ordinal);
+            for (int trim=0; trim<=2; trim++)
+            {
+                string stem = line.Text[..(line.Text.Length-trim)];
+                if (stem.Length < 4 || !alternate.Contains(stem + ".",StringComparison.Ordinal)) continue;
+                foreach (Match m in Regex.Matches(alternate, @"(?<!\S)" + Regex.Escape(stem) +
+                    @"\.[A-Za-z0-9]{1,10}(?!\S)")) readings.Add(m.Value);
+            }
+            if (readings.Count != 1) continue;
+            var proposed = new TextLineRegion { Text = readings.Single() };
+            if (Crop(source,proposed,box) is not { } observed) continue;
+            remaining--;
+            foreach (var strip in Tones(observed,TextRenderingHint.ClearTypeGridFit))
+            {
+                using var face = FindCellFont(strip,canvas,g,token);
+                if (face == null) continue;
+                if (CellMatches(strip,line.Text,face,canvas,g) ||
+                    Words(strip,proposed.Text,face,g,fmt,gdi:true) is not { Count: > 0 } words) break;
+                line.Text = proposed.Text;
+                line.Bounds = strip.Area;
+                line.Words.Clear();
+                line.Words.AddRange(words);
+                result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
+                break;
+            }
+        }
+    }
+
     // In a details list, OCR may stop at a GUID, or omit a whole selected cell.
     // Use repeated column geometry only to locate the ink. A neighboring value
     // is never evidence for the contents of a missing cell.
@@ -38,7 +97,11 @@ internal static partial class OcrFontProof
     {
         if (result.DetectedGrid != null || source.Width > 4096) return;
         var paths = result.Lines.Where(l => DrivePath(l.Text)).ToArray();
-        if (paths.Length == 0) return;
+        if (paths.Length == 0)
+        {
+            ReviewFileExtensions(result,source,token);
+            return;
+        }
         int start = (int)paths.Select(l => l.Bounds.Left).Order().ElementAt(paths.Length / 2);
         int alignedPaths = paths.Count(l => Math.Abs(l.Bounds.Left - start) < 4);
         if (start < 3 || alignedPaths < Math.Min(3,paths.Length)) return;

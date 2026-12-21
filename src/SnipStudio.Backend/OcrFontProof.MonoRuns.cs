@@ -31,6 +31,8 @@ internal static partial class OcrFontProof
             using var canvas = new Bitmap(source.Width + 64, Cell);
             var raster = new MonoRaster(canvas.Width);
             using var g = Graphics.FromImage(canvas);
+            var labels = MonoWindowLabels(result,source,runs,canvas,g,fmt,token);
+            if (runs.Count < 3) return false;
             using var sample = new Bitmap(96, Cell);
             using var probe = Graphics.FromImage(sample);
             var hints = runs.Skip(1).OrderByDescending(r => r.W).Select(r =>
@@ -92,7 +94,7 @@ internal static partial class OcrFontProof
                     }
                     if (lines.Count != runs.Count || origins.Count < 3 ||
                         lines.Count(l => l.Text.IndexOfAny(['(', ';', '=', '[', '{', '\\', '>']) >= 0) < 2 ||
-                        !CoversOriginal(result,lines)) continue;
+                        !CoversOriginal(result,lines.Concat(labels))) continue;
 
                     // Only integral advances on a common origin prove literal
                     // indentation. A separate editor gutter is not whitespace.
@@ -105,6 +107,7 @@ internal static partial class OcrFontProof
                             if (line.ExcludedGraphicBounds.IsEmpty)
                                 line.Text = new string(' ',(origins[index++]-margin)/pitch) + line.Text;
                     }
+                    lines.AddRange(labels);
                     lines.Sort((a,b) => a.Bounds.Top.CompareTo(b.Bounds.Top));
                     token.ThrowIfCancellationRequested();
                     result.Lines.Clear();
@@ -125,6 +128,43 @@ internal static partial class OcrFontProof
             // The provider's result is retained on an unavailable font or raster.
         }
         return false;
+    }
+
+    // A tab or status bar can sit on a separate panel outside the code.
+    // Keep the native label only when the entire proportional run matches
+    // its own pixels. Its horizontal position is independent of code columns.
+    private static List<TextLineRegion> MonoWindowLabels(TextRecognitionResult result, Bitmap image,
+        List<Strip> runs, Bitmap canvas, Graphics g, StringFormat format, CancellationToken token)
+    {
+        var labels = new List<TextLineRegion>();
+        foreach (bool top in new[] { true,false })
+        {
+            if (runs.Count<3) break;
+            int index = top ? 0 : runs.Count-1;
+            var edge = runs[index];
+            var native = top ? result.Lines.MinBy(l=>l.Bounds.Top)! : result.Lines.MaxBy(l=>l.Bounds.Bottom)!;
+            bool outside = top ? native.Bounds.Bottom<=edge.Area.Top : native.Bounds.Top>=edge.Area.Bottom;
+            if (!outside && edge.Paper==runs[top ? 1 : index-1].Paper) continue;
+            if (native.Text.Length is < 2 or > 100 || !native.ExcludedGraphicBounds.IsEmpty ||
+                !native.RecognitionClipBounds.IsEmpty || native.Text.Any(char.IsControl)) continue;
+            var sample = new TextRecognitionResult();
+            sample.Lines.Add(native);
+            foreach (var run in DesktopRuns(image,sample,token,true))
+            {
+                if (!run.Row.ExcludedGraphicBounds.IsEmpty || !native.Bounds.IntersectsWith(run.Area) ||
+                    (outside ? (top ? run.Area.Bottom>edge.Area.Top : run.Area.Top<edge.Area.Bottom) :
+                        run.Area!=edge.Area)) continue;
+                run.Row.Text=native.Text;
+                using var font=FindCellFont(run,canvas,g,token);
+                if (font==null || Words(run,native.Text,font,g,format,true) is not { Count: > 0 } words) continue;
+                run.Row.Bounds=run.Area;
+                run.Row.Words.AddRange(words);
+                labels.Add(run.Row);
+                if (!outside) runs.RemoveAt(index);
+                break;
+            }
+        }
+        return labels;
     }
 
     private static TextLineRegion? MonoHeading(TextRecognitionResult result, Bitmap image, Strip top,
@@ -186,6 +226,16 @@ internal static partial class OcrFontProof
                 if (shade==bg[first] || Math.Abs(shade-bg[first])>60) continue;
                 for (int j=y; j<Math.Min(h,y+24) && bg[j]==bg[first]; j++)
                     if (pixels[j*w+x]==shade) rule[j*w+x]=true;
+            }
+            // Antialiased tips and a highlighted row can change the shade
+            // of a continuous guide. Keep such columns out of band detection
+            // only. The original pixels still participate in every proof.
+            for (int y=0; y<h; y++)
+            {
+                int first=y;
+                while (y<h && pixels[y*w+x]!=bg[y] && Math.Abs(pixels[y*w+x]-bg[y])<=40) y++;
+                if (y-first>=32)
+                    for (int j=first;j<y;j++) rule[j*w+x]=true;
             }
         }
         var rows = new List<Strip>();

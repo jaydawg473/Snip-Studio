@@ -1,0 +1,660 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "F09B50A3C3F0CB477197D9A02120AED5AF9CF222F852B8BA849C69AFB328BE63",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "Bay-04 Layout (Rev C).pdf",
+      "8/12/2026 9:41 AM",
+      "PDF Document",
+      "1,294 KB",
+      "Case_0037-05.csv",
+      "8/11/2026 4:08 PM",
+      "CSV File",
+      "37 KB",
+      "FanCurve v2.08.xlsx",
+      "8/08/2026 10:22 AM",
+      "Excel Worksheet",
+      "546 KB",
+      "Gauge kit - 6mm.pdf",
+      "8/06/2026 8:36 AM",
+      "PDF Document",
+      "3,007 KB",
+      "hold_7A.txt",
+      "8/06/2026 7:15 AM",
+      "Text Document",
+      "2 KB",
+      "Level B - West.png",
+      "8/05/2026 1:56 PM",
+      "PNG File",
+      "996 KB",
+      "QP-170_2 (copy).pdf",
+      "7/24/2026 2:07 PM",
+      "PDF Document",
+      "835 KB",
+      "Run Notes 07-16.txt",
+      "7/16/2026 3:59 PM",
+      "Text Document",
+      "16 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "Bay-04 Layout (Rev C).pdf",
+        "8/12/2026 9:41 AM",
+        "PDF Document",
+        "1,294 KB"
+      ],
+      [
+        "Case_0037-05.csv",
+        "8/11/2026 4:08 PM",
+        "CSV File",
+        "37 KB"
+      ],
+      [
+        "FanCurve v2.08.xlsx",
+        "8/08/2026 10:22 AM",
+        "Excel Worksheet",
+        "546 KB"
+      ],
+      [
+        "Gauge kit - 6mm.pdf",
+        "8/06/2026 8:36 AM",
+        "PDF Document",
+        "3,007 KB"
+      ],
+      [
+        "hold_7A.txt",
+        "8/06/2026 7:15 AM",
+        "Text Document",
+        "2 KB"
+      ],
+      [
+        "Level B - West.png",
+        "8/05/2026 1:56 PM",
+        "PNG File",
+        "996 KB"
+      ],
+      [
+        "QP-170_2 (copy).pdf",
+        "7/24/2026 2:07 PM",
+        "PDF Document",
+        "835 KB"
+      ],
+      [
+        "Run Notes 07-16.txt",
+        "7/16/2026 3:59 PM",
+        "Text Document",
+        "16 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "0C86256E0761508E69F95207A4A65877AA6ED361C2BA70876D085A34D5E47E9B",
+    "ExpectedLines": [
+      "Line",
+      "Item no.",
+      "Description",
+      "Qty",
+      "Unit price",
+      "Amount",
+      "Location",
+      "0010",
+      "LP-0318B",
+      "Hinge kit, left",
+      "8",
+      "$12.25",
+      "$98.00",
+      "W-04",
+      "0020",
+      "A42.07-T",
+      "Thermal shield",
+      "2",
+      "$1,052.00",
+      "$2,104.00",
+      "Q-13B",
+      "0030",
+      "000458",
+      "Spacer 3/8 in.",
+      "144",
+      "$0.36",
+      "$51.84",
+      "0040",
+      "MX-109-R2",
+      "Clamp, double",
+      "10",
+      "$26.50",
+      "$265.00",
+      "A-08",
+      "0050",
+      "WB75-N",
+      "Seal strip 75 mm",
+      "16",
+      "$4.05",
+      "$64.80",
+      "W-01",
+      "0060",
+      "Freight allowance",
+      "1",
+      "($25.00)",
+      "($25.00)",
+      "0070",
+      "RX8-301-P",
+      "Switch, snap action",
+      "6",
+      "$18.72",
+      "$112.32",
+      "F-05"
+    ],
+    "Table": [
+      [
+        "Line",
+        "Item no.",
+        "Description",
+        "Qty",
+        "Unit price",
+        "Amount",
+        "Location"
+      ],
+      [
+        "0010",
+        "LP-0318B",
+        "Hinge kit, left",
+        "8",
+        "$12.25",
+        "$98.00",
+        "W-04"
+      ],
+      [
+        "0020",
+        "A42.07-T",
+        "Thermal shield",
+        "2",
+        "$1,052.00",
+        "$2,104.00",
+        "Q-13B"
+      ],
+      [
+        "0030",
+        "000458",
+        "Spacer 3/8 in.",
+        "144",
+        "$0.36",
+        "$51.84",
+        ""
+      ],
+      [
+        "0040",
+        "MX-109-R2",
+        "Clamp, double",
+        "10",
+        "$26.50",
+        "$265.00",
+        "A-08"
+      ],
+      [
+        "0050",
+        "WB75-N",
+        "Seal strip 75 mm",
+        "16",
+        "$4.05",
+        "$64.80",
+        "W-01"
+      ],
+      [
+        "0060",
+        "",
+        "Freight allowance",
+        "1",
+        "($25.00)",
+        "($25.00)",
+        ""
+      ],
+      [
+        "0070",
+        "RX8-301-P",
+        "Switch, snap action",
+        "6",
+        "$18.72",
+        "$112.32",
+        "F-05"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "7454F8065AB5A04FBAE13781559C2F3AD484BE2CB722CA98BC6E2C324929115C",
+    "ExpectedLines": [
+      "Local time",
+      "Level",
+      "Component",
+      "Batch ID",
+      "Message",
+      "09:13:07.026",
+      "INFO",
+      "QueueReader",
+      "B-00871",
+      "Retrieved 24 record(s)",
+      "09:13:07.114",
+      "INFO",
+      "Parser",
+      "B-00871",
+      "Format: CSV, delimiter=\",\"",
+      "09:13:07.203",
+      "WARN",
+      "FieldCheck",
+      "B-00871",
+      "Row 15: missing field 'region'",
+      "09:13:07.287",
+      "INFO",
+      "Writer",
+      "B-00871",
+      "23 inserted, 1 skipped",
+      "09:13:08.035",
+      "INFO",
+      "Scheduler",
+      "Next poll in 30 s",
+      "09:13:38.192",
+      "ERROR",
+      "QueueReader",
+      "E104: source unavailable",
+      "09:13:39.004",
+      "WARN",
+      "Scheduler",
+      "Retry 1 of 3 (5.0s)",
+      "09:13:44.357",
+      "INFO",
+      "QueueReader",
+      "B-00872",
+      "Retrieved 8 record(s)"
+    ],
+    "Table": [
+      [
+        "Local time",
+        "Level",
+        "Component",
+        "Batch ID",
+        "Message"
+      ],
+      [
+        "09:13:07.026",
+        "INFO",
+        "QueueReader",
+        "B-00871",
+        "Retrieved 24 record(s)"
+      ],
+      [
+        "09:13:07.114",
+        "INFO",
+        "Parser",
+        "B-00871",
+        "Format: CSV, delimiter=\",\""
+      ],
+      [
+        "09:13:07.203",
+        "WARN",
+        "FieldCheck",
+        "B-00871",
+        "Row 15: missing field 'region'"
+      ],
+      [
+        "09:13:07.287",
+        "INFO",
+        "Writer",
+        "B-00871",
+        "23 inserted, 1 skipped"
+      ],
+      [
+        "09:13:08.035",
+        "INFO",
+        "Scheduler",
+        "",
+        "Next poll in 30 s"
+      ],
+      [
+        "09:13:38.192",
+        "ERROR",
+        "QueueReader",
+        "",
+        "E104: source unavailable"
+      ],
+      [
+        "09:13:39.004",
+        "WARN",
+        "Scheduler",
+        "",
+        "Retry 1 of 3 (5.0s)"
+      ],
+      [
+        "09:13:44.357",
+        "INFO",
+        "QueueReader",
+        "B-00872",
+        "Retrieved 8 record(s)"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "3D8FFCD17E946F52785A985F915BA961451BD727BEEF6DF3451FFDBF312F54B8",
+    "ExpectedLines": [
+      "Reference",
+      "Dept.",
+      "Budget",
+      "Spent",
+      "Variance",
+      "Reviewed by",
+      "RF-9027",
+      "Finishing",
+      "$6,480.00",
+      "$5,882.67",
+      "$597.33",
+      "M. Frost",
+      "RF-9082",
+      "Fabrication",
+      "$325.00",
+      "$347.49",
+      "-$22.49",
+      "T. Ward",
+      "RG-0014",
+      "Packing",
+      "$850.00",
+      "RG-0016",
+      "Assembly",
+      "$11,650.00",
+      "$10,440.00",
+      "$1,210.00",
+      "B. Miles",
+      "RH-1139",
+      "Receiving",
+      "$3,270.00",
+      "$3,270.00",
+      "$0.00",
+      "S. Grant",
+      "RH-1225",
+      "Finishing",
+      "$250.00",
+      "$219.95",
+      "$30.05"
+    ],
+    "Table": [
+      [
+        "Reference",
+        "Dept.",
+        "Budget",
+        "Spent",
+        "Variance",
+        "Reviewed by"
+      ],
+      [
+        "RF-9027",
+        "Finishing",
+        "$6,480.00",
+        "$5,882.67",
+        "$597.33",
+        "M. Frost"
+      ],
+      [
+        "RF-9082",
+        "Fabrication",
+        "$325.00",
+        "$347.49",
+        "-$22.49",
+        "T. Ward"
+      ],
+      [
+        "RG-0014",
+        "Packing",
+        "$850.00",
+        "",
+        "",
+        ""
+      ],
+      [
+        "RG-0016",
+        "Assembly",
+        "$11,650.00",
+        "$10,440.00",
+        "$1,210.00",
+        "B. Miles"
+      ],
+      [
+        "RH-1139",
+        "Receiving",
+        "$3,270.00",
+        "$3,270.00",
+        "$0.00",
+        "S. Grant"
+      ],
+      [
+        "RH-1225",
+        "Finishing",
+        "$250.00",
+        "$219.95",
+        "$30.05",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "93E9ADB010D2CB0404C1DA655BBC1566CD8FC4C26EB8874889856DEB3C8E82C8",
+    "ExpectedLines": [
+      "Priority",
+      "Ticket",
+      "Opened",
+      "Owner",
+      "Age (h)",
+      "State",
+      "High",
+      "WK-01234",
+      "11/03/26",
+      "C. Dunn",
+      "5.25",
+      "In progress",
+      "Normal",
+      "WK-01235",
+      "11/03/26",
+      "4.50",
+      "New",
+      "Low",
+      "WK-01236",
+      "11/03/26",
+      "J. Park",
+      "3.75",
+      "On hold",
+      "High",
+      "WK-01237",
+      "11/03/26",
+      "R. Clark",
+      "2.50",
+      "Assigned",
+      "Normal",
+      "WK-01238",
+      "11/03/26",
+      "C. Dunn",
+      "1.75",
+      "Closed",
+      "Normal",
+      "WK-01239",
+      "11/03/26",
+      "0.25",
+      "New"
+    ],
+    "Table": [
+      [
+        "Priority",
+        "Ticket",
+        "Opened",
+        "Owner",
+        "Age (h)",
+        "State"
+      ],
+      [
+        "High",
+        "WK-01234",
+        "11/03/26",
+        "C. Dunn",
+        "5.25",
+        "In progress"
+      ],
+      [
+        "Normal",
+        "WK-01235",
+        "11/03/26",
+        "",
+        "4.50",
+        "New"
+      ],
+      [
+        "Low",
+        "WK-01236",
+        "11/03/26",
+        "J. Park",
+        "3.75",
+        "On hold"
+      ],
+      [
+        "High",
+        "WK-01237",
+        "11/03/26",
+        "R. Clark",
+        "2.50",
+        "Assigned"
+      ],
+      [
+        "Normal",
+        "WK-01238",
+        "11/03/26",
+        "C. Dunn",
+        "1.75",
+        "Closed"
+      ],
+      [
+        "Normal",
+        "WK-01239",
+        "11/03/26",
+        "",
+        "0.25",
+        "New"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "ECAAD257C10234BD8A9EEFC2BD25A4B042F5A37C0CE0B6AA0D54801EE9AB5ACC",
+    "ExpectedLines": [
+      "Export selection",
+      "Destination folder",
+      "D:\\Transfer\\2026_Q3\\Rechecks\\Lot 731-B",
+      "File format",
+      "Comma-separated values (*.csv)",
+      "Include column headers and units",
+      "Only the 18 selected rows will be exported.",
+      "Export"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "1591506E85901AA01CE63A5E1B737B5DF5FD5B9AFB2BF661B547CE91D484E667",
+    "ExpectedLines": [
+      "normalize.ts",
+      "type Reading = { id: string; value: number };",
+      "export function valid(rows: Reading[]): string[] {",
+      "    const limit = 0.015;",
+      "    return rows",
+      "        .filter(r => Math.abs(r.value) <= limit)",
+      "        .map(r => r.id.trim().toUpperCase())",
+      "        .sort();",
+      "}",
+      "TypeScript"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "51B384A7629D9EEFF20B54C3E2F1A96E03991D038CCACBD06605E41524437F42",
+    "ExpectedLines": [
+      "PS C:\\Lab Runs\\june> .\\Compare-Samples.ps1 -Batch \"02B\" -DryRun",
+      "Reading .\\in\\set_02B.json ...",
+      "Loaded 1,280 records (UTF-8).",
+      "WARNING: Key 'Ref-009' appears twice.",
+      "Matched: 1,255 / 1,280",
+      "Skipped: 25 (1.95%)",
+      "Preview saved to C:\\Lab Runs\\june\\out\\02B-check.txt",
+      "Elapsed: 00:00:02.843",
+      "PS C:\\Lab Runs\\june>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "0AA81349EB6C8129403C96293DE06FFC5A588B31745293284B2A17D1DCD904F4",
+    "ExpectedLines": [
+      "Assembly handoff",
+      "Avery Moss, 8:42 AM",
+      "Can we move the P-38 kit to station 4?",
+      "The label says 18 x 24, but the print says 18 x 20.",
+      "8:46 AM",
+      "Use 18 x 20 for both. I checked drawing SD-0441.",
+      "Please keep the old tag for QC.",
+      "Avery Moss, 8:48 AM",
+      "Got it. Thanks for checking!",
+      "Type a message"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "68294F00C01822E870E81DE48C35EC0F94569245E6FF21C49FBB930FE3CA9568",
+    "ExpectedLines": [
+      "Sync Center",
+      "Upload interrupted",
+      "The destination did not respond within 30 seconds.",
+      "File: rack_12-07 [south].zip",
+      "Error 0x80072EE2 (timeout)",
+      "Your local copy is still available.",
+      "Try again"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "CE15AF34B597AF8DC3622E34223DD208F61A83F8A9BC0D75714BDA2D91CE0912",
+    "ExpectedLines": [
+      "Print preview",
+      "FIELD SERVICE NOTE",
+      "Report 00642-B / North wing",
+      "Inspection date: 17 September 2026",
+      "At 07:45, the inlet measured 21.6 °C (70.9 °F).",
+      "The pressure drop was 0.48 in. w.c. at full speed.",
+      "Replace the 12-inch filter before the next visit.",
+      "Page 1 of 1"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "32DC8FDABE551019FDE3F1DD16819383C198170AAC9A03665666775DFAB19FD3",
+    "ExpectedLines": [
+      "Transfer complete",
+      "3,214 of 3,214 items copied",
+      "Source: E:\\Scan Drop\\Batch #083",
+      "Target: \\\\archive-02\\Intake\\2026\\Q4",
+      "Time taken: 00:05:39",
+      "Average speed: 42.8 MB/s",
+      "Open folder"
+    ],
+    "Table": []
+  }
+]

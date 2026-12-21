@@ -1,12 +1,14 @@
 # Windows screenshot OCR regressions
 
-These 26 synthetic Windows screenshots were labeled independently before their first runs on 2026-12-21. The labels and PNG hashes are fixed. These are now development regressions. They cannot estimate the probability of success on unseen screenshots.
+These 38 synthetic Windows screenshots were labeled independently before their first runs on 2026-12-21. The labels and PNG hashes are fixed. These are now development regressions. They cannot estimate the probability of success on unseen screenshots.
 
 * B (default, 12) covers files, tasks, chat, code and dialogs.
 * C (8) adds smaller type, alternating backgrounds, selected rows, dense grids and code.
 * D (6) uses native Windows Forms controls rendered offscreen at 96 DPI with synthetic data, including a dark event list and an order grid. The console and code examples use multiline text boxes. Keep leading indentation for D.
 
-Run all three sets separately with different output folders. Set `$set` to B, C or D. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
+* E (12) includes multiple DPI settings, currency columns, logs, dialog messages, a report, and an editor with indentation. First run on 6c201e4 passed 4 of 12 complete screens.
+
+Run all four sets separately with different output folders. Set `$set` to B, C, D or E. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
 
 Use PowerShell 7 and the signed migration checks with the release OCR bundle. Choose a new output directory outside the installation.
 
@@ -18,7 +20,7 @@ New-Item -ItemType Directory -Path $output
 $report = Join-Path $output 'results/ocr-fixture-checks.json'
 $score = ./tests/OcrScreens/Compare-Screens.ps1 -Set $set -Report $report
 $score | Format-Table
-if ($score.Count -ne @{B=12;C=8;D=6}[$set] -or ($score | Where-Object { !$_.Exact -or !$_.CopyAll -or !$_.Workflow })) {
+if ($score.Count -ne @{B=12;C=8;D=6;E=12}[$set] -or ($score | Where-Object { !$_.Exact -or !$_.CopyAll -or !$_.Workflow })) {
     throw 'Screenshot acceptance incomplete'
 }
 ```

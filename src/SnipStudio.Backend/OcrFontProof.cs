@@ -40,6 +40,7 @@ internal static partial class OcrFontProof
         try
         {
             if (TryReadLightGrid(result, source, token)) return;
+            if (TryReadBandedGrid(result, source, token)) return;
             if (TryReadFlatText(result, source, token)) return;
             RecoverFileColumns(result, source, token);
             RecoverDesktopRuns(result, source, token);
@@ -332,7 +333,7 @@ internal static partial class OcrFontProof
     private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, SolidBrush brush, StringFormat fmt,
         bool gdi = false, bool transparent = false)
     {
-        const string extra = "‘’“”…–—";
+        const string extra = "‘’“”…–—°";
         int count = 94 + extra.Length;
         static char Letter(int index) => index < 94 ? (char)(index + 33) : extra[index - 94];
         using var canvas = new Bitmap(count * Cell, Cell);
@@ -417,7 +418,8 @@ internal static partial class OcrFontProof
                 // Adjacent bearings may overlap, notably QX, italic tails and periods.
                 int limit = count == 0 ? 0 : Math.Min(ink,
                     (int)(next + box.Left + (kerning == null ? atlas.Space + 2.1f : 3 * atlas.Space)));
-                for (int left = count == 0 ? 0 : Math.Max(0, end - 2); left <= limit; left++)
+                int bearing = count>0 && kerning!=null && chars[count-1]=='f' ? 3 : 2;
+                for (int left = count == 0 ? 0 : Math.Max(0, end - bearing); left <= limit; left++)
                 {
                     int right = left + box.Width;
                     if (right <= end || right > s.W) continue;
@@ -448,7 +450,8 @@ internal static partial class OcrFontProof
                     {
                         // A GDI descender such as j can extend two columns back
                         // across a separator. The whole-line proof checks both.
-                        int overlap = kerning != null && box.Width >= 4 ? 2 : box.Width > 2 ? 1 : 0;
+                        int overlap = kerning != null && glyph.Letter=='f' && box.Width>=6 ? 3 :
+                            kerning != null && box.Width >= 4 ? 2 : box.Width > 2 ? 1 : 0;
                         bool shared = left+col < end || col >= box.Width-overlap;
                         for (int j = 0; j < s.H; j++)
                         {
