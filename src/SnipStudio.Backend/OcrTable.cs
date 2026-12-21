@@ -110,6 +110,7 @@ public sealed partial class EditorSession
         if (rowCount < 2) return null;
 
         int columnCount = AssignTableColumns(cells, rowCount);
+        columnCount = AlignNumericHeadings(cells, rowCount, columnCount);
         if (columnCount is < 1 or > 32 || rowCount * columnCount > 16384) return null;
         if (columnCount == 1 && selection is null) return null;
 
@@ -117,13 +118,19 @@ public sealed partial class EditorSession
         var columnSupport = new int[columnCount];
         var rowSupport = new int[rowCount];
         for (int i = 0; i < rowCount; i++) result[i] = new string[columnCount];
+        bool driveList = cells.Where(cell => cell.Column == 0 && HasDriveRoot(cell.Text))
+            .Select(cell => cell.Row).Distinct().Take(3).Count() == 3;
         OcrTableCell? previousCell = null;
         foreach (OcrTableCell cell in cells.OrderBy(cell => cell.Row).ThenBy(cell => cell.Column).ThenBy(cell => cell.Bounds.Left))
         {
             if (previousCell != null && previousCell.Row == cell.Row && previousCell.Column == cell.Column)
             {
                 if (!global::SnipStudio.RecognizedTextRecovery.CanJoinAdjacentRuns(previousCell.Text, previousCell.Bounds, cell.Bounds))
-                    return null;
+                {
+                    if (!driveList || cell.Column != 0 || !HasDriveRoot(result[cell.Row][0]) ||
+                        !TryPathBoundary(previousCell, cell, out string separator)) return null;
+                    result[cell.Row][0] += separator;
+                }
                 result[cell.Row][cell.Column] += cell.Text;
             }
             else
@@ -143,6 +150,28 @@ public sealed partial class EditorSession
             for (int col = 0; col < columnCount; col++)
                 row[col] ??= "";
         return new OcrTableSnapshot(result);
+    }
+
+    private static bool HasDriveRoot(string text) =>
+        text.Length >= 3 && char.IsAsciiLetter(text[0]) && text[1] == ':' && text[2] == '\\';
+
+    // A long Windows path sometimes comes back as adjacent text runs, even
+    // mid-component. Require a repeated drive column and tight baseline fit.
+    private static bool TryPathBoundary(OcrTableCell left, OcrTableCell right, out string separator)
+    {
+        separator = "";
+        float gap = right.Bounds.Left - left.Bounds.Right;
+        float height = Math.Min(left.Bounds.Height, right.Bounds.Height);
+        if (gap < 0 || gap > Math.Min(StandardTableGutter, height * .55f) ||
+            Math.Abs(left.Middle - right.Middle) > height * .25f || HasDriveRoot(right.Text))
+            return false;
+        if (gap > 2)
+        {
+            if (!char.IsLetterOrDigit(left.Text[^1]) || !char.IsLetterOrDigit(right.Text[0]) ||
+                !right.Text.Contains('\\')) return false;
+            separator = " ";
+        }
+        return true;
     }
 
     /// <summary>Reads detected tables across each visible row for plain-text copy.</summary>
@@ -235,6 +264,32 @@ public sealed partial class EditorSession
             previousOnRow[cell.Row] = cell;
         }
         return columnCount;
+    }
+
+    // A short, left-aligned label and right-aligned numbers may share no
+    // horizontal ink. Merge only complementary columns with repeated evidence.
+    // A separate heading above the numbers always protects a blank column.
+    private static int AlignNumericHeadings(List<OcrTableCell> cells, int rowCount, int columnCount)
+    {
+        if (rowCount < 4 || columnCount is < 3 or > 64) return columnCount;
+        var columns = cells.GroupBy(c => c.Column).OrderBy(g => g.Key).Select(g => g.ToArray()).ToArray();
+        if (!columns.Any(group => group.Length >= 3 && group.Any(c => c.Row == 0))) return columnCount;
+        int next = 0;
+        for (int i = 0; i < columns.Length; i++)
+        {
+            var group = columns[i];
+            if (i > 0 && columns[i - 1] is [{ Row: 0 } heading] &&
+                heading.Text.Any(char.IsLetter) && group.Length >= 3 && group.Length * 2 >= rowCount - 1 &&
+                group.All(c => c.Row > 0 && c.Text.Any(char.IsAsciiDigit) &&
+                    c.Text.All(ch => char.IsAsciiDigit(ch) || ch is '.' or ',' or '%' or '-' or '+')) &&
+                group.Select(c => c.Row).Distinct().Count() == group.Length &&
+                group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) <= 3 &&
+                group.Min(c => c.Bounds.Left) - heading.Bounds.Right <= 3 * heading.Bounds.Height)
+                next--;
+            foreach (var cell in group) cell.Column = next;
+            next++;
+        }
+        return next;
     }
 
     private static bool HasSupportedNarrowGutter(OcrTableCell[] ordered, int start, int leftColumn,

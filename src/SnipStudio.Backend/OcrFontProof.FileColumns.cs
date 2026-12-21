@@ -1,0 +1,276 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Text;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace SnipStudio;
+
+internal static partial class OcrFontProof
+{
+    private const TextFormatFlags CellFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
+        TextFormatFlags.SingleLine;
+
+    private static void DrawCell(Graphics g, string value, Font font, int x, Color pen, Color paper) =>
+        TextRenderer.DrawText(g, value, font, new Point(x, Pad), pen, paper, CellFlags);
+
+    private static int CellWidth(Graphics g, string value, Font font) =>
+        TextRenderer.MeasureText(g, value, font, Size.Empty, CellFlags).Width;
+
+    private static readonly Regex StorageSize = new(@"\A\d[\d,.]*\s?(?:[KMGTPE]i?B|bytes)\z",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    private static bool DrivePath(string value) => value.Length > 3 && char.IsAsciiLetter(value[0])
+        && value[1] == ':' && value[2] == '\\';
+
+    // In a details list, OCR may stop at a GUID, or omit a whole selected cell.
+    // Use repeated column geometry only to locate the ink. A neighboring value
+    // is never evidence for the contents of a missing cell.
+    private static void RecoverFileColumns(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        if (result.DetectedGrid != null || source.Width > 4096) return;
+        var paths = result.Lines.Where(l => DrivePath(l.Text)).ToArray();
+        if (paths.Length < 3) return;
+        int start = (int)paths.Select(l => l.Bounds.Left).Order().ElementAt(paths.Length / 2);
+        if (start < 3 || paths.Count(l => Math.Abs(l.Bounds.Left - start) < 4) < 3) return;
+        var sizes = result.Lines.Where(l => l.Bounds.Left > start + 40 && l.Bounds.Height is >= 6 and <= 24
+            && l.Text.Length <= 24 && StorageSize.IsMatch(l.Text)).OrderBy(l => l.Bounds.Right).ToList();
+        var columns = new List<(int Left, int Right)>();
+        for (int i = 0; i < sizes.Count;)
+        {
+            int end = i + 1;
+            while (end < sizes.Count && sizes[end].Bounds.Right - sizes[i].Bounds.Right < 4) end++;
+            if (end - i >= 3)
+                columns.Add(((int)sizes.GetRange(i, end-i).Min(l => l.Bounds.Left),
+                    (int)Math.Ceiling(sizes[end-1].Bounds.Right)));
+            i = end;
+        }
+        if (columns.Count is 0 or > 4) return;
+        using var canvas = new Bitmap(Math.Min(2048, source.Width + 64), Cell);
+        using var g = Graphics.FromImage(canvas);
+        using var fmt = StringFormat.GenericTypographic;
+        using var face = FindColumnFont(source, sizes, canvas, g, token);
+        if (face == null) return;
+        int half = Math.Max(7, (int)(face.Size * .75));
+        int after = columns[^1].Right;
+        var dates = result.Lines.Where(l => l.Bounds.Left > after + 5 &&
+            Regex.IsMatch(l.Text, @"\A\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}")).ToArray();
+        var rows = new List<int>();
+        foreach (var line in sizes.Concat(paths).Concat(dates))
+        {
+            int center = (int)Math.Round(line.Bounds.Top + line.Bounds.Height / 2);
+            if (!rows.Any(c => Math.Abs(c - center) < half)) rows.Add(center);
+        }
+        if (rows.Count < 3 || rows.Count > 80) return;
+        var ranges = new List<(int Left, int Right)> { (start - 3, columns[0].Left - 4) };
+        foreach (var col in columns)
+            ranges.Add((col.Left - 3, Math.Min(source.Width, col.Right + 3)));
+        if (dates.Length >= 3)
+            ranges.Add(((int)dates.Min(l => l.Bounds.Left) - 3,
+                Math.Min(source.Width, (int)dates.Max(l => l.Bounds.Right) + 4)));
+
+        var atlases = new Dictionary<(byte,byte), Atlas>();
+        var widths = new Dictionary<(char,char), int>();
+        int Kerning(char a, char b)
+        {
+            if (!widths.TryGetValue((a,b), out int delta))
+            {
+                delta = CellWidth(g, string.Concat(a,b), face) - CellWidth(g, a.ToString(), face)
+                    - CellWidth(g, b.ToString(), face);
+                widths.Add((a,b), delta);
+            }
+            return delta;
+        }
+        var budget = new WorkBudget();
+        var updated = new List<TextLineRegion>();
+        var replaced = new HashSet<TextLineRegion>();
+        var units = new HashSet<RectangleF>();
+        foreach (int cy in rows)
+        for (int index = 0; index < ranges.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (budget.Exhausted) break;
+            var range = ranges[index];
+            Rectangle box = Rectangle.FromLTRB(range.Left, Math.Max(0,cy-half), range.Right,
+                Math.Min(source.Height,cy+half));
+            if (box.Width < 10 || box.Width > canvas.Width - 32 || box.Height < 8 ||
+                !new Rectangle(Point.Empty, source.Size).Contains(box)) continue;
+            bool sizeColumn = index > 0 && index <= columns.Count;
+            var line = new TextLineRegion { Text = "" };
+            var strip = Crop(source, line, box);
+            if (strip == null && sizeColumn)
+            {
+                // The widest size might have been missed. Probe farther left
+                // without reading across the previous column's right edge.
+                int boundary = index == 1 ? start + 6 : columns[index-2].Right + 2;
+                int x = Math.Max(boundary, box.Left - (int)(4 * face.Size));
+                if (x < box.Left)
+                {
+                    box = Rectangle.FromLTRB(x,box.Top,box.Right,box.Bottom);
+                    strip = Crop(source, line, box);
+                }
+            }
+            if (strip == null || strip.H > face.Size * 1.4 ||
+                updated.Any(other => other.Bounds.IntersectsWith(strip.Area))) continue;
+            var current = result.Lines.Where(l => l.Bounds.IntersectsWith(box)).ToArray();
+            if (current.Any(l => !l.Bounds.IntersectsWith(strip.Area) ||
+                !l.RecognitionClipBounds.IsEmpty && (index != 0 || current.Length < 2) ||
+                !l.ExcludedGraphicBounds.IsEmpty && !units.Contains(l.ExcludedGraphicBounds) ||
+                Math.Abs(l.Bounds.Top + l.Bounds.Height / 2 - cy) >= half ||
+                l.Bounds.Left < box.Left - 1 || l.Bounds.Right > box.Right + 1 ||
+                replaced.Contains(l) || l.Words.Any(w => w.Footprint != null))) continue;
+            var graphics = result.ProtectedGraphics.Where(p => p.IntersectsWith(box)).ToArray();
+            if (graphics.Length > 0 && !sizeColumn) continue;
+            bool Matches(string text) => CellMatches(strip, text, face, canvas, g);
+            if (current.Length == 1 && Matches(current[0].Text))
+            {
+                // The icon detector sometimes treats a ClearType unit suffix
+                // as the next cell's icon. Require a complete matching size
+                // and an exact suffix rectangle before removing that exclusion.
+                if (graphics.Length > 0 && StorageSize.IsMatch(current[0].Text) &&
+                    Words(strip, current[0].Text, face, g, fmt, gdi:true) is { Count: 2 } pair &&
+                    graphics.Contains(pair[1].Bounds) &&
+                    VerifyCellColors(source, strip, current[0].Text, face, canvas, g)) units.Add(pair[1].Bounds);
+                continue;
+            }
+            if (graphics.Length > 0) continue;
+            var key = (strip.Paper,strip.Pen);
+            if (!atlases.TryGetValue(key, out var atlas))
+            {
+                if (atlases.Count >= 6) continue;
+                using var brush = new SolidBrush(Gray(strip.Pen));
+                atlas = MakeAtlas(face, TextRenderingHint.SystemDefault, strip.Paper, brush, fmt, gdi:true);
+                atlases.Add(key, atlas);
+            }
+            string? value = Decode(strip, atlas, Matches, budget, token, Kerning);
+            if (budget.Exhausted || value == null || (index == 0 ? !DrivePath(value) : sizeColumn ?
+                !StorageSize.IsMatch(value) : !char.IsAsciiDigit(value[0]))) continue;
+            var words = Words(strip, value, face, g, fmt, gdi:true);
+            if (words == null) continue;
+            line.Text = value;
+            line.Bounds = strip.Area;
+            // The old fragment clips end inside the path. Restrict any new
+            // mask to the freshly verified run, including its ClearType fringe.
+            if (current.Any(l => !l.RecognitionClipBounds.IsEmpty))
+                line.RecognitionClipBounds = Rectangle.Intersect(box, Rectangle.Inflate(strip.Area,1,1));
+            line.Words.AddRange(words);
+            updated.Add(line);
+            replaced.UnionWith(current);
+        }
+        if (updated.Count == 0 && units.Count == 0) return;
+        token.ThrowIfCancellationRequested();
+        result.ProtectedGraphics.RemoveAll(units.Contains);
+        foreach (var l in result.Lines)
+            if (units.Contains(l.ExcludedGraphicBounds)) l.ExcludedGraphicBounds = RectangleF.Empty;
+        if (updated.Count == 0) return;
+        // Keep surrounding text in provider order. Only reorder the rows of
+        // this list and the nearby headings above the first data row.
+        float Center(TextLineRegion l) => l.Bounds.Top + l.Bounds.Height / 2;
+        int first = rows.Min(), left = start - 2 * half;
+        var headings = result.Lines.Where(l => Center(l) < first-half && Center(l) >= first-6*half &&
+            l.Bounds.Left >= left && l.Bounds.Left <= after && l.Bounds.Right >= columns[0].Left-5*half)
+            .Select(l => Center(l)).ToArray();
+        float RowKey(TextLineRegion l)
+        {
+            float y = Center(l);
+            foreach (int row in rows)
+                if (Math.Abs(y-row) < half) return row;
+            foreach (float heading in headings)
+                if (Math.Abs(y-heading) < half) return heading;
+            return y;
+        }
+        bool InList(TextLineRegion l) => l.Bounds.Left >= left && l.Bounds.Left <= ranges[^1].Right + 8*half &&
+            Center(l) >= first-6*half && Center(l) <= rows.Max()+half;
+        var ordered = new Queue<TextLineRegion>(result.Lines.Where(l => !replaced.Contains(l) && InList(l))
+            .Concat(updated).OrderBy(RowKey).ThenBy(l => l.Bounds.Left));
+        var output = new List<TextLineRegion>();
+        int last = 0;
+        foreach (var original in result.Lines)
+        {
+            if (!replaced.Contains(original) && !InList(original)) output.Add(original);
+            else
+            {
+                if (ordered.TryDequeue(out var next)) output.Add(next);
+                last = output.Count;
+            }
+        }
+        output.InsertRange(last, ordered);
+        result.Lines.Clear();
+        result.Lines.AddRange(output);
+        result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+    }
+
+    // A green-channel match alone cannot rule out a colored icon or mark.
+    // Require the original RGB raster before relaxing graphic protection.
+    private static bool VerifyCellColors(Bitmap source, Strip s, string text, Font face, Bitmap canvas, Graphics g)
+    {
+        var area = s.Area;
+        Color bg = source.GetPixel(area.Left-2,area.Top);
+        var original = TextRecognition.ReadPixels(source,area);
+        int r = bg.R, b = bg.B;
+        for (int i = 0; i < original.Length; i += 4)
+        {
+            if (Math.Abs(original[i]-bg.B) > Math.Abs(b-bg.B)) b = original[i];
+            if (Math.Abs(original[i+2]-bg.R) > Math.Abs(r-bg.R)) r = original[i+2];
+        }
+        g.Clear(bg);
+        DrawCell(g,text,face,Pad,Color.FromArgb(r,s.Pen,b),bg);
+        g.Flush();
+        int width = Math.Min(canvas.Width, area.Width+2*Pad+8);
+        var pixels = TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
+        var ink = Bounds(pixels,width,0,width,s.Paper);
+        if (ink.Size != area.Size) return false;
+        for (int y=0; y<ink.Height; y++)
+        for (int x=0; x<ink.Width; x++)
+        for (int c=0; c<3; c++)
+            if (pixels[4*((y+ink.Top)*width+x+ink.Left)+c] != original[4*(y*s.W+x)+c]) return false;
+        return true;
+    }
+
+    private static Font? FindColumnFont(Bitmap source, List<TextLineRegion> sizes, Bitmap canvas,
+        Graphics g, CancellationToken token)
+    {
+        foreach (var sample in sizes.DistinctBy(l => l.Text).Take(3))
+        {
+            var box = Rectangle.Intersect(new Rectangle(Point.Empty, source.Size),
+                Rectangle.Ceiling(RectangleF.Inflate(sample.Bounds, 3, 3)));
+            if (box.Width is < 10 or > 320 || box.Height < 8) continue;
+            if (Crop(source, sample, box) is { } seed &&
+                FindCellFont(seed, canvas, g, token) is { } face) return face;
+        }
+        return null;
+    }
+
+    private static Font? FindCellFont(Strip seed, Bitmap canvas, Graphics g, CancellationToken token)
+    {
+        foreach (int size in Enumerable.Range(10, 16).OrderBy(n => Math.Abs(n * .8 - seed.H)))
+        foreach (string family in new[] { "Segoe UI", "Tahoma", "Arial", "Calibri" })
+        {
+            token.ThrowIfCancellationRequested();
+            var face = new Font(family, size, GraphicsUnit.Pixel);
+            if (CellMatches(seed, seed.Row.Text, face, canvas, g)) return face;
+            face.Dispose();
+        }
+        return null;
+    }
+
+    private static bool CellMatches(Strip s, string value, Font face, Bitmap canvas, Graphics g)
+    {
+        g.Clear(Gray(s.Paper));
+        DrawCell(g, value, face, Pad, Gray(s.Pen), Gray(s.Paper));
+        g.Flush();
+        int width = Math.Min(canvas.Width, s.W + 2 * Pad + 8);
+        if (CellWidth(g, value, face) + Pad >= width - 1) return false;
+        byte[] pixels = TextRecognition.ReadPixels(canvas, new Rectangle(0, 0, width, Cell));
+        var ink = Bounds(pixels, width, 0, width, s.Paper);
+        if (ink.Size != s.Area.Size || ink.Right >= width-1) return false;
+        for (int y = 0; y < s.H; y++)
+        for (int x = 0; x < s.W; x++)
+            if (pixels[4*((ink.Y+y)*width+ink.X+x)+1] != s.Ink[y*s.W+x]) return false;
+        return true;
+    }
+}

@@ -13,7 +13,7 @@ namespace SnipStudio;
 // Re-read flat Windows text when its actual typeface can be recovered.
 // No dictionary or identifier pattern. A complete rendered line must
 // reproduce the original ink, including punctuation and inter-word gaps.
-internal static class OcrFontProof
+internal static partial class OcrFontProof
 {
     private sealed record Strip(TextLineRegion Row, Rectangle Area, byte[] Ink, byte Paper, byte Pen)
     {
@@ -33,6 +33,7 @@ internal static class OcrFontProof
             Math.Abs(result.TextAngle ?? 0) > 2) return;
         try
         {
+            RecoverFileColumns(result, source, token);
             var strips = new List<Strip>();
             foreach (var line in result.Lines)
             {
@@ -319,7 +320,8 @@ internal static class OcrFontProof
 
     // Draw the printable alphabet once per combination of font and colors.
     // Proportional advances are fractional but the glyphs are grid fitted.
-    private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, Brush brush, StringFormat fmt)
+    private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, SolidBrush brush, StringFormat fmt,
+        bool gdi = false)
     {
         const int count = 94;
         using var canvas = new Bitmap(count * Cell, Cell);
@@ -327,7 +329,11 @@ internal static class OcrFontProof
         g.TextRenderingHint = hint;
         g.Clear(Gray(bg));
         for (int i = 0; i < count; i++)
-            g.DrawString(((char)(i+33)).ToString(), font, brush, i*Cell + Pad, Pad, fmt);
+        {
+            string value = ((char)(i+33)).ToString();
+            if (gdi) DrawCell(g, value, font, i*Cell + Pad, brush.Color, Gray(bg));
+            else g.DrawString(value, font, brush, i*Cell + Pad, Pad, fmt);
+        }
         g.Flush();
         var p = TextRecognition.ReadPixels(canvas);
         var glyphs = new List<Glyph>();
@@ -353,12 +359,14 @@ internal static class OcrFontProof
             }
             r.Offset(-start-Pad,-Pad);
             char c = (char)(i+33);
-            glyphs.Add(new(c, r, g.MeasureString(c.ToString(), font, 4096, fmt).Width, anchor, first, mask));
+            glyphs.Add(new(c, r, Advance(c.ToString()), anchor, first, mask));
         }
-        return new(glyphs.ToArray(), g.MeasureString(" ",font,4096,fmt).Width);
+        return new(glyphs.ToArray(), Advance(" "));
+        float Advance(string value) => gdi ? CellWidth(g, value, font) : g.MeasureString(value, font, 4096, fmt).Width;
     }
 
-    private static string? Decode(Strip s, Atlas atlas, Func<string,bool> proof, WorkBudget budget, CancellationToken token)
+    private static string? Decode(Strip s, Atlas atlas, Func<string,bool> proof, WorkBudget budget, CancellationToken token,
+        Func<char,char,int>? kerning = null)
     {
         int[] top = new int[s.W];
         for (int x = 0; x < s.W; x++)
@@ -370,14 +378,14 @@ internal static class OcrFontProof
         int steps = 0, proofs = 0;
         string? found = null;
         bool ambiguous = false;
-        var chars = new char[Math.Clamp(s.Row.Text.Length * 2 + 6, 32, 128)];
+        var chars = new char[128];
         Search(0, 0, 0, 0);
         return ambiguous || steps > 1200 || proofs > 80 ? null : found;
 
         void Search(int count, int vertical, float next, int end)
         {
             token.ThrowIfCancellationRequested();
-            if (--budget.Nodes <= 0 || ambiguous || ++steps > 1200 || proofs > 80 || count+2 > chars.Length) return;
+            if (--budget.Nodes <= 0 || ambiguous || ++steps > 1200 || proofs > 80 || count >= chars.Length) return;
             if (end == s.W)
             {
                 var value = new string(chars,0,count);
@@ -396,15 +404,26 @@ internal static class OcrFontProof
                 var box = glyph.Box;
                 if (box.Height > s.H) continue;
                 // Adjacent bearings may overlap, notably QX, italic tails and periods.
-                int limit = count == 0 ? 0 : Math.Min(ink, (int)(next + box.Left + atlas.Space + 2.1f));
+                int limit = count == 0 ? 0 : Math.Min(ink,
+                    (int)(next + box.Left + (kerning == null ? atlas.Space + 2.1f : 3 * atlas.Space)));
                 for (int left = count == 0 ? 0 : Math.Max(0, end - 2); left <= limit; left++)
                 {
                     int right = left + box.Width;
                     if (right <= end || right > s.W) continue;
                     int x = left - box.Left;
                     float gap = count == 0 ? 0 : x - next;
-                    bool space = gap > atlas.Space * .5;
-                    if (Math.Abs(gap - (space ? atlas.Space : 0)) > 2.1f) continue;
+                    int spaces = gap > atlas.Space * .5 ? 1 : 0;
+                    if (kerning == null)
+                    {
+                        if (Math.Abs(gap - spaces * atlas.Space) > 2.1f) continue;
+                    }
+                    else if (count > 0)
+                    {
+                        // GDI uses integral advances. Enforce them before exploring
+                        // overlapping marks that could otherwise exhaust the search.
+                        spaces = Math.Max(0, (int)Math.Round(gap / atlas.Space));
+                        if (spaces > 3 || spaces > 0 && gap != spaces * atlas.Space) continue;
+                    }
                     int origin = count == 0 ? top[left+glyph.Anchor] - glyph.First - box.Top : vertical;
                     int y = origin + box.Top;
                     if (y < 0 || y + box.Height > s.H) continue;
@@ -413,7 +432,10 @@ internal static class OcrFontProof
                     bool ok = true;
                     for (int col = 0; ok && col < box.Width; col++)
                     {
-                        if (left+col < end || col == box.Width-1 && box.Width > 2) continue;
+                        // A GDI descender such as j can extend two columns back
+                        // across a separator. The whole-line proof checks both.
+                        int overlap = kerning != null && box.Width >= 4 ? 2 : box.Width > 2 ? 1 : 0;
+                        if (left+col < end || col >= box.Width-overlap) continue;
                         for (int j = 0; j < s.H; j++)
                         {
                             byte value = j < y || j >= y+box.Height ? s.Paper : glyph.Mask[(j-y)*box.Width+col];
@@ -421,8 +443,11 @@ internal static class OcrFontProof
                         }
                     }
                     if (!ok) continue;
+                    if (kerning != null && count > 0 && spaces == 0 &&
+                        gap != kerning(chars[count-1], glyph.Letter)) continue;
                     int n = count;
-                    if (space) chars[n++] = ' ';
+                    if (count + spaces >= chars.Length) continue;
+                    for (int k = 0; k < spaces; k++) chars[n++] = ' ';
                     chars[n++] = glyph.Letter;
                     Search(n,origin,x+glyph.Advance,right);
                     if (budget.Exhausted || ambiguous || steps > 1200 || proofs > 80) return;
@@ -431,18 +456,21 @@ internal static class OcrFontProof
         }
     }
 
-    private static List<TextWordRegion>? Words(Strip strip, string text, Font font, Graphics g, StringFormat fmt)
+    private static List<TextWordRegion>? Words(Strip strip, string text, Font font, Graphics g, StringFormat fmt,
+        bool gdi = false)
     {
         var words = new List<TextWordRegion>();
         int start = 0, left = 0;
         foreach (string value in text.Split(' '))
         {
+            if (value.Length == 0) { start++; continue; }
             int end = start + value.Length;
             int right = strip.W;
             if (end < text.Length)
             {
-                int mid = (int)Math.Round(g.MeasureString(text[..end], font,4096,fmt).Width +
-                    g.MeasureString(" ",font,4096,fmt).Width / 2);
+                int mid = gdi ? CellWidth(g, text[..end], font) + CellWidth(g, " ", font) / 2 :
+                    (int)Math.Round(g.MeasureString(text[..end], font,4096,fmt).Width +
+                        g.MeasureString(" ",font,4096,fmt).Width / 2);
                 right = Enumerable.Range(mid-4,9).Where(x => x > left && x < strip.W-1 &&
                     Enumerable.Range(0, strip.H).All(y => strip.Ink[y*strip.W+x] == strip.Paper))
                     .OrderBy(x => Math.Abs(x-mid)).FirstOrDefault();

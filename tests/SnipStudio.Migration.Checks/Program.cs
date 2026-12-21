@@ -131,6 +131,8 @@ internal static partial class Program
         await CheckTaskbarDiscardProtocolAsync();
         completedGroups.Add("Taskbar discard protocol requires a commit and rechecks each target");
         CheckRecognizedTable();
+        CheckDiskUsageTable();
+        CheckNumericHeadings();
         completedGroups.Add("OCR table geometry, exact cells, and safe clipboard formats");
         CheckDarkOcrPreparation();
         completedGroups.Add("Dark OCR preparation preserves pixel positions and leaves light, mixed, and blank frames intact");
