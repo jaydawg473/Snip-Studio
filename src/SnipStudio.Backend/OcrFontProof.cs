@@ -39,6 +39,7 @@ internal static partial class OcrFontProof
             Math.Abs(result.TextAngle ?? 0) > 2) return;
         try
         {
+            if (TryReadLightGrid(result, source, token)) return;
             RecoverFileColumns(result, source, token);
             RecoverDesktopRuns(result, source, token);
             var strips = new List<Strip>();
