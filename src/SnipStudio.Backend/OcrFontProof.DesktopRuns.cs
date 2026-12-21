@@ -343,6 +343,14 @@ internal static partial class OcrFontProof
         if (retry == null)
             foreach (var field in MissingFields(result,image,token).Take(4))
                 if (pathSlots.Add(field.Area) && !runs.Any(s=>s.Area==field.Area)) runs.Add(field);
+        // Let intact labels establish the typeface before attempting a path
+        // for which Windows returned only an interior word. Never infer a
+        // drive, filename or extension from the surrounding dialog.
+        var fragments = runs.Where(s => retry == null && result.Lines.Count(l => l.Bounds.IntersectsWith(s.Area)) == 1 &&
+            result.Lines.Any(l => l.Text.Contains('\\') &&
+            l.Bounds.Left > s.Area.Left + s.H && l.Bounds.Right < s.Area.Right - s.H &&
+            s.Area.Contains((int)l.Bounds.Left, (int)(l.Bounds.Top + l.Bounds.Height / 2))))
+            .Select(s => s.Area).ToHashSet();
         // When a right-aligned number is missing, first establish the font
         // from an occupied cell in that column. Long labels with icons can
         // otherwise consume the font probes before we reach the numbers.
@@ -381,7 +389,7 @@ internal static partial class OcrFontProof
         var timeSlots = possibleTimes.Where(box => possibleTimes.Count(other =>
             Math.Abs(box.Left-other.Left) < 3 && Math.Abs(box.Width-other.Width) < 5) >= 3).ToHashSet();
         foreach (var observed in runs.OrderBy(s => anchors.Contains(s.Area) ? 0 : gaps.Contains(s.Area) ? 1 :
-                         pathSlots.Contains(s.Area) ? 4 : timeSlots.Contains(s.Area) ? 3 : 2)
+                         pathSlots.Contains(s.Area) || fragments.Contains(s.Area) ? 4 : timeSlots.Contains(s.Area) ? 3 : 2)
                      .ThenByDescending(s => s.W))
         {
             var run = observed;
@@ -531,7 +539,14 @@ internal static partial class OcrFontProof
                     atlas = MakeAtlas(font,hintMode,run.Paper,brush,fmt,face.Gdi,face.Transparent);
                     atlases.Add(key,atlas);
                 }
-                var value = Decode(run,atlas,s => Matches(s) &&
+                string? value = null;
+                if (old.Length == 1 && hint == old[0].Text && !clipped && graphic.IsEmpty)
+                {
+                    var options = SeparatorCandidates(hint).Where(Matches).Take(2).ToArray();
+                    if (options.Length > 1) continue;
+                    if (options.Length == 1) value = options[0];
+                }
+                value ??= Decode(run,atlas,s => Matches(s) &&
                     (!atlas.IdenticalStems || KeepsIdenticalLetters(s,hint)),
                     budget,token,face.Gdi ? Pair : null);
                 // A rectangular GDI label clips the left bearing at its
@@ -558,6 +573,7 @@ internal static partial class OcrFontProof
                 }
                 if (value == null || budget.Exhausted ||
                     suffix != null && !value.Replace('_',' ').EndsWith(" " + suffix,StringComparison.Ordinal) ||
+                    fragments.Contains(run.Area) && (!DrivePath(value) || !value.Contains(hint, StringComparison.Ordinal)) ||
                     aligned && !(face.Name == "Consolas" && LogTimestamp.IsMatch(value)) ||
                     clipped && !(face.Name == "Consolas" && value.Contains('\\')) &&
                         !(DrivePath(value) && DrivePath(hint) && value[..3] == hint[..3] &&

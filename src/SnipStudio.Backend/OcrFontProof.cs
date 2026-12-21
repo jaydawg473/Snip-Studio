@@ -157,6 +157,19 @@ internal static partial class OcrFontProof
         }
     }
 
+    // Try a few separator-only alternatives before the general glyph search.
+    // Even a plausible separator must match the whole original raster. Do
+    // not change any digits, letters, decimal points or existing commas.
+    private static IEnumerable<string> SeparatorCandidates(string source)
+    {
+        if (source.Length is < 5 or > 120 || !source.Contains(". ", StringComparison.Ordinal)) yield break;
+        string comma = Regex.Replace(source, @"(?<=[A-Za-z])\. (?=[0-9])", ", ");
+        if (comma == source) yield break;
+        yield return comma;
+        string spaced = Regex.Replace(comma, @"(?<=[A-Za-z])/ ", " / ");
+        if (spaced != comma) yield return spaced;
+    }
+
     private sealed class WorkBudget
     {
         internal int Nodes = 18_000;
@@ -201,6 +214,15 @@ internal static partial class OcrFontProof
 
             // A matching original always wins, even in an alternative style.
             if (strip.Row.Text.Length != 0 && Matches(strip.Row.Text)) return null;
+            var alternatives = SeparatorCandidates(strip.Row.Text).Where(Matches).Take(2).ToArray();
+            if (alternatives.Length > 1) return null;
+            if (alternatives.Length == 1)
+            {
+                if (chosen is { } previous && previous.Value != alternatives[0]) return null;
+                if (Words(strip, alternatives[0], font, g, format) is { Count: > 0 } split)
+                    chosen = (alternatives[0], split);
+                continue;
+            }
             var key = (strip.Paper, strip.Pen, style);
             if (!alphabets.TryGetValue(key, out var atlas))
             {

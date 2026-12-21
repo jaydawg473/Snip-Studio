@@ -502,6 +502,24 @@ internal static partial class Program
                 offset == 0 ? "Aligned table columns keep provider order" : "Staggered columns keep provider order");
         }
 
+        // Mixed label/value rows and a detached footer should read across,
+        // even when the engine returned all of the right-hand text last.
+        var controls = new[] {
+            Row("Options", 24, 12), Row("A", 24, 46), Row("B", 24, 74),
+            Row("More details", 24, 106), Row("OK", 410, 178, 42),
+            Row("0007", 228, 45, 47), Row("0008", 228, 75, 47), Row("Close", 545, 178, 51)
+        };
+        source.Lines.Clear();
+        source.Lines.AddRange(controls);
+        Check(Snapshot(source).Text == "Options\r\nA\r\n0007\r\nB\r\n0008\r\nMore details\r\nOK\r\nClose",
+            "Keep paired labels, values and actions in row order without rewriting numbers");
+        controls[4] = Row("C", 24, 178);
+        controls[7] = Row("0009", 228, 178, 47);
+        source.Lines.Clear();
+        source.Lines.AddRange(controls);
+        Check(Snapshot(source).Text == "Options\r\nA\r\nB\r\nMore details\r\nC\r\n0007\r\n0008\r\n0009",
+            "Regular parallel columns with unequal lengths stay in provider order");
+
         source.Lines.Clear();
         source.Lines.AddRange([next, body, last]);
         source.TextAngle = 15;

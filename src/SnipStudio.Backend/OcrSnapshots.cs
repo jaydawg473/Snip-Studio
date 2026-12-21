@@ -166,10 +166,10 @@ public sealed class OcrSnapshot
         int[] order = Enumerable.Range(0, lines.Count).OrderBy(index => MidpointY(lines[index].Bounds)).ToArray();
         if (!HasSingleVerticalFlow(lines))
         {
-            // Only reorder recurring, fully aligned data rows. Preserve the
-            // provider's reading order for prose columns and wrapped cells.
+            // Preserve the provider's reading order for prose columns and wrapped cells.
             if (result.DetectedGrid != null ||
-                (!TryOrderDataRows(lines, order) && !IsFragmentedFlow(lines, order))) return lines;
+                (!TryOrderDataRows(lines, order) && !IsFragmentedFlow(lines, order) &&
+                 !TryOrderControlRows(lines, order))) return lines;
             return order.Select(index => lines[index]);
         }
         for (int start = 0; start < order.Length;)
@@ -182,6 +182,50 @@ public sealed class OcrSnapshot
             start = end;
         }
         return order.Select(index => lines[index]);
+    }
+
+    // A dialog or conversation can have a narrow set of controls returned
+    // after all the labels. Require mixed single and paired rows, a separate
+    // action row and a shift in the right-hand lane. Two regular columns,
+    // interleaved paragraphs and continuation lines are not sufficient.
+    private static bool TryOrderControlRows(List<NativeLine> lines, int[] order)
+    {
+        if (order.Length is < 8 or > 80) return false;
+        float height = lines.Select(line => line.Bounds.Height).Order().ElementAt(lines.Count / 2);
+        float previousBottom = 0, minSide = float.PositiveInfinity, maxSide = 0;
+        int single = 0, paired = 0;
+        for (int start = 0; start < order.Length;)
+        {
+            var anchor = lines[order[start]].Bounds;
+            int end = start + 1;
+            while (end < order.Length && SameTextRow(anchor, lines[order[end]].Bounds)) end++;
+            int count = end - start;
+            if (count > 3 || (end == order.Length && count < 2)) return false;
+            Array.Sort(order, start, count, Comparer<int>.Create((a, b) =>
+                lines[a].Bounds.Left.CompareTo(lines[b].Bounds.Left)));
+            float bottom = 0;
+            for (int i = start; i < end; i++)
+            {
+                var cell = lines[order[i]].Bounds;
+                if (start > 0 && cell.Top < previousBottom) return false;
+                if (end == order.Length &&
+                    (cell.Top - previousBottom < height || cell.Width > 12 * height)) return false;
+                if (i > start && cell.Left - lines[order[i - 1]].Bounds.Right < 2 * height)
+                    return false;
+                bottom = Math.Max(bottom, cell.Bottom);
+            }
+            previousBottom = bottom;
+            if (count == 1) single++;
+            else
+            {
+                float side = lines[order[end - 1]].Bounds.Left;
+                minSide = Math.Min(minSide, side);
+                maxSide = Math.Max(maxSide, side);
+                paired++;
+            }
+            start = end;
+        }
+        return single >= 2 && paired >= 3 && maxSide - minSide >= 3 * height;
     }
 
     private static bool IsFragmentedFlow(List<NativeLine> lines, int[] order)
