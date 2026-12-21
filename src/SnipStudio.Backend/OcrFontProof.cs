@@ -64,11 +64,114 @@ internal static partial class OcrFontProof
             OrderDialogFooter(result, source.Size);
             RecoverWindowCaption(result, source, token);
             RecoverPrintedSymbols(result,source,token);
+            RecoverVerticalBars(result,source,token);
             RecoverAlignedClocks(result,source,token);
+            OrderAttachmentHeader(result);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
         {
             // Keep the existing OCR result when the native rasterizer is unavailable.
+        }
+    }
+
+    // Native OCR can interleave the fields of a message header and read
+    // each attachment top to bottom. Require a row of filenames directly
+    // above their aligned sizes and a separate, already ordered body.
+    private static void OrderAttachmentHeader(TextRecognitionResult result)
+    {
+        var lines = result.Lines;
+        if (result.IsCodeLayout || result.IsCaptionedDialog || lines.Count is < 9 or > 100 ||
+            lines.Any(l => l.Bounds.Height < 5 || !l.RecognitionClipBounds.IsEmpty ||
+                l.Words.Any(w => w.Footprint != null))) return;
+        var sizes = lines.Where(l => StorageSize.IsMatch(l.Text)).OrderBy(l => l.Bounds.Left).ToArray();
+        if (sizes.Length is < 2 or > 6) return;
+        float bottom = sizes.Max(l => l.Bounds.Bottom);
+        var header = lines.Where(l => l.Bounds.Top < bottom).ToArray();
+        var body = lines.Skip(header.Length).ToArray();
+        if (body.Length < 2 || body[0].Bounds.Top - bottom < sizes[0].Bounds.Height ||
+            body.Zip(body.Skip(1)).Any(p => p.First.Bounds.Bottom > p.Second.Bounds.Top) ||
+            !body.Any(l => l.Bounds.Left < sizes[0].Bounds.Left && l.Bounds.Right > sizes[^1].Bounds.Left)) return;
+
+        static float Center(TextLineRegion l) => l.Bounds.Top + l.Bounds.Height / 2;
+        var rows = new List<List<TextLineRegion>>();
+        foreach (var line in header.OrderBy(Center))
+        {
+            if (rows.Count == 0 || line.Bounds.Top > rows[^1].Max(l => l.Bounds.Bottom))
+                rows.Add(new List<TextLineRegion>());
+            var row = rows[^1];
+            if (row.Any(l => Math.Abs(Center(line) - Center(l)) > .4 * Math.Min(l.Bounds.Height, line.Bounds.Height) ||
+                line.Bounds.IntersectsWith(l.Bounds))) return;
+            if (rows.Count > 1 && rows[^2].Any(l => l.Bounds.Bottom >= line.Bounds.Top)) return;
+            row.Add(line);
+        }
+        foreach (var row in rows) row.Sort((a,b) => a.Bounds.Left.CompareTo(b.Bounds.Left));
+        if (rows.Count < 4 || !rows[^1].SequenceEqual(sizes) || rows[^2].Count != sizes.Length ||
+            !rows.Take(rows.Count - 2).Any(row => row.Count > 1)) return;
+        foreach (var (name, size) in rows[^2].Zip(sizes))
+            if (!Regex.IsMatch(name.Text, @"\.[A-Za-z0-9]{1,10}\z") ||
+                Math.Abs(name.Bounds.Left - size.Bounds.Left) > 3 ||
+                size.Bounds.Top - name.Bounds.Bottom > 2 * name.Bounds.Height) return;
+        var ordered = rows.SelectMany(row => row).ToArray();
+        if (ordered.SequenceEqual(header)) return;
+        for (int i = 0; i < ordered.Length; i++) lines[i] = ordered[i];
+        result.Text = string.Join(Environment.NewLine, lines.Select(l => l.Text));
+    }
+
+    // A standalone letter can be a real word. Only replace it when the
+    // complete line, including the stroke below the baseline, renders
+    // exactly with a bar and no competing stem reproduces the ink.
+    private static void RecoverVerticalBars(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        if (result.IsCodeLayout) return;
+        int remaining = 8;
+        foreach (var line in result.Lines)
+        {
+            if (line.Words.Count < 3 || line.Text.Length > 120 || line.Bounds.Width > 1200 ||
+                !line.ExcludedGraphicBounds.IsEmpty || !line.RecognitionClipBounds.IsEmpty ||
+                line.Words.Any(w => w.Footprint != null)) continue;
+            var stems = line.Words.Skip(1).SkipLast(1).Where(w => w.Text is "I" or "l" or "1").ToArray();
+            if (stems.Length != 1 || line.Text != string.Join(" ", line.Words.Select(w => w.Text))) continue;
+            var stem = stems[0];
+            var box = Rectangle.Intersect(new Rectangle(Point.Empty, source.Size),
+                Rectangle.Ceiling(RectangleF.Inflate(line.Bounds, 4, 4)));
+            if (box.Width < 8 || box.Height is < 10 or > 40 ||
+                result.ProtectedGraphics.Any(b => b.IntersectsWith(box)) ||
+                Crop(source, line, box) is not { } strip || strip.H is < 10 or > 30 ||
+                Math.Abs(stem.Bounds.Top - strip.Area.Top) > 1 || Math.Abs(stem.Bounds.Bottom - strip.Area.Bottom) > 1 ||
+                result.Lines.Any(other => other != line && other.Bounds.IntersectsWith(strip.Area))) continue;
+            if (remaining-- == 0) break;
+            using var canvas = new Bitmap(strip.W + 64, Cell + 16);
+            using var g = Graphics.FromImage(canvas);
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            string Variant(string symbol) => string.Join(" ", line.Words.Select(w => w == stem ? symbol : w.Text));
+            bool Matches(string text)
+            {
+                foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
+                {
+                    token.ThrowIfCancellationRequested();
+                    using var font = new Font("Segoe UI", strip.H, style, GraphicsUnit.Pixel);
+                    foreach (var tone in Tones(strip, g.TextRenderingHint))
+                    {
+                        using var brush = new SolidBrush(Gray(tone.Pen));
+                        g.Clear(Gray(strip.Paper));
+                        g.DrawString(text, font, brush, Pad, Pad);
+                        g.Flush();
+                        var pixels = TextRecognition.ReadPixels(canvas);
+                        var ink = Bounds(pixels, canvas.Width, 0, canvas.Width, strip.Paper);
+                        if (ink.Size != strip.Area.Size || ink.Right >= canvas.Width - 1 || ink.Bottom >= canvas.Height - 1) continue;
+                        int i = 0;
+                        while (i < strip.Ink.Length && strip.Ink[i] ==
+                            pixels[4 * ((ink.Top + i / strip.W) * canvas.Width + ink.Left + i % strip.W) + 1]) i++;
+                        if (i == strip.Ink.Length) return true;
+                    }
+                }
+                return false;
+            }
+            string candidate = Variant("|");
+            if (!Matches(candidate) || Matches(Variant("I")) || Matches(Variant("l")) || Matches(Variant("1"))) continue;
+            stem.Text = "|";
+            line.Text = candidate;
+            result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
         }
     }
 

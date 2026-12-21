@@ -119,9 +119,10 @@ internal static partial class OcrFontProof
         return icon.IsEmpty ? null : new CaptionControls(h, icon, min, max, close);
     }
 
-    private static bool DrawnCross(Rectangle cross, Func<int, int, int> Pixel, int paper)
+    private static bool DrawnCross(Rectangle cross, Func<int, int, int> Pixel, int paper,
+        double? strokeTolerance = null)
     {
-        double tolerance = cross.Width >= 20 ? 1.1 : .8;
+        double tolerance = strokeTolerance ?? (cross.Width >= 20 ? 1.1 : .8);
         for (int y = 0; y < cross.Height; y++)
         {
             double diagonal = y * (cross.Width - 1.0) / (cross.Height - 1);
@@ -147,6 +148,7 @@ internal static partial class OcrFontProof
         int w = source.Width;
         if (result.DetectedGrid != null || result.Lines.Count < 3 || result.ProtectedGraphics.Count > 510 ||
             w is < 160 or > 8192 || source.Height < 80 || Math.Abs(result.TextAngle ?? 0) > 1) return;
+        RecoverEllipsisLabels(result, source, token);
         OcrChatGraphics.ProtectAvatars(result, source, token);
         bool hasCross = result.Lines.Any(l => l.Text is "X" or "x" or "×" or "><" &&
             l.Bounds.Top < 48 && l.Bounds.Right > w - 80);
@@ -196,6 +198,7 @@ internal static partial class OcrFontProof
             return;
         }
         if (!hasCross && (result.IsCodeLayout || result.Lines.Count is < 5 or > 24)) return;
+        if (TryFramedDialog(result, source, pixels, token)) return;
         int Pixel(int x, int y) => BitConverter.ToInt32(pixels, (y * w + x) * 4);
         int paper = Pixel(0, 0);
         int h = 1;

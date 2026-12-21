@@ -18,6 +18,7 @@ internal static partial class OcrFontProof
     {
         int w=image.Width, h=image.Height;
         if (w<220 || h<120 || result.Lines.Count<5) return false;
+        if (TryInsetLog(result,image,token)) return true;
         var pixels=WinUI.Backend.OcrMonospace.Green(image);
         byte At(int x,int y) => pixels[y*w+x];
         int top=0, bottom=h;
@@ -28,7 +29,7 @@ internal static partial class OcrFontProof
             if (y>=h-Math.Min(64,h/6) && h-y>=16) bottom=y;
         }
         if (top==0 || bottom-top<80) return false;
-        var headers=result.Lines.Where(l=>l.Bounds.Bottom<=top).OrderBy(l=>l.Bounds.Top)
+        var headers=result.Lines.Where(l=>l.Bounds.Bottom<=top).OrderBy(l=>(int)(l.Bounds.Top/8))
             .ThenBy(l=>l.Bounds.Left).ToArray();
         var footers=result.Lines.Where(l=>l.Bounds.Top>=bottom).OrderBy(l=>l.Bounds.Left).ToArray();
         if (headers.Length is <1 or >6 || footers.Length>8 || bottom<h && footers.Length==0 ||
@@ -37,6 +38,10 @@ internal static partial class OcrFontProof
         int gutter=0;
         while (gutter<w && At(gutter,top)!=At(w-1,top)) gutter++;
         if (gutter>Math.Min(96,w/5) || gutter is >0 and <12) return false;
+        var marginNumbers=new List<TextLineRegion>();
+        if (gutter==0 && bottom<h)
+            gutter=ReadNumberedMargin(image,result,top,bottom,marginNumbers,token);
+        bool scaledMargin=marginNumbers.Count>0 || gutter>0 && At(0,top)!=At(1,top);
         int start=-1, end=-1, left=w, right=0;
         bool hasGutterInk=false;
         var runs=new List<Strip>();
@@ -47,10 +52,19 @@ internal static partial class OcrFontProof
             if (y<bottom)
             {
                 byte paper=At(w-1,y);
+                if (scaledMargin && (At(gutter,y)!=paper || At(w-1,y)!=At(w-1,y-1) && y>top))
+                {
+                    // The antialiased edge of a selection or footer may
+                    // contain several background shades, but no text ink.
+                    bool edge=true;
+                    for (int x=gutter;x<w;x++)
+                        if (Math.Abs(At(x,y)-paper)>36) { edge=false; break; }
+                    if (edge) continue;
+                }
                 if (At(gutter,y)!=paper) return false;
-                if (gutter>0 && At(0,y)!=At(0,top) &&
+                if (!scaledMargin && gutter>0 && At(0,y)!=At(0,top) &&
                     (y<bottom-2 || At(0,y)!=paper)) return false;
-                for (int x=0;x<gutter;x++)
+                for (int x=0;!scaledMargin && x<gutter;x++)
                     if (At(x,y)!=At(0,y)) hasGutterInk=true;
                 for (int x=gutter;x<w;x++)
                 {
@@ -66,6 +80,10 @@ internal static partial class OcrFontProof
             var area=Rectangle.FromLTRB(left,start,right,end+1);
             if (Crop(image,new TextLineRegion(),Rectangle.Inflate(area,1,1)) is not { } strip ||
                 strip.Area!=area || strip.Paper!=At(w-1,start)) return false;
+            // ClearType can round the full-coverage shade one unit past
+            // the foreground. Only accept this probe via exact glyph proof.
+            if (scaledMargin && strip.Ink.Contains((byte)(strip.Pen+Math.Sign(strip.Paper-strip.Pen))))
+                strip=Tones(strip,TextRenderingHint.ClearTypeGridFit).Last();
             runs.Add(strip);
             start=-1;
             left=w;
@@ -149,6 +167,18 @@ internal static partial class OcrFontProof
             if (numbers.Count>0) merged.Add(numbers[i]);
             merged.Add(ordered[i]);
         }
+        if (marginNumbers.Count>0)
+        {
+            merged.AddRange(marginNumbers);
+            merged.Sort((a,b)=>(a.Bounds.Top+a.Bounds.Height/2).CompareTo(b.Bounds.Top+b.Bounds.Height/2));
+            foreach (var line in ordered)
+            {
+                int position=merged.IndexOf(line);
+                if (position+1<merged.Count && merged[position+1].Bounds.Left<gutter &&
+                    merged[position+1].Bounds.Top<line.Bounds.Bottom)
+                    (merged[position],merged[position+1])=(merged[position+1],line);
+            }
+        }
         var native=new TextRecognitionResult();
         native.Lines.AddRange(result.Lines.Where(l=>l.Bounds.Top>=top && l.Bounds.Bottom<=bottom));
         native.ProtectedGraphics.AddRange(result.ProtectedGraphics);
@@ -163,6 +193,47 @@ internal static partial class OcrFontProof
             prompt.Bounds=RectangleF.Union(ink,cursor);
         }
         if (!CoversOriginal(native,merged)) return false;
+        var icons=new List<RectangleF>();
+        if (scaledMargin)
+        {
+            SeparateTabControls(headers,image,result,icons);
+            SeparateTabControls(footers,image,result,icons);
+        }
+        // A breadcrumb can be entirely absent from the first native read.
+        // Do not bypass recovery until any separate strip below the tabs
+        // has been checked, including the drive, separators and suffix.
+        int lastTab=(int)Math.Ceiling(headers.Max(l=>l.Bounds.Bottom));
+        if (top-lastTab>=18)
+        {
+            int edge=top-1;
+            while (edge>lastTab && At(w-2,edge)!=At(w-2,top)) edge--;
+            int begin=edge;
+            while (begin>lastTab && At(w-2,begin-1)==At(w-2,edge)) begin--;
+            if (edge-begin>=12 && Crop(image,new TextLineRegion(),
+                    Rectangle.FromLTRB(2,begin+1,w-2,edge)) is { } path && path.W>=path.H*4)
+            {
+                var samples=new List<Strip>();
+                foreach (var tab in headers)
+                {
+                    var box=Rectangle.Inflate(Rectangle.Ceiling(tab.Bounds),3,3);
+                    if (box.Left<0 || box.Top<0 || box.Right>w || box.Bottom>begin ||
+                        !tab.Text.Contains('.') || Crop(image,tab,box) is not { } sample) continue;
+                    samples.Add(sample);
+                }
+                if (samples.Count==0 || Identify(samples,fmt,token) is not { } face) return false;
+                // Supply a spelling hint for ambiguous stems, but accept only
+                // a unique raster match for the entire file path.
+                path.Row.Text=samples[0].Row.Text;
+                if (ReadStrip(path,face,fmt,new(),new(),token) is not { } decoded ||
+                    !DrivePath(decoded.Value) || !samples.Any(sample=>
+                        decoded.Value.EndsWith("\\"+sample.Row.Text,StringComparison.Ordinal))) return false;
+                var label=new TextLineRegion { Text=decoded.Value,Bounds=path.Area };
+                if (PanelWords(path with { Row=label },canvas,g,fmt,token) is not { Count:>0 } words)
+                    return false;
+                label.Words.AddRange(words);
+                headers=[..headers,label];
+            }
+        }
         prompt.Bounds=ink;
         if (!cursor.IsEmpty && !prompt.RecognitionClipBounds.IsEmpty)
             prompt.RecognitionClipBounds=Rectangle.Ceiling(ink);
@@ -175,7 +246,7 @@ internal static partial class OcrFontProof
             foreach (var label in footers)
             {
                 var box=Rectangle.Inflate(Rectangle.Ceiling(label.Bounds),4,4);
-                if (label.Text.Length is <1 or >100 || !label.ExcludedGraphicBounds.IsEmpty ||
+                if (label.Text.Length is <1 or >100 || label.ExcludedGraphicBounds.IntersectsWith(box) ||
                     !label.RecognitionClipBounds.IsEmpty || box.Top<bottom || box.Left<0 ||
                     box.Bottom>h || box.Right>w || result.ProtectedGraphics.Any(p=>p.IntersectsWith(box)) ||
                     footers.Any(l=>l!=label && l.Bounds.IntersectsWith(box))) continue;
@@ -188,15 +259,19 @@ internal static partial class OcrFontProof
                 foreach (var strip in strips)
                 {
                     if (ReadStrip(strip,face,fmt,cache,budget,token) is not { } decoded) continue;
-                    var label=new TextLineRegion { Text=decoded.Value, Bounds=strip.Area };
+                    var label=new TextLineRegion { Text=decoded.Value, Bounds=strip.Area,
+                        ExcludedGraphicBounds=strip.Row.ExcludedGraphicBounds };
                     if (PanelWords(strip with { Row=label },canvas,g,fmt,token) is not { Count:>0 } words)
                         continue;
                     label.Words.AddRange(words);
                     footers[Array.IndexOf(footers,strip.Row)]=label;
                 }
+                if (scaledMargin && ReadTrailingLabel(image,footers[^1],bottom,face,fmt,canvas,g,token)
+                    is { } extra) footers=[..footers,extra];
             }
         }
         token.ThrowIfCancellationRequested();
+        result.ProtectedGraphics.AddRange(icons);
         if (!cursor.IsEmpty && !result.ProtectedGraphics.Contains(cursor))
             result.ProtectedGraphics.Add(cursor);
         result.Lines.Clear();
@@ -206,6 +281,147 @@ internal static partial class OcrFontProof
         result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
         result.IsCodeLayout=false;
         return true;
+    }
+
+    private static int ReadNumberedMargin(Bitmap image,TextRecognitionResult result,int top,int bottom,
+        List<TextLineRegion> output,CancellationToken token)
+    {
+        var labels=result.Lines.Where(l=>l.Bounds.Top>=top && l.Bounds.Bottom<=bottom &&
+            l.Bounds.Right<=Math.Min(88,image.Width/6) && l.Text.Length is >0 and <=6 &&
+            l.Text.All(char.IsAsciiDigit)).OrderBy(l=>l.Bounds.Top).ToArray();
+        if (labels.Length<5) return 0;
+        int first=int.Parse(labels[0].Text,CultureInfo.InvariantCulture);
+        int last=int.Parse(labels[^1].Text,CultureInfo.InvariantCulture);
+        if (last-first is <4 or >59 || last-first+1>labels.Length*1.5) return 0;
+        float Center(TextLineRegion l)=>l.Bounds.Top+l.Bounds.Height/2;
+        float pitch=(Center(labels[^1])-Center(labels[0]))/(last-first);
+        if (pitch is <12 or >58 || labels.Any(l=>Math.Abs(l.Bounds.Right-labels[0].Bounds.Right)>3 ||
+            Math.Abs(Center(l)-Center(labels[0])-pitch*(int.Parse(l.Text,CultureInfo.InvariantCulture)-first))>2))
+            return 0;
+        int left=Math.Max(5,(int)labels.Min(l=>l.Bounds.Left)-8),right=(int)labels.Max(l=>l.Bounds.Right)+7;
+        var digits=new List<Strip>();
+        for(int n=first;n<=last;n++)
+        {
+            int cy=(int)Math.Round(Center(labels[0])+pitch*(n-first));
+            int d=(int)(pitch*.35);
+            var box=Rectangle.FromLTRB(left,Math.Max(top,cy-d),right,Math.Min(bottom,cy+d));
+            if (Crop(image,new TextLineRegion(),box) is not { } strip) return 0;
+            digits.Add(strip);
+        }
+        using var fmt=StringFormat.GenericTypographic;
+        using var canvas=new Bitmap(96,Cell);
+        using var g=Graphics.FromImage(canvas);
+        var raster=new MonoRaster(96);
+        foreach(int size in Enumerable.Range(10,14).OrderBy(n=>Math.Abs(n-digits[0].H*1.5)).Take(5))
+        foreach(string family in new[]{"Consolas","Cascadia Mono"})
+        {
+            using var font=new Font(family,size,GraphicsUnit.Pixel);
+            var cache=new Dictionary<(byte,byte),List<PhaseGlyph>>();
+            var rows=new List<TextLineRegion>();
+            float advance=g.MeasureString("M",font,4096,fmt).Width;
+            foreach(var strip in digits)
+            {
+                var key=(strip.Paper,strip.Pen);
+                if (!cache.TryGetValue(key,out var glyphs))
+                {
+                    glyphs=PhaseAlphabet(strip,font,fmt,raster,token);
+                    if (glyphs==null) return 0;
+                    cache.Add(key,glyphs);
+                }
+                if (PhaseLine(strip,glyphs,advance,token) is not { } line ||
+                    line.Line.Text!=(first+rows.Count).ToString(CultureInfo.InvariantCulture)) break;
+                rows.Add(line.Line);
+            }
+            if (rows.Count!=digits.Count) continue;
+            output.AddRange(rows);
+            return right;
+        }
+        return 0;
+    }
+
+    private static void SeparateTabControls(TextLineRegion[] labels,Bitmap image,TextRecognitionResult result,
+        List<RectangleF> icons)
+    {
+        for(int i=0;i<labels.Length;i++)
+        {
+            var old=labels[i];
+            if (old.Words.Count<2 || old.Words[0].Text.Length!=1) continue;
+            var icon=old.Words[0].Bounds;
+            float gap=old.Words[1].Bounds.Left-icon.Right;
+            if (gap<icon.Height*.5 || icon.Width<icon.Height*.6) continue;
+            bool marked=result.ProtectedGraphics.Any(p=>p.IntersectsWith(icon));
+            bool close=old.Words[0].Text.Equals("x",StringComparison.OrdinalIgnoreCase) &&
+                gap>=icon.Height*2 && Math.Abs(icon.Width-icon.Height)<3;
+            if (!marked && !close)
+            {
+                // A checkmark has a short descending arm and a longer
+                // rising arm. Keep letters with a full-height left stem.
+                if (i!=0 || icon.Left>icon.Height*2 || !IsStatusTick(image,icon)) continue;
+            }
+            var words=old.Words.Skip(1).ToArray();
+            var line=new TextLineRegion { Bounds=words.Select(w=>w.Bounds).Aggregate(RectangleF.Union),
+                Text=string.Join(" ",words.Select(w=>w.Text)),ExcludedGraphicBounds=icon };
+            line.Words.AddRange(words);
+            labels[i]=line;
+            if (!result.ProtectedGraphics.Contains(icon)) icons.Add(icon);
+        }
+    }
+
+    private static bool IsStatusTick(Bitmap image,RectangleF bounds)
+    {
+        if (bounds.Width<8 || bounds.Width>36 || bounds.Width<bounds.Height ||
+            bounds.Left<2 || bounds.Top<0 || bounds.Right>=image.Width || bounds.Bottom>=image.Height)
+            return false;
+        var paper=image.GetPixel((int)bounds.Left-2,(int)bounds.Top);
+        bool left=false,basePoint=false,right=false;
+        int strokes=0;
+        for (int y=(int)bounds.Top;y<bounds.Bottom;y++)
+        for (int x=(int)bounds.Left;x<bounds.Right;x++)
+        {
+            var c=image.GetPixel(x,y);
+            if (Math.Abs(c.R-paper.R)+Math.Abs(c.G-paper.G)+Math.Abs(c.B-paper.B)<125) continue;
+            float u=(x-bounds.Left)/bounds.Width,v=(y-bounds.Top)/bounds.Height;
+            if (u<.23 && v<.24 || u>.78 && v>.7) return false;
+            left|=u<.2 && v is >.25f and <.65f;
+            basePoint|=u is >.2f and <.58f && v>.72;
+            right|=u>.75 && v<.24;
+            strokes++;
+        }
+        return left && basePoint && right && strokes>=8;
+    }
+
+    private static TextLineRegion? ReadTrailingLabel(Bitmap image,TextLineRegion last,int bottom,Face face,
+        StringFormat fmt,Bitmap canvas,Graphics g,CancellationToken token)
+    {
+        int start=(int)last.Bounds.Right+6;
+        if (start>=image.Width-8 || bottom+6>=image.Height) return null;
+        var box=Rectangle.FromLTRB(start,bottom+3,image.Width-3,image.Height-2);
+        if (Crop(image,new TextLineRegion(),box) is not { } run || run.W>run.H*6 ||
+            Math.Abs(run.Area.Top-last.Bounds.Top)>5) return null;
+        using var font=new Font(face.Family,face.Size,GraphicsUnit.Pixel);
+        using var brush=new SolidBrush(Gray(run.Pen));
+        var atlas=MakeAtlas(font,face.Hint,run.Paper,brush,fmt);
+        if(atlas.IdenticalStems) return null;
+        bool Match(string value)
+        {
+            g.Clear(Gray(run.Paper));
+            g.TextRenderingHint=face.Hint;
+            g.DrawString(value,font,brush,Pad,Pad,fmt);
+            g.Flush();
+            byte[] data=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,run.W+32,Cell));
+            var area=Bounds(data,run.W+32,0,run.W+32,run.Paper);
+            if (area.Size!=run.Area.Size) return false;
+            for(int y=0;y<run.H;y++)
+            for(int x=0;x<run.W;x++)
+                if(data[((area.Top+y)*(run.W+32)+area.Left+x)*4+1]!=run.Ink[y*run.W+x]) return false;
+            return true;
+        }
+        if (Decode(run,atlas,Match,new WorkBudget(),token) is not { Length:>=2 } text ||
+            !text.Any(char.IsAsciiLetter) || Words(run,text,font,g,fmt) is not { Count:>0 } words)
+            return null;
+        var label=new TextLineRegion { Text=text,Bounds=run.Area };
+        label.Words.AddRange(words);
+        return label;
     }
 
     private static Rectangle SeparatePromptCursor(List<Strip> runs,Bitmap image)

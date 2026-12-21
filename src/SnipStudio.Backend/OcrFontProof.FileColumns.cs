@@ -297,6 +297,7 @@ internal static partial class OcrFontProof
         var files = names.Where(l => Regex.IsMatch(l.Text, @"\.[A-Za-z0-9]{1,10}\z")).ToArray();
         if (files.Length < 3) return;
         ProtectFileIcons(result, source, files, token);
+        RecoverMediaColumns(result,source,sizes,files,token);
         RecoverFileDetails(result, source, sizes, files, token);
         if (alternate.Length is 0 or > 65536) return;
         using var canvas = new Bitmap(1088,Cell);
@@ -586,7 +587,8 @@ internal static partial class OcrFontProof
 
     // A green-channel match alone cannot rule out a colored icon or mark.
     // Require the original RGB raster before relaxing graphic protection.
-    private static bool VerifyCellColors(Bitmap source, Strip s, string text, Font face, Bitmap canvas, Graphics g)
+    private static bool VerifyCellColors(Bitmap source, Strip s, string text, Font face, Bitmap canvas, Graphics g,
+        StringFormat? format = null)
     {
         var area = s.Area;
         Color bg = source.GetPixel(area.Left-2,area.Top);
@@ -598,7 +600,13 @@ internal static partial class OcrFontProof
             if (Math.Abs(original[i+2]-bg.R) > Math.Abs(r-bg.R)) r = original[i+2];
         }
         g.Clear(bg);
-        DrawCell(g,text,face,Pad,Color.FromArgb(r,s.Pen,b),bg);
+        var color = Color.FromArgb(r,s.Pen,b);
+        if (format == null) DrawCell(g,text,face,Pad,color,bg);
+        else
+        {
+            using var brush = new SolidBrush(color);
+            g.DrawString(text,face,brush,Pad,Pad,format);
+        }
         g.Flush();
         int width = Math.Min(canvas.Width, area.Width+2*Pad+8);
         var pixels = TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));

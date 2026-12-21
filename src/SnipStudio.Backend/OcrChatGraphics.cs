@@ -41,6 +41,7 @@ internal static class OcrChatGraphics
     internal static void ProtectAvatars(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         if (result.IsCodeLayout || result.Lines.Count is < 4 or > 256) return;
+        OcrFontProof.RecoverChatThread(result, source, token);
         var marks = result.Lines.Where(l =>
             l.Text is "O" or "o" or "0" or "●" && l.Words.Count == 1 &&
             l.Bounds.Width is >= 16 and <= 84 && Math.Abs(l.Bounds.Width - l.Bounds.Height) <= 3 &&

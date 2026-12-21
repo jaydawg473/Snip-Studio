@@ -207,6 +207,7 @@ internal static partial class OcrFontProof
         budget.CancelAfter(TimeSpan.FromMilliseconds(750));
         try
         {
+            await ReviewDialogPathsAsync(result,image,budget.Token).ConfigureAwait(false);
             await ReviewSuffixesAsync(result,image,budget.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && budget.IsCancellationRequested)

@@ -229,6 +229,8 @@ internal static partial class OcrFontProof
             var dot=Rectangle.FromLTRB(first,top,last,bottom);
             return result.Lines.Any(l=>l.Bounds.IntersectsWith(dot)) ? Rectangle.Empty : dot;
         }
+        var ornaments=new GridOrnaments(pixels,width);
+        var badges=new Dictionary<int,List<Rectangle>>();
         for(int row=0;row<bands.Count;row++)
         for(int col=0;col<edges.Count-1;col++)
         {
@@ -239,7 +241,17 @@ internal static partial class OcrFontProof
             while(right>left && Shade(right-1,b.Top+1)!=b.Color) right--;
             if(left>edges[col]+4 || right<edges[col+1]-3) return false;
             var box=Rectangle.FromLTRB(left,b.Top+1,right,b.Bottom-1);
-            if(!borderless && row>0 && col==0 && box.Width>64)
+            if(!borderless) box=ornaments.Trim(box,row);
+            var badge=!borderless && row>0 && bands.Count>=5 ?
+                LeadingGridBadge(pixels,width,box,result) : Rectangle.Empty;
+            if(!badge.IsEmpty)
+            {
+                if(!badges.TryGetValue(col,out var column)) badges.Add(col,column=new List<Rectangle>());
+                if(column.Count>0 && (column[0].Left!=badge.Left || column[0].Size!=badge.Size)) return false;
+                column.Add(badge);
+                box=Rectangle.FromLTRB(badge.Right+1,box.Top,box.Right,box.Bottom);
+            }
+            else if(!borderless && row>0 && col==0 && box.Width>64)
             {
                 // In Windows details lists, verify the icon and its entire
                 // margin before separating the first text cell.
@@ -276,10 +288,11 @@ internal static partial class OcrFontProof
             var existing=result.Lines.Where(l=>box.IntersectsWith(Rectangle.Round(l.Bounds)))
                 .OrderBy(l=>l.Bounds.Left).Select(l=>l.Text);
             var line=new TextLineRegion { Text=string.Join(" ",existing),RecognitionClipBounds=box };
+            if(!badge.IsEmpty) line.ExcludedGraphicBounds=badge;
             if(Crop(source,line,box) is { } strip) cells.Add(strip);
             else
             {
-                if(row==0) return false;
+                if(row==0 || !badge.IsEmpty) return false;
                 if(selected && col==0) return false;
                 int first = 4*(box.Top*width+left);
                 for(int y=box.Top;y<box.Bottom;y++)
@@ -292,6 +305,7 @@ internal static partial class OcrFontProof
             }
         }
         if(cells.Count<bands.Count*2) return false;
+        if(badges.Values.Any(column=>column.Count!=bands.Count-1)) return false;
         // Only accept a repeated column of isolated, multicolour images.
         // Preserve all graphics as protected regions, never editable ink.
         bool IsListIcon(Rectangle icon)
@@ -414,6 +428,7 @@ internal static partial class OcrFontProof
             }
         }
         var lines=cells.Select(c=>c.Row).ToArray();
+        if(!ornaments.Bind(lines,result,labels)) return false;
         // A stock information icon can be recognized as an isolated O.
         // Account for those pixels only when the actual icon, including
         // the transparent border, was reproduced and stays protected.
@@ -517,6 +532,9 @@ internal static partial class OcrFontProof
         if(!CoversOriginal(result,lines,Divider,numbers)) return false;
         token.ThrowIfCancellationRequested();
         result.ProtectedGraphics.RemoveAll(numbers.Contains);
+        ornaments.Protect(result);
+        foreach(var badge in badges.Values.SelectMany(column=>column))
+            if(!result.ProtectedGraphics.Contains(badge)) result.ProtectedGraphics.Add(badge);
         foreach(var icon in icons)
             if(!result.ProtectedGraphics.Contains(icon)) result.ProtectedGraphics.Add(icon);
         result.Lines.Clear();
@@ -526,6 +544,52 @@ internal static partial class OcrFontProof
             result.Message+=" One table cell has indistinguishable letter shapes. Check the original image.";
         result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
         return true;
+    }
+
+    // A filled symbol beside a label can be antialiased, contain a cutout
+    // or change color with status. Require an isolated saturated component,
+    // a separate native label and the same footprint throughout its column.
+    private static Rectangle LeadingGridBadge(byte[] pixels,int width,Rectangle box,TextRecognitionResult result)
+    {
+        if(box.Width<44 || box.Height<12) return Rectangle.Empty;
+        int Pixel(int x,int y) => BitConverter.ToInt32(pixels,4*(y*width+x));
+        int paper=Pixel(box.Left,box.Top);
+        int first=-1, end=-1, top=box.Bottom,bottom=box.Top;
+        int limit=Math.Min(box.Right,box.Left+Math.Min(56,box.Height+22));
+        var colors=new Dictionary<int,int>();
+        int solid=0;
+        for(int x=box.Left;x<limit;x++)
+        {
+            bool empty=true;
+            for(int y=box.Top;y<box.Bottom;y++)
+            {
+                int rgb=Pixel(x,y);
+                if(rgb==paper) continue;
+                if(end>=0) return Rectangle.Empty;
+                if(first<0) first=x;
+                empty=false;
+                top=Math.Min(top,y);
+                bottom=Math.Max(bottom,y+1);
+                var color=Color.FromArgb(rgb);
+                if(color.A!=255) return Rectangle.Empty;
+                if(Math.Max(color.R,Math.Max(color.G,color.B))-Math.Min(color.R,Math.Min(color.G,color.B))<60)
+                    continue;
+                int count=colors.GetValueOrDefault(rgb)+1;
+                colors[rgb]=count;
+                solid=Math.Max(solid,count);
+            }
+            if(first<0 && x-box.Left>=box.Height/2) return Rectangle.Empty;
+            if(first>=0 && empty && end<0) end=x;
+            if(end>=0 && x-end>=3) break;
+        }
+        if(first<0 || end<0 || end+4>limit || end-first is <8 or >28 || bottom-top<8 ||
+            Math.Abs(end-first-bottom+top)>4 || Math.Abs(top+bottom-box.Top-box.Bottom)>5 ||
+            solid*5<(end-first)*(bottom-top)*2) return Rectangle.Empty;
+        var badge=Rectangle.FromLTRB(first,top,end,bottom);
+        if(result.Lines.Any(l=>l.Bounds.IntersectsWith(badge)) ||
+            !result.Lines.Any(l=>l.Bounds.IntersectsWith(box) && l.Bounds.Left>=end+3 &&
+                l.Bounds.Left<=end+box.Height && l.Text.Any(char.IsLetter))) return Rectangle.Empty;
+        return badge;
     }
 
     private static bool IsGridScrollbar(byte[] pixels,int width,int left,int top,int bottom,CancellationToken token)
@@ -627,6 +691,7 @@ internal static partial class OcrFontProof
         double guess=samples.Average(s=>s.H)*1.25;
         using var brush=new SolidBrush(Color.Black);
         using var singleLine=(StringFormat)format.Clone();
+        using var labelFormat=StringFormat.GenericDefault;
         singleLine.FormatFlags=StringFormatFlags.NoWrap|StringFormatFlags.MeasureTrailingSpaces;
         bool Matches(Strip s, string text, Font font, bool checkSeparator=false)
         {
@@ -701,7 +766,13 @@ internal static partial class OcrFontProof
                     foreach(var s in Tones(cell,g.TextRenderingHint))
                     {
                         string? value=s.Row.Text;
-                        if(!Matches(s,value,font))
+                        // Default GDI+ labels can space words differently
+                        // from a typographic run. Confirm native labels in
+                        // that layout and measure their bounds consistently.
+                        bool native=Matches(s,value,font);
+                        bool label=!native && value.Contains(' ') &&
+                            RenderMatches(s,value,font,labelFormat,checkSeparator:false);
+                        if(!native && !label)
                         {
                             if(!cache.TryGetValue((s.Paper,s.Pen),out var atlas))
                             {
@@ -730,15 +801,14 @@ internal static partial class OcrFontProof
                             // An isolated hyphen can be lost between an initial
                             // and a number. Require a unique complete rendering.
                             string hint=s.Row.Text;
-                            // An upper/lower-case substitution can also hide
-                            // a word break. Check the initial's alternate case
-                            // with at most one missing inter-word space, using
-                            // the original label's antialiasing tolerance.
-                            if(value==null && hint.Length is >=2 and <=40 && char.IsAsciiLetter(hint[0]))
+                            // A missed capital can also hide a word break.
+                            // Limit extra probes to a lower-case initial and
+                            // a mixed identifier, so ordinary labels do not
+                            // use up the budget on intermediate font sizes.
+                            if(value==null && hint.Length is >=2 and <=40 &&
+                                char.IsAsciiLetterLower(hint[0]) && hint.Any(char.IsAsciiDigit))
                             {
-                                char initial=char.IsAsciiLetterUpper(hint[0]) ?
-                                    char.ToLowerInvariant(hint[0]) : char.ToUpperInvariant(hint[0]);
-                                string alternate=initial+hint[1..];
+                                string alternate=char.ToUpperInvariant(hint[0])+hint[1..];
                                 for(int at=0;at<alternate.Length;at++)
                                 {
                                     if(at>0 && (!char.IsAsciiLetterOrDigit(alternate[at-1]) ||
@@ -769,7 +839,7 @@ internal static partial class OcrFontProof
                             // long paths. Use the same raster as the cell proof.
                             g.Clear(Gray(s.Paper));
                             brush.Color=Gray(s.Pen);
-                            g.DrawString(prefix,font,brush,Pad,Pad+baselineOffset,format);
+                            g.DrawString(prefix,font,brush,Pad,Pad+baselineOffset,label ? labelFormat : format);
                             g.Flush();
                             int width=s.W+2*Pad+8;
                             var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
