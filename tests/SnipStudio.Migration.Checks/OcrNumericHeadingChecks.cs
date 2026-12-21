@@ -29,6 +29,11 @@ internal static partial class Program
         var values = new[] { Run("0093", 169, 1, 30), Run("258", 177, 2, 22), Run("1,034", 163, 4, 35),
             Run("1.0%", 272, 1, 33), Run("0.0%", 273, 2, 32), Run("15.0%", 266, 3, 39), Run("2.5%", 272, 4, 33) };
         var data = Snapshot([.. labels, .. headings, .. values]);
+        var files = Snapshot([.. labels, Run("Size",132,0,24), Run("20 KB",177,1,33),
+            Run("1 MiB",178,3,32), Run("1,024 KB",164,4,46)]);
+        Check(session.PrepareRecognizedTable(files)?.TabSeparatedText ==
+            "Job\tSize\r\nLoad\t20 KB\r\nLoad\t\r\nSave\t1 MiB\r\nPrint\t1,024 KB",
+            "Left-aligned size heading applies to right-aligned storage units and leaves empty sizes blank");
         const string expected = "Job\tID\tCPU\r\nLoad\t0093\t1.0%\r\nLoad\t258\t0.0%\r\nSave\t\t15.0%\r\nPrint\t1,034\t2.5%";
         Check(session.PrepareRecognizedTable(data)?.TabSeparatedText == expected &&
             session.PrepareRecognizedTextForCopy(data) == expected.Replace("\t\t", " ").Replace('\t', ' '),

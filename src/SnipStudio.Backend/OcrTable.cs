@@ -325,6 +325,19 @@ public sealed partial class EditorSession
     // A separate heading above the numbers always protects a blank column.
     private static int AlignNumericHeadings(List<OcrTableCell> cells, int rowCount, int columnCount)
     {
+        static bool IsNumericValue(string text)
+        {
+            int space = text.IndexOf(' ');
+            if (space >= 0)
+            {
+                if (text[(space+1)..] is not ("B" or "KB" or "MB" or "GB" or "TB" or
+                    "KiB" or "MiB" or "GiB" or "TiB" or "bytes")) return false;
+                text = text[..space];
+            }
+            return text.Any(char.IsAsciiDigit) &&
+                text.All(ch => char.IsAsciiDigit(ch) || ch is '.' or ',' or '%' or '-' or '+');
+        }
+
         if (rowCount < 4 || columnCount is < 3 or > 64) return columnCount;
         var columns = cells.GroupBy(c => c.Column).OrderBy(g => g.Key).Select(g => g.ToArray()).ToArray();
         if (!columns.Any(group => group.Length >= 3 && group.Any(c => c.Row == 0))) return columnCount;
@@ -334,8 +347,7 @@ public sealed partial class EditorSession
             var group = columns[i];
             if (i > 0 && columns[i - 1] is [{ Row: 0 } heading] &&
                 heading.Text.Any(char.IsLetter) && group.Length >= 3 && group.Length * 2 >= rowCount - 1 &&
-                group.All(c => c.Row > 0 && c.Text.Any(char.IsAsciiDigit) &&
-                    c.Text.All(ch => char.IsAsciiDigit(ch) || ch is '.' or ',' or '%' or '-' or '+')) &&
+                group.All(c => c.Row > 0 && IsNumericValue(c.Text)) &&
                 group.Select(c => c.Row).Distinct().Count() == group.Length &&
                 group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) <= 3 &&
                 group.Min(c => c.Bounds.Left) - heading.Bounds.Right <= 3 * heading.Bounds.Height)

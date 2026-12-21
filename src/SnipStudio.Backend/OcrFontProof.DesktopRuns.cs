@@ -25,7 +25,10 @@ internal static partial class OcrFontProof
             int y = (int)Math.Round(line.Bounds.Top+line.Bounds.Height/2);
             if (centers.Any(c => Math.Abs(c-y) < 6)) continue;
             centers.Add(y);
-            int dy = Math.Clamp((int)Math.Ceiling(line.Bounds.Height*.7)+1, 9, 15);
+            // A tight second pass separates icons from small type and
+            // avoids sampling the edge of a nearby selected row.
+            int dy = wide ? Math.Clamp((int)Math.Ceiling(line.Bounds.Height*.7)+1, 9, 15)
+                : Math.Clamp((int)Math.Ceiling(line.Bounds.Height*.6), 8, 13);
             int top = Math.Max(0,y-dy), bottom = Math.Min(image.Height,y+dy);
             if (bottom-top < 8) continue;
             int w = image.Width;
@@ -35,9 +38,20 @@ internal static partial class OcrFontProof
             int origin = top, mid = y-top;
             bool Changed(int j)
             {
-                int count=0;
+                int count=0, span=0;
+                byte prev=0;
                 for (int x=0;x<w;x+=5)
-                    if (pixels[4*(j*w+x)+1]!=pixels[4*(mid*w+x)+1]) count++;
+                {
+                    byte value = pixels[4*(j*w+x)+1];
+                    if (value != prev) span=0;
+                    prev=value;
+                    if (value!=pixels[4*(mid*w+x)+1])
+                    {
+                        count++;
+                        if (++span >= 12 && span*20>=w) return true;
+                    }
+                    else span=0;
+                }
                 return count*10>w;
             }
             if (mid < 0 || y >= bottom) continue;
@@ -45,7 +59,7 @@ internal static partial class OcrFontProof
             while (bottom > y+6 && Changed(bottom-origin-1)) bottom--;
             // Keep the two-space gaps used in console output. A leading
             // graphic separated from the text is isolated below.
-            int start = -1, end = -1, gap = wide ? Math.Max(25,2*dy) : Math.Max(10,dy);
+            int start = -1, end = -1, gap = wide ? Math.Max(25,2*dy) : 8;
             for (int x = 0; x <= w; x++)
             {
                 bool uniform = true;
@@ -280,7 +294,9 @@ internal static partial class OcrFontProof
                 var key = (face,run.Paper,run.Pen);
                 if (!atlases.TryGetValue(key,out var atlas))
                 {
-                    if (atlases.Count >= 40) continue;
+                    // Reserve capacity for missed short values. They have
+                    // no provider hint and can use only an established font.
+                    if (atlases.Count >= (old.Length == 0 ? 48 : 40)) continue;
                     using var brush = new SolidBrush(Gray(run.Pen));
                     atlas = MakeAtlas(font,hintMode,run.Paper,brush,fmt,face.Gdi,face.Transparent);
                     atlases.Add(key,atlas);
