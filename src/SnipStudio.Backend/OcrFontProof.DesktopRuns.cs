@@ -215,7 +215,10 @@ internal static partial class OcrFontProof
         var anchors = new HashSet<Rectangle>();
         var gaps = new HashSet<Rectangle>();
         var possibleTimes = new List<Rectangle>();
-        var numeric = result.Lines.Where(l => l.Text.Any(char.IsAsciiDigit)).ToArray();
+        // Timestamps and identifiers also contain digits. Giving their
+        // fragments priority can split a whole console line before it is read.
+        var numeric = result.Lines.Where(l => l.Text.Length > 0 &&
+            (l.Text.All(char.IsAsciiDigit) || StorageSize.IsMatch(l.Text))).ToArray();
         foreach (var gap in runs)
         {
             token.ThrowIfCancellationRequested();
