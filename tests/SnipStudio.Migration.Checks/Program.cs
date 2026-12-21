@@ -513,6 +513,12 @@ internal static partial class Program
         source.Lines.AddRange(controls);
         Check(Snapshot(source).Text == "Options\r\nA\r\n0007\r\nB\r\n0008\r\nMore details\r\nOK\r\nClose",
             "Keep paired labels, values and actions in row order without rewriting numbers");
+        source.Lines.Insert(4, Row("Next run at 14:00", 24, 178, 200));
+        Check(Snapshot(source).Text == "Options\r\nA\r\n0007\r\nB\r\n0008\r\nMore details\r\nNext run at 14:00\r\nOK\r\nClose",
+            "A wide status beside two compact actions stays on its footer row");
+        source.Lines[5] = Row("A second paragraph", 280, 178, 200);
+        Check(Snapshot(source).Lines[2].Text == "B",
+            "Two wide text columns do not qualify as an action footer");
         controls[4] = Row("C", 24, 178);
         controls[7] = Row("0009", 228, 178, 47);
         source.Lines.Clear();

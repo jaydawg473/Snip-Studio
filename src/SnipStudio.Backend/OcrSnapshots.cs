@@ -208,8 +208,14 @@ public sealed class OcrSnapshot
             {
                 var cell = lines[order[i]].Bounds;
                 if (start > 0 && cell.Top < previousBottom) return false;
-                if (end == order.Length &&
-                    (cell.Top - previousBottom < height || cell.Width > 12 * height)) return false;
+                // A footer may start with a long status label. Require two
+                // compact controls after it and keep the separation check
+                // on the entire row, including the status text.
+                if (end == order.Length)
+                {
+                    if (cell.Top - previousBottom < height) return false;
+                    if (i >= end - 2 && cell.Width > 12 * height) return false;
+                }
                 if (i > start && cell.Left - lines[order[i - 1]].Bounds.Right < 2 * height)
                     return false;
                 bottom = Math.Max(bottom, cell.Bottom);
