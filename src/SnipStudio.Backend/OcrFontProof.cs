@@ -506,7 +506,7 @@ internal static partial class OcrFontProof
     }
 
     private static List<TextWordRegion>? Words(Strip strip, string text, Font font, Graphics g, StringFormat fmt,
-        bool gdi = false)
+        bool gdi = false, Func<string,int>? inkWidth = null)
     {
         var words = new List<TextWordRegion>();
         int start = 0, left = 0;
@@ -517,7 +517,8 @@ internal static partial class OcrFontProof
             int right = strip.W;
             if (end < text.Length)
             {
-                int mid = gdi ? CellWidth(g, text[..end], font) + CellWidth(g, " ", font) / 2 :
+                int mid = inkWidth!=null ? inkWidth(text[..end]) :
+                    gdi ? CellWidth(g, text[..end], font) + CellWidth(g, " ", font) / 2 :
                     (int)Math.Round(g.MeasureString(text[..end], font,4096,fmt).Width +
                         g.MeasureString(" ",font,4096,fmt).Width / 2);
                 right = Enumerable.Range(mid-4,9).Where(x => x > left && x < strip.W-1 &&

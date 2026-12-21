@@ -190,14 +190,15 @@ internal static partial class OcrFontProof
         StringFormat format,CancellationToken token)
     {
         using var brush=new SolidBrush(Gray(s.Pen));
-        foreach (int size in Enumerable.Range(10,17).OrderBy(n=>Math.Abs(n-s.H*1.2)))
+        foreach (float size in Enumerable.Range(20,33).Select(n=>n*.5f).OrderBy(n=>Math.Abs(n-s.H*1.2)))
         foreach (string name in new[] { "Segoe UI","Arial","Tahoma" })
         foreach (var style in new[] { FontStyle.Regular,FontStyle.Bold })
         {
             token.ThrowIfCancellationRequested();
             using var font=new Font(name,size,style,GraphicsUnit.Pixel);
             g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
-            if (g.MeasureString(s.Row.Text,font,4096,format).Width>canvas.Width-2*Pad) continue;
+            float measured=g.MeasureString(s.Row.Text,font,4096,format).Width;
+            if (measured>canvas.Width-2*Pad || Math.Abs(measured-s.W)>size) continue;
             g.Clear(Gray(s.Paper));
             g.DrawString(s.Row.Text,font,brush,Pad,Pad,format);
             g.Flush();
@@ -218,6 +219,7 @@ internal static partial class OcrFontProof
     // the rounded font size. Verify every non-overlapping glyph and all the
     // intervening paper, then require a common physical column grid.
     private sealed record PhaseGlyph(char Value,float Bearing,int Top,int Width,int Height,byte[] Ink);
+    private readonly record struct EdgeShade(char Letter,int X,int Y,float Bearing,int Direction);
     private static List<PhaseGlyph>? PhaseAlphabet(Strip s,Font font,StringFormat format,MonoRaster raster,
         CancellationToken token)
     {
@@ -298,6 +300,7 @@ internal static partial class OcrFontProof
             float nominal=g.MeasureString("M",font,4096,format).Width;
             var grids=new Dictionary<(byte,byte),List<PhaseGlyph>>();
             var lines=new List<(TextLineRegion Line,float X,float Last)>();
+            var edges=independentCells ? null : new List<EdgeShade>();
             foreach (var s in ordered)
             {
                 var key=(s.Paper,s.Pen);
@@ -307,10 +310,18 @@ internal static partial class OcrFontProof
                     if (glyphs==null) return null;
                     grids.Add(key,glyphs);
                 }
-                if (PhaseLine(s,glyphs,nominal,token) is not { } line) break;
+                if (PhaseLine(s,glyphs,nominal,token,edges) is not { } line) break;
                 lines.Add(line);
             }
             if (lines.Count!=runs.Count || lines[0].Line.Text.Length<10) continue;
+            // ClearType may round a diagonal edge differently. Accept a
+            // single inconsistent shade per row only if the same letter
+            // shows the same change at the same coordinate on multiple
+            // rows AND at two distinct fractional positions. No missing or
+            // additional ink, isolated discrepancy or changed digit passes.
+            if (edges is { Count: > 0 } && (edges.Count<3 ||
+                edges.Select(e=>(e.Letter,e.X,e.Y,e.Direction)).Distinct().Count()!=1 ||
+                edges.Select(e=>e.Bearing).Distinct().Count()<2)) continue;
             // Each table cell has its own origin. Preserve row-major order
             // without interpreting column gaps as leading spaces.
             if (independentCells)
@@ -334,9 +345,10 @@ internal static partial class OcrFontProof
     }
 
     private static (TextLineRegion Line,float X,float Last)? PhaseLine(Strip s,List<PhaseGlyph> glyphs,
-        float pitch,CancellationToken token)
+        float pitch,CancellationToken token,List<EdgeShade>? edges=null)
     {
         var row=new TextLineRegion { Bounds=s.Area,Text="" };
+        EdgeShade? rowEdge=null;
         int x=0,baseline=0,wordStart=0,wordLeft=0;
         float first=0,prev=0;
         while (x<s.W)
@@ -346,6 +358,7 @@ internal static partial class OcrFontProof
             while (top<s.H && s.Ink[top*s.W+x]==s.Paper) top++;
             if (top==s.H) { x++; continue; }
             PhaseGlyph? selected=null;
+            EdgeShade? selectedEdge=null;
             int chosenY=0,spaces=0;
             foreach (var glyph in glyphs)
             {
@@ -363,11 +376,17 @@ internal static partial class OcrFontProof
                 if (y0<0 || y0+glyph.Height>s.H || top<y0 || top>=y0+glyph.Height ||
                     s.Ink[top*s.W+x]!=glyph.Ink[(top-y0)*glyph.Width]) continue;
                 bool ok=true;
+                EdgeShade? edge=null;
                 for (int y=0;ok && y<s.H;y++)
                 for (int k=0;k<glyph.Width;k++)
                 {
                     byte v=y<y0 || y>=y0+glyph.Height ? s.Paper : glyph.Ink[(y-y0)*glyph.Width+k];
-                    if (v!=s.Ink[y*s.W+x+k]) { ok=false; break; }
+                    byte observed=s.Ink[y*s.W+x+k];
+                    if (v==observed) continue;
+                    if (edges==null || edge!=null || rowEdge!=null || !char.IsAsciiLetter(glyph.Value) ||
+                        k==0 || k==glyph.Width-1 || y<=y0 || y>=y0+glyph.Height-1 ||
+                        !SameInk(v,observed,s)) { ok=false; break; }
+                    edge=new(glyph.Value,k,y-y0,glyph.Bearing,Math.Sign(observed-v));
                 }
                 if (!ok) continue;
                 if (selected!=null && (selected.Value!=glyph.Value || selected.Width!=glyph.Width))
@@ -385,9 +404,12 @@ internal static partial class OcrFontProof
                     if (!stroke) return null;
                     if (shorter==glyph) continue;
                 }
-                selected=glyph; chosenY=y0; spaces=gap;
+                if (selected!=null && selectedEdge==null && edge!=null &&
+                    selected.Value==glyph.Value && selected.Width==glyph.Width) continue;
+                selected=glyph; selectedEdge=edge; chosenY=y0; spaces=gap;
             }
             if (selected==null) return null;
+            rowEdge??=selectedEdge;
             if (row.Text.Length==0)
             {
                 first=x-selected.Bearing;
@@ -405,6 +427,7 @@ internal static partial class OcrFontProof
             x+=selected.Width;
         }
         if (row.Text.Length==0) return null;
+        if (rowEdge is { } residual) edges!.Add(residual);
         AddWord(s.W);
         return (row,first+s.Area.Left,prev+s.Area.Left);
 

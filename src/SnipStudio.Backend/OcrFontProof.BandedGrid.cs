@@ -52,11 +52,43 @@ internal static partial class OcrFontProof
             else bands.Add((y,y+1,color));
         }
         bands.RemoveAll(b=>b.Bottom-b.Top<=4);
+        // Details lists may have only a heading and a single selected
+        // row. Derive the pitch from a repeated vertical band of ink in
+        // the body. Require clear margins, a complete final row and header
+        // separators. Empty space alone cannot establish a row.
+        bool uniform=bands.Count is 2 or 3 && bands[^1].Bottom-bands[^1].Top>=80;
+        if(uniform)
+        {
+            var body=bands[^1];
+            int top=body.Top, h=body.Bottom-top;
+            var rows=new List<(int Start,int End)>();
+            for(int y=top;y<body.Bottom;y++)
+            {
+                token.ThrowIfCancellationRequested();
+                int n=0;
+                for(int x=width/5;x<width;x++) if(Shade(x,y)!=body.Color) n++;
+                if(n<3) continue;
+                if(rows.Count>0 && y-rows[^1].End<=1) rows[^1]=(rows[^1].Start,y+1);
+                else rows.Add((y,y+1));
+            }
+            if(rows.Count is <4 or >60 || h%rows.Count!=0) return false;
+            int step=h/rows.Count;
+            if(step is <16 or >64) return false;
+            bands.RemoveAt(bands.Count-1);
+            for(int i=0;i<rows.Count;i++)
+            {
+                int y=top+i*step;
+                if(rows[i].Start<y+2 || rows[i].End>y+step-2 ||
+                    Math.Abs(rows[i].Start+rows[i].End-2*y-step)>step/3) return false;
+                bands.Add((y,y+step,body.Color));
+            }
+        }
         if(bands.Count is <4 or >64 || bands[0].Top>4 || height-bands[^1].Bottom>6) return false;
-        // Beyond the bottom rule, allow only a uniform margin.
-        for(int y=bands[^1].Bottom+1;y<height;y++)
-            for(int x=1;x<width;x++)
-                if(Shade(x,y)!=Shade(0,y)) return false;
+        // Beyond the normal border allowance require a uniform margin.
+        if(height-bands[^1].Bottom>4)
+            for(int y=bands[^1].Bottom+1;y<height;y++)
+                for(int x=1;x<width;x++)
+                    if(Shade(x,y)!=Shade(0,y)) return false;
         var head=bands[0];
         int pitch=bands[1].Bottom-bands[1].Top;
         if(pitch is <16 or >64 || Math.Abs(head.Bottom-head.Top-pitch)>Math.Max(6,pitch/4) ||
@@ -74,6 +106,7 @@ internal static partial class OcrFontProof
         // timestamps. Infer gutters only from whitespace shared by every
         // row. Each column must still have a header and fully verified ink.
         bool borderless=edges.Count==1 && bands.Count>=5;
+        if(uniform && borderless) return false;
         if(borderless)
         {
             int blank=0;
@@ -99,6 +132,7 @@ internal static partial class OcrFontProof
             edges.Zip(edges.Skip(1),(x,y)=>y-x).Any(size=>size is <24 or >900)) return false;
         var grid=new OcrGridRecovery.Grid(edges.ToArray(),bands.Select(b=>b.Top-1).Append(height).ToArray());
         var cells=new List<Strip>();
+        var icons=new List<Rectangle>();
         for(int row=0;row<bands.Count;row++)
         for(int col=0;col<edges.Count-1;col++)
         {
@@ -109,6 +143,28 @@ internal static partial class OcrFontProof
             while(right>left && Shade(right-1,b.Top+1)!=b.Color) right--;
             if(left>edges[col]+4 || right<edges[col+1]-3) return false;
             var box=Rectangle.FromLTRB(left,b.Top+1,right,b.Bottom-1);
+            if(uniform && row>0 && col==0 && box.Width>64)
+            {
+                // In Windows details lists, verify the icon and its entire
+                // margin before separating the first text cell.
+                int first=left;
+                while(first<left+14 && Enumerable.Range(box.Top,box.Height).All(y=>Shade(first,y)==b.Color)) first++;
+                if(first<left+14)
+                {
+                    int last=first;
+                    while(last<left+48 && Enumerable.Range(box.Top,box.Height).Any(y=>Shade(last,y)!=b.Color)) last++;
+                    int side=last-first;
+                    if(side>=12 && side<=box.Height-2)
+                    {
+                        var icon=new Rectangle(first,box.Top+(box.Height-side)/2,side,side);
+                        if(IsSystemDialogIcon(source,icon) || IsListIcon(icon))
+                        {
+                            icons.Add(icon);
+                            box=Rectangle.FromLTRB(icon.Right+1,box.Top,box.Right,box.Bottom);
+                        }
+                    }
+                }
+            }
             var existing=result.Lines.Where(l=>box.IntersectsWith(Rectangle.Round(l.Bounds)))
                 .OrderBy(l=>l.Bounds.Left).Select(l=>l.Text);
             var line=new TextLineRegion { Text=string.Join(" ",existing),RecognitionClipBounds=box };
@@ -127,6 +183,24 @@ internal static partial class OcrFontProof
             }
         }
         if(cells.Count<bands.Count*2) return false;
+        // Only accept a repeated column of isolated, multicolour images.
+        // Preserve all graphics as protected regions, never editable ink.
+        bool IsListIcon(Rectangle icon)
+        {
+            if(!result.Lines.Any(l=>l.Bounds.Left>icon.Right && l.Bounds.Left<edges[1] &&
+                l.Bounds.Top<icon.Bottom && l.Bounds.Bottom>icon.Top) ||
+                result.Lines.Any(l=>l.Bounds.IntersectsWith(icon))) return false;
+            int colored=0;
+            for(int y=icon.Top;y<icon.Bottom;y++)
+            for(int x=icon.Left;x<icon.Right;x++)
+            {
+                int i=4*(y*width+x);
+                if(Math.Abs(pixels[i]-pixels[i+2])>=64) colored++;
+            }
+            return colored*8>=icon.Width*icon.Height;
+        }
+        if(icons.Count>0 && (icons.Count!=bands.Count-1 ||
+            icons.Any(r=>r.Left!=icons[0].Left || r.Size!=icons[0].Size))) return false;
         using var canvas=new Bitmap(928,Cell);
         using var g=Graphics.FromImage(canvas);
         using var fmt=StringFormat.GenericTypographic;
@@ -204,11 +278,25 @@ internal static partial class OcrFontProof
         bool ConfirmedNumber(RectangleF mark)
         {
             if(borderless || mark.Top<head.Bottom || !edges.Any(x=>x>mark.Right && x<width-1)) return false;
-            bool Same(RectangleF b) => Math.Abs(b.Left-mark.Left)<=1 && Math.Abs(b.Right-mark.Right)<=1 &&
+            bool Same(RectangleF b) => mark.Left-b.Left is >=-1 and <=3 && Math.Abs(b.Right-mark.Right)<=1 &&
                 Math.Abs(b.Top-mark.Top)<=1 && Math.Abs(b.Bottom-mark.Bottom)<=1;
             var cell=lines.FirstOrDefault(r=>Same(r.Bounds));
             if(cell==null)
             {
+                // A trailing decimal fraction may be tagged as a picture
+                // beside the next column. Require a repeated currency column,
+                // an exact shared right edge, and an independently decoded
+                // amount with two fractional digits.
+                bool Amount(TextLineRegion r) => r.Text.Length>=5 && "$£€¥".Contains(r.Text[0]) &&
+                    r.Text[^3]=='.' && r.Text[^2..].All(char.IsAsciiDigit) &&
+                    r.Text[1..^3].All(ch=>char.IsAsciiDigit(ch) || ch==',');
+                var amounts=lines.Where(r=>Amount(r) && Math.Abs(r.Bounds.Right-mark.Right)<=1).ToArray();
+                if(amounts.Length>=3 && amounts.Any(r=>mark.Left>r.Bounds.Left &&
+                    mark.Top>=r.Bounds.Top-1 && mark.Bottom<=r.Bounds.Bottom+1 &&
+                    mark.Width<=r.Bounds.Width*.65 && mark.Height>=r.Bounds.Height*.7 &&
+                    result.Lines.Any(l=>l.Bounds.IntersectsWith(mark) &&
+                        (l.Text.Any(char.IsAsciiDigit) || l.Text.EndsWith(".oo",StringComparison.OrdinalIgnoreCase)))))
+                    return true;
                 // An isolated hour was sometimes tagged as a leading icon.
                 // Only reclaim its exact width in a fully decoded column
                 // containing repeated, consistently aligned timestamps.
@@ -229,6 +317,8 @@ internal static partial class OcrFontProof
         if(!CoversOriginal(result,lines,Divider,numbers)) return false;
         token.ThrowIfCancellationRequested();
         result.ProtectedGraphics.RemoveAll(numbers.Contains);
+        foreach(var icon in icons)
+            if(!result.ProtectedGraphics.Contains(icon)) result.ProtectedGraphics.Add(icon);
         result.Lines.Clear();
         result.Lines.AddRange(lines);
         result.DetectedGrid=grid;
@@ -243,9 +333,9 @@ internal static partial class OcrFontProof
         var faces=new List<(string Name,float Size,FontStyle Style)>();
         double guess=samples.Average(s=>s.H)*1.25;
         using var brush=new SolidBrush(Color.Black);
-        bool Matches(Strip s, string text, Font font)
+        bool Matches(Strip s, string text, Font font, bool checkSeparator=false)
         {
-            if(text.Length==0 || Math.Abs(g.MeasureString(text,font,4096,format).Width-s.W)>7) return false;
+            if(text.Length==0 || Math.Abs(g.MeasureString(text,font,4096,format).Width-s.W)>7+text.Length*.65) return false;
             g.Clear(Gray(s.Paper));
             brush.Color=Gray(s.Pen);
             g.DrawString(text,font,brush,Pad,Pad,format);
@@ -254,16 +344,22 @@ internal static partial class OcrFontProof
             var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
             var area=Bounds(pixels,width,0,width,s.Paper);
             if(area.Size!=s.Area.Size) return false;
-            int diff=0,ink=0;
+            int diff=0,ink=0,edges=0;
             for(int y=0;y<s.H;y++)
             for(int x=0;x<s.W;x++)
             {
                 byte original=s.Ink[y*s.W+x], actual=pixels[4*((area.Top+y)*width+area.Left+x)+1];
-                if(!SameInk(original,actual,s)) return false;
+                if(!SameInk(original,actual,s))
+                {
+                    // Faint edge coverage can round to paper. Keep the
+                    // strong strokes, bounding box and native text fixed.
+                    if(text!=s.Row.Text || ++edges>6 || Math.Abs(original-actual)>42 ||
+                        Math.Abs(original-s.Paper)>42 || Math.Abs(actual-s.Paper)>42) return false;
+                }
                 diff+=Math.Abs(original-actual);
                 ink+=Math.Abs(original-s.Paper);
             }
-            return diff*100L<=ink;
+            return diff*100L<=ink*(text==s.Row.Text || checkSeparator ? 2L : 1L);
         }
         foreach(var sample in samples)
         {
@@ -279,49 +375,83 @@ internal static partial class OcrFontProof
                     if(Tones(sample,g.TextRenderingHint).Any(s=>Matches(s,s.Row.Text,font)))
                         faces.Add((name,px,style));
                 }
-                if(faces.Count>=5) break;
+                if(faces.Count>=12) break;
             }
         }
-        foreach(var face in faces.OrderByDescending(f=>f.Size%1==0))
+        // Grid fitting can quantize the same nominal size differently
+        // across rows. Retain verified cells while trying the adjacent
+        // sizes of the same family and weight, without publishing partials.
+        foreach(var family in faces.GroupBy(f=>(f.Name,f.Style)))
         {
-            using var font=new Font(face.Name,face.Size,face.Style,GraphicsUnit.Pixel);
-            var cache=new Dictionary<(byte,byte),Atlas>();
-            var verified=new List<(string Text,List<TextWordRegion> Words)>();
-            foreach(var cell in group)
+            var verified=new Dictionary<Rectangle,(string Text,List<TextWordRegion> Words)>();
+            foreach(var face in family.OrderByDescending(f=>f.Size%1==0))
             {
-                int before=verified.Count;
-                token.ThrowIfCancellationRequested();
-                foreach(var s in Tones(cell,g.TextRenderingHint))
+                using var font=new Font(face.Name,face.Size,face.Style,GraphicsUnit.Pixel);
+                var cache=new Dictionary<(byte,byte),Atlas>();
+                foreach(var cell in group)
                 {
-                    string? value=s.Row.Text;
-                    if(!Matches(s,value,font))
+                    if(verified.ContainsKey(cell.Area)) continue;
+                    token.ThrowIfCancellationRequested();
+                    foreach(var s in Tones(cell,g.TextRenderingHint))
                     {
-                        if(!cache.TryGetValue((s.Paper,s.Pen),out var atlas))
+                        string? value=s.Row.Text;
+                        if(!Matches(s,value,font))
                         {
-                            if(cache.Count>=16) return false;
-                            brush.Color=Gray(s.Pen);
-                            atlas=MakeAtlas(font,g.TextRenderingHint,s.Paper,brush,format);
-                            cache.Add((s.Paper,s.Pen),atlas);
+                            if(!cache.TryGetValue((s.Paper,s.Pen),out var atlas))
+                            {
+                                if(cache.Count>=16) return false;
+                                brush.Color=Gray(s.Pen);
+                                atlas=MakeAtlas(font,g.TextRenderingHint,s.Paper,brush,format);
+                                cache.Add((s.Paper,s.Pen),atlas);
+                            }
+                            value=Decode(s,atlas,t=>Matches(s,t,font) &&
+                                (!atlas.IdenticalStems || KeepsIdenticalLetters(t,s.Row.Text)),budget,token);
+                            // An isolated hyphen can be lost between an initial
+                            // and a number. Require a unique complete rendering.
+                            string hint=s.Row.Text;
+                            if(value==null && hint.Length is >=2 and <=24 && hint.Any(char.IsAsciiDigit)
+                                && hint.Any(char.IsAsciiLetter) && hint.All(char.IsAsciiLetterOrDigit))
+                            {
+                                for(int at=1;at<hint.Length;at++)
+                                {
+                                    if(--budget.Renders<=0) return false;
+                                    string candidate=hint.Insert(at,"-");
+                                    if(!Matches(s,candidate,font,checkSeparator:true)) continue;
+                                    if(value!=null) { value=null; break; }
+                                    value=candidate;
+                                }
+                            }
                         }
-                        value=Decode(s,atlas,t=>Matches(s,t,font) &&
-                            (!atlas.IdenticalStems || KeepsIdenticalLetters(t,s.Row.Text)),budget,token);
+                        int PrefixWidth(string prefix)
+                        {
+                            // Fractional advances accumulate rounding error on
+                            // long paths. Use the same raster as the cell proof.
+                            g.Clear(Gray(s.Paper));
+                            brush.Color=Gray(s.Pen);
+                            g.DrawString(prefix,font,brush,Pad,Pad,format);
+                            g.Flush();
+                            int width=s.W+2*Pad+8;
+                            var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
+                            return Bounds(pixels,width,0,width,s.Paper).Width;
+                        }
+                        if(value==null || Words(s,value,font,g,format,inkWidth:PrefixWidth) is not {Count:>0} words) continue;
+                        verified.Add(cell.Area,(value,words));
+                        break;
                     }
-                    if(value==null || Words(s,value,font,g,format) is not {Count:>0} words) continue;
-                    verified.Add((value,words));
-                    break;
+                    if(budget.Exhausted) return false;
                 }
-                if(verified.Count==before || budget.Exhausted) break;
+                if(verified.Count!=group.Length) continue;
+                for(int i=0;i<group.Length;i++)
+                {
+                    var line=group[i].Row;
+                    var decoded=verified[group[i].Area];
+                    line.Text=decoded.Text;
+                    line.Bounds=group[i].Area;
+                    line.Words.AddRange(decoded.Words);
+                }
+                g.TextRenderingHint=TextRenderingHint.SystemDefault;
+                return true;
             }
-            if(verified.Count!=group.Length) continue;
-            for(int i=0;i<group.Length;i++)
-            {
-                var line=group[i].Row;
-                line.Text=verified[i].Text;
-                line.Bounds=group[i].Area;
-                line.Words.AddRange(verified[i].Words);
-            }
-            g.TextRenderingHint=TextRenderingHint.SystemDefault;
-            return true;
         }
         return false;
     }

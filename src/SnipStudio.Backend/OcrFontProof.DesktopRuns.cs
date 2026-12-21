@@ -649,11 +649,13 @@ internal static partial class OcrFontProof
                 graphic = disc;
             else
             {
-                if (box.Width is < 7 or > 24 || box.Height is < 7 or > 24 ||
-                    Math.Abs(box.Width-box.Height) > 2 || line.Words[1].Bounds.Left-box.Right > 26) continue;
+                if (box.Width is < 7 or > 48 || box.Height is < 7 or > 48 ||
+                    Math.Abs(box.Width-box.Height) > 2 || line.Words[1].Bounds.Left-box.Right > Math.Max(26,box.Width))
+                    continue;
                 graphic = Rectangle.FromLTRB((int)Math.Floor(box.Left),(int)Math.Floor(box.Top),
                     (int)Math.Ceiling(box.Right),(int)Math.Ceiling(box.Bottom));
-                if (!IsFlatControl(image,graphic)) continue;
+                if (!(box.Width <= 24 && box.Height <= 24 && IsFlatControl(image,graphic)) &&
+                    !IsSystemDialogIcon(image,graphic)) continue;
             }
             if (line.Words.Skip(1).Any(w => w.Bounds.Left < graphic.Right+2) ||
                 result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(graphic))) continue;
@@ -665,6 +667,29 @@ internal static partial class OcrFontProof
             changed = true;
         }
         if (changed) result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
+    }
+
+    // A shaded Windows dialog icon can look like several characters.
+    // Compare the complete colour raster, including the clear margin,
+    // against the installed system icons at the observed display size.
+    private static bool IsSystemDialogIcon(Bitmap image, Rectangle box)
+    {
+        if (box.Width < 12 || box.Width != box.Height) return false;
+        var area = Rectangle.Inflate(box,1,1);
+        if (!new Rectangle(Point.Empty,image.Size).Contains(area)) return false;
+        var source = TextRecognition.ReadPixels(image,area);
+        if (source[3] != 255) return false;
+        var paper = Color.FromArgb(source[2],source[1],source[0]);
+        using var sample = new Bitmap(area.Width,area.Height);
+        using var g = Graphics.FromImage(sample);
+        foreach (var icon in new[] { SystemIcons.Error, SystemIcons.Warning, SystemIcons.Information, SystemIcons.Question })
+        {
+            g.Clear(paper);
+            g.DrawIcon(icon,new Rectangle(1,1,box.Width,box.Height));
+            g.Flush();
+            if (source.AsSpan().SequenceEqual(TextRecognition.ReadPixels(sample))) return true;
+        }
+        return false;
     }
 
     // Keep a warning icon separate from its heading only when the mark
