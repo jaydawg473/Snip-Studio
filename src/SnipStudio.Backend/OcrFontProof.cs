@@ -22,7 +22,13 @@ internal static partial class OcrFontProof
     }
     private sealed record Face(string Family, int Size, TextRenderingHint Hint);
     private sealed record Glyph(char Letter, Rectangle Box, float Advance, int Anchor, int First, byte[] Mask);
-    private sealed record Atlas(Glyph[] Glyphs, float Space);
+    private sealed record Atlas(Glyph[] Glyphs, float Space)
+    {
+        internal bool IdenticalStems { get; } =
+            Glyphs.FirstOrDefault(c => c.Letter == 'I') is { } upper &&
+            Glyphs.FirstOrDefault(c => c.Letter == 'l') is { } lower &&
+            upper.Box.Size == lower.Box.Size && upper.Mask.AsSpan().SequenceEqual(lower.Mask);
+    }
     private const int Cell = 40;
     private const int Pad = 5;
 
@@ -34,6 +40,7 @@ internal static partial class OcrFontProof
         try
         {
             RecoverFileColumns(result, source, token);
+            RecoverDesktopRuns(result, source, token);
             var strips = new List<Strip>();
             foreach (var line in result.Lines)
             {

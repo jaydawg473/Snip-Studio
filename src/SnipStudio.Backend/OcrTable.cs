@@ -95,18 +95,7 @@ public sealed partial class EditorSession
         if (cells.Count < (selection is null ? 4 : 2)) return null;
         if (detected != null && ReadRuledTable(cells, detected) is { } ruled) return ruled;
 
-        OcrTableCell? rowAnchor = null;
-        int rowCount = 0;
-        foreach (var cell in cells.OrderBy(item => item.Middle).ThenBy(item => item.Bounds.Left))
-        {
-            if (rowAnchor is null || !ShareTableRow(rowAnchor, cell))
-            {
-                rowAnchor = cell;
-                rowCount++;
-            }
-            else if (cell.Bounds.Height > rowAnchor.Bounds.Height) rowAnchor = cell;
-            cell.Row = rowCount - 1;
-        }
+        int rowCount = AssignTableRows(cells);
         if (rowCount < 2) return null;
 
         int columnCount = AssignTableColumns(cells, rowCount);
@@ -150,6 +139,71 @@ public sealed partial class EditorSession
             for (int col = 0; col < columnCount; col++)
                 row[col] ??= "";
         return new OcrTableSnapshot(result);
+    }
+
+    // Native readers may deliver columns top to bottom, and later recovery
+    // may append a missed cell. Reorder existing regions before selections
+    // get their indices, but only when one whole numeric table is evident.
+    internal static void OrderDenseTableRows(global::SnipStudio.TextRecognitionResult result)
+    {
+        if (!result.Available || result.IsCodeLayout || result.DetectedGrid != null ||
+            Math.Abs(result.TextAngle ?? 0) > 1 || result.Lines.Count is < 12 or > 2048) return;
+        var cells = new List<OcrTableCell>(result.Lines.Count);
+        for (int i = 0; i < result.Lines.Count; i++)
+        {
+            var line = result.Lines[i];
+            if (string.IsNullOrWhiteSpace(line.Text) || line.Text.Length > 512 ||
+                line.Words.Any(word => word.Footprint != null) ||
+                !TryAddTableCells(line, i, null, cells, null) || cells.Count != i + 1) return;
+        }
+        int rows = AssignTableRows(cells);
+        if (rows < 4 || cells.Count < rows * 2) return;
+        int columns = AlignNumericHeadings(cells, rows, AssignTableColumns(cells, rows));
+        if (columns is < 3 or > 16 || cells.Count * 4 < rows * columns * 3) return;
+        var bands = cells.GroupBy(c => c.Row).OrderBy(g => g.Key).ToArray();
+        if (bands[0].Count() != columns || bands[0].Any(c => !c.Text.Any(char.IsLetter)) ||
+            bands.Any(g => g.Count() * 3 < columns * 2 || !g.Any(c => c.Column == 0) ||
+                g.Select(c => c.Column).Distinct().Count() != g.Count())) return;
+        float[] centers = bands.Select(g => g.Average(c => c.Middle)).ToArray();
+        float pitch = (centers[^1] - centers[0]) / (rows - 1);
+        if (pitch < 4) return;
+        for (int i = 1; i < centers.Length; i++)
+            if (Math.Abs(centers[i] - centers[i - 1] - pitch) > pitch * .25f) return;
+        bool numeric = false;
+        var body = cells.Where(c => c.Row > 0).GroupBy(c => c.Column).ToArray();
+        if (body.Length != columns) return;
+        foreach (var group in body)
+        {
+            if (group.Count() * 2 < rows - 1 ||
+                (group.Max(c => c.Bounds.Left) - group.Min(c => c.Bounds.Left) > 4 &&
+                 group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) > 4)) return;
+            if (group.Key != 0 && group.Count() >= 3 && group.All(c => char.IsAsciiDigit(c.Text[0])) &&
+                group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) <= 4) numeric = true;
+        }
+        if (!numeric) return;
+        var ordered = cells.Select((cell, index) => (cell, line: result.Lines[index]))
+            .OrderBy(pair => pair.cell.Row).ThenBy(pair => pair.cell.Column).Select(pair => pair.line).ToArray();
+        if (result.Lines.SequenceEqual(ordered)) return;
+        result.Lines.Clear();
+        result.Lines.AddRange(ordered);
+        result.Text = string.Join(Environment.NewLine, ordered.Select(line => line.Text));
+    }
+
+    private static int AssignTableRows(List<OcrTableCell> cells)
+    {
+        OcrTableCell? rowAnchor = null;
+        int rowCount = 0;
+        foreach (var cell in cells.OrderBy(item => item.Middle).ThenBy(item => item.Bounds.Left))
+        {
+            if (rowAnchor is null || !ShareTableRow(rowAnchor, cell))
+            {
+                rowAnchor = cell;
+                rowCount++;
+            }
+            else if (cell.Bounds.Height > rowAnchor.Bounds.Height) rowAnchor = cell;
+            cell.Row = rowCount - 1;
+        }
+        return rowCount;
     }
 
     private static bool HasDriveRoot(string text) =>

@@ -131,10 +131,11 @@ internal static partial class OcrFontProof
                 // The icon detector sometimes treats a ClearType unit suffix
                 // as the next cell's icon. Require a complete matching size
                 // and an exact suffix rectangle before removing that exclusion.
-                if (graphics.Length > 0 && StorageSize.IsMatch(current[0].Text) &&
+                if (graphics.Length == 1 && StorageSize.IsMatch(current[0].Text) &&
                     Words(strip, current[0].Text, face, g, fmt, gdi:true) is { Count: 2 } pair &&
-                    graphics.Contains(pair[1].Bounds) &&
-                    VerifyCellColors(source, strip, current[0].Text, face, canvas, g)) units.Add(pair[1].Bounds);
+                    pair[1].Bounds.Contains(graphics[0]) && pair[1].Bounds.Width - graphics[0].Width <= 1 &&
+                    pair[1].Bounds.Height == graphics[0].Height &&
+                    VerifyCellColors(source, strip, current[0].Text, face, canvas, g)) units.Add(graphics[0]);
                 continue;
             }
             if (graphics.Length > 0) continue;
@@ -170,7 +171,7 @@ internal static partial class OcrFontProof
         // Keep surrounding text in provider order. Only reorder the rows of
         // this list and the nearby headings above the first data row.
         float Center(TextLineRegion l) => l.Bounds.Top + l.Bounds.Height / 2;
-        int first = rows.Min(), left = start - 2 * half;
+        int first = rows.Min(), bottom = rows.Max()+half, left = start - 2 * half;
         var headings = result.Lines.Where(l => Center(l) < first-half && Center(l) >= first-6*half &&
             l.Bounds.Left >= left && l.Bounds.Left <= after && l.Bounds.Right >= columns[0].Left-5*half)
             .Select(l => Center(l)).ToArray();
@@ -183,8 +184,9 @@ internal static partial class OcrFontProof
                 if (Math.Abs(y-heading) < half) return heading;
             return y;
         }
-        bool InList(TextLineRegion l) => l.Bounds.Left >= left && l.Bounds.Left <= ranges[^1].Right + 8*half &&
-            Center(l) >= first-6*half && Center(l) <= rows.Max()+half;
+        // Group labels and the first header may precede the file icon.
+        bool InList(TextLineRegion l) => l.Bounds.Left >= (Center(l) < first-half ? start-6*half : left) &&
+            l.Bounds.Left <= ranges[^1].Right + 8*half && Center(l) >= first-6*half && Center(l) <= bottom;
         var ordered = new Queue<TextLineRegion>(result.Lines.Where(l => !replaced.Contains(l) && InList(l))
             .Concat(updated).OrderBy(RowKey).ThenBy(l => l.Bounds.Left));
         var output = new List<TextLineRegion>();

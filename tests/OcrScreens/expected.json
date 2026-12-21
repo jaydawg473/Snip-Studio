@@ -1,0 +1,767 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "93749E2E3A70E0FEC413130C307F7637E93513887F8D774A492D4FE485232D4C",
+    "ExpectedLines": [
+      "Name",
+      "Physical size",
+      "Logical size",
+      "Last modified",
+      "D:\\System Volume Information\\{3f08dc72-c5fe-4328-ab4b-86b80190c2e4}{709bc0e1-d82d...",
+      "53.01 GiB",
+      "53.08 GiB",
+      "12/03/2026 2:41 PM",
+      "D:\\builds\\win-x64\\backup-2026-09-04_r17.7z",
+      "48.56 GiB",
+      "48.56 GiB",
+      "11/28/2026 8:09 AM",
+      "D:\\System Volume Information\\{afd5e2fb-c088-4b01-bfe1-a17cc9433868}{709bc0e1-d82d...",
+      "33.11 GiB",
+      "33.11 GiB",
+      "12/03/2026 2:42 PM",
+      "D:\\hiberfil.sys",
+      "21.02 GiB",
+      "21.02 GiB",
+      "12/03/2026 2:44 PM",
+      "D:\\System Volume Information\\{dc440320-3ee8-4ac0-9de6-d358178ccd97}{709bc0e1-d82d...",
+      "20.08 GiB",
+      "20.10 GiB",
+      "12/03/2026 2:44 PM",
+      "D:\\tools\\SDK-v9.4.20\\kernel_R1-x64.vhdx",
+      "14.00 GiB",
+      "16.00 GiB",
+      "9/23/2026 12:25 PM",
+      "D:\\ProgramData\\Shipping.Test\\Logs\\2026-12\\service-001.db",
+      "13.80 GiB",
+      "13.88 GiB",
+      "1/01/2026 12:01 AM",
+      "D:\\pagefile.sys",
+      "9.09 GiB",
+      "9.10 GiB",
+      "12/03/2026 2:44 PM",
+      "D:\\Images\\Windows_11_24H2_English_x64_Rev1.iso",
+      "8.53 GiB",
+      "8.53 GiB",
+      "10/06/2026 5:29 AM",
+      "D:\\Staging\\Build-2.0\\20260928-000182\\Module.LIB-2001.bin",
+      "7.61 GiB",
+      "7.61 GiB",
+      "12/01/2026 4:00 PM",
+      "D:\\System Volume Information\\{86a83acb-9749-437c-a798-ff2da5fbc84e}{709bc0e1-d82d...",
+      "6.14 GiB",
+      "6.14 GiB",
+      "8/14/2026 9:34 AM"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Physical size",
+        "Logical size",
+        "Last modified"
+      ],
+      [
+        "D:\\System Volume Information\\{3f08dc72-c5fe-4328-ab4b-86b80190c2e4}{709bc0e1-d82d...",
+        "53.01 GiB",
+        "53.08 GiB",
+        "12/03/2026 2:41 PM"
+      ],
+      [
+        "D:\\builds\\win-x64\\backup-2026-09-04_r17.7z",
+        "48.56 GiB",
+        "48.56 GiB",
+        "11/28/2026 8:09 AM"
+      ],
+      [
+        "D:\\System Volume Information\\{afd5e2fb-c088-4b01-bfe1-a17cc9433868}{709bc0e1-d82d...",
+        "33.11 GiB",
+        "33.11 GiB",
+        "12/03/2026 2:42 PM"
+      ],
+      [
+        "D:\\hiberfil.sys",
+        "21.02 GiB",
+        "21.02 GiB",
+        "12/03/2026 2:44 PM"
+      ],
+      [
+        "D:\\System Volume Information\\{dc440320-3ee8-4ac0-9de6-d358178ccd97}{709bc0e1-d82d...",
+        "20.08 GiB",
+        "20.10 GiB",
+        "12/03/2026 2:44 PM"
+      ],
+      [
+        "D:\\tools\\SDK-v9.4.20\\kernel_R1-x64.vhdx",
+        "14.00 GiB",
+        "16.00 GiB",
+        "9/23/2026 12:25 PM"
+      ],
+      [
+        "D:\\ProgramData\\Shipping.Test\\Logs\\2026-12\\service-001.db",
+        "13.80 GiB",
+        "13.88 GiB",
+        "1/01/2026 12:01 AM"
+      ],
+      [
+        "D:\\pagefile.sys",
+        "9.09 GiB",
+        "9.10 GiB",
+        "12/03/2026 2:44 PM"
+      ],
+      [
+        "D:\\Images\\Windows_11_24H2_English_x64_Rev1.iso",
+        "8.53 GiB",
+        "8.53 GiB",
+        "10/06/2026 5:29 AM"
+      ],
+      [
+        "D:\\Staging\\Build-2.0\\20260928-000182\\Module.LIB-2001.bin",
+        "7.61 GiB",
+        "7.61 GiB",
+        "12/01/2026 4:00 PM"
+      ],
+      [
+        "D:\\System Volume Information\\{86a83acb-9749-437c-a798-ff2da5fbc84e}{709bc0e1-d82d...",
+        "6.14 GiB",
+        "6.14 GiB",
+        "8/14/2026 9:34 AM"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "1F7CE2614542B50AD835326E1CC20F9DE2002416DCAD159395530228788C54A9",
+    "ExpectedLines": [
+      "Folder or file",
+      "Allocated",
+      "File size",
+      "Changed",
+      "E:\\Archive\\VMs\\test-one\\vhd\\ws-fresh_0.3.vhdx",
+      "84.8 GiB",
+      "96.0 GiB",
+      "2026-10-09 08:13",
+      "E:\\Archive\\VMs\\snapshot-002\\",
+      "56.9 GiB",
+      "2026-10-01 08:15",
+      "E:\\Archive\\VMs\\snapshot-002\\blocks\\{0014fb2b-b6ee-40c1-9bcb-84400aa90e23}.avhdx",
+      "54.7 GiB",
+      "60.1 GiB",
+      "2026-10-01 08:15",
+      "E:\\Apps\\Design Kits\\Parts (local)\\Part-T-011\\Rev.B\\Parts_ALL.sqlite",
+      "31.0 GiB",
+      "31.1 GiB",
+      "2026-09-28 07:34",
+      "E:\\Archive\\VMs\\snapshot-002\\release.win11_gb-GB_22000.iso",
+      "9.9 GiB",
+      "9.9 GiB",
+      "2026-10-01 08:15",
+      "E:\\Staging\\local-temp\\cache\\NodeJS\\",
+      "2.9 GiB",
+      "2026-11-10 15:21",
+      "E:\\Data\\Stores\\L0-Init\\part._02-1010_0.tmp",
+      "944.3 MiB",
+      "945.6 MiB",
+      "2026-01-22 07:02",
+      "E:\\Archive\\VMs\\base.only\\IIS.Host_0.dll",
+      "256.5 MiB",
+      "256.5 MiB",
+      "2026-10-01 07:31",
+      "E:\\Staging\\local-temp\\cache\\NodeJS\\packages\\",
+      "192.8 MiB",
+      "2026-11-10 15:20",
+      "E:\\Staging\\backup.20261001.12-01-32.am.tar.zst",
+      "161.0 MiB",
+      "161.0 MiB",
+      "2026-10-01 12:01"
+    ],
+    "Table": [
+      [
+        "Folder or file",
+        "Allocated",
+        "File size",
+        "Changed"
+      ],
+      [
+        "E:\\Archive\\VMs\\test-one\\vhd\\ws-fresh_0.3.vhdx",
+        "84.8 GiB",
+        "96.0 GiB",
+        "2026-10-09 08:13"
+      ],
+      [
+        "E:\\Archive\\VMs\\snapshot-002\\",
+        "56.9 GiB",
+        "",
+        "2026-10-01 08:15"
+      ],
+      [
+        "E:\\Archive\\VMs\\snapshot-002\\blocks\\{0014fb2b-b6ee-40c1-9bcb-84400aa90e23}.avhdx",
+        "54.7 GiB",
+        "60.1 GiB",
+        "2026-10-01 08:15"
+      ],
+      [
+        "E:\\Apps\\Design Kits\\Parts (local)\\Part-T-011\\Rev.B\\Parts_ALL.sqlite",
+        "31.0 GiB",
+        "31.1 GiB",
+        "2026-09-28 07:34"
+      ],
+      [
+        "E:\\Archive\\VMs\\snapshot-002\\release.win11_gb-GB_22000.iso",
+        "9.9 GiB",
+        "9.9 GiB",
+        "2026-10-01 08:15"
+      ],
+      [
+        "E:\\Staging\\local-temp\\cache\\NodeJS\\",
+        "2.9 GiB",
+        "",
+        "2026-11-10 15:21"
+      ],
+      [
+        "E:\\Data\\Stores\\L0-Init\\part._02-1010_0.tmp",
+        "944.3 MiB",
+        "945.6 MiB",
+        "2026-01-22 07:02"
+      ],
+      [
+        "E:\\Archive\\VMs\\base.only\\IIS.Host_0.dll",
+        "256.5 MiB",
+        "256.5 MiB",
+        "2026-10-01 07:31"
+      ],
+      [
+        "E:\\Staging\\local-temp\\cache\\NodeJS\\packages\\",
+        "192.8 MiB",
+        "",
+        "2026-11-10 15:20"
+      ],
+      [
+        "E:\\Staging\\backup.20261001.12-01-32.am.tar.zst",
+        "161.0 MiB",
+        "161.0 MiB",
+        "2026-10-01 12:01"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "676686DC8251C57139C12ECE064A22C16C287364E25D50C9F53603D6DE7DE3BD",
+    "ExpectedLines": [
+      "Item",
+      "Part / description",
+      "Qty",
+      "Unit cost",
+      "Ext. price",
+      "Required by",
+      "030-0017",
+      "CABLE, 18 GA / green-yellow",
+      "24",
+      "$0.38",
+      "$9.12",
+      "4/24/26",
+      "030-0021",
+      "BOLT M8 x 1.25, grade 10.9",
+      "100",
+      "$1.05",
+      "$105.00",
+      "4/30/26",
+      "060-0030",
+      "STRUT 1-5/8\" x 13/16\" (Slotted)",
+      "14",
+      "$14.26",
+      "$199.64",
+      "5/02/26",
+      "000-4001",
+      "HOSE ASSY, 3/4\" ID, 250 PSI",
+      "2",
+      "$205.90",
+      "$411.80",
+      "5/02/26",
+      "075-1004",
+      "ANGLE 4\" x 3\" x 1/4\" (0.25 in)",
+      "8",
+      "5/19/26",
+      "075-1004",
+      "ANGLE 4\" x 3\" x 1/4\" (0.25 in)",
+      "8",
+      "5/19/26",
+      "112-0810",
+      "BOX, 18.00 x 14.00 x 9.00",
+      "1,025",
+      "$3.00",
+      "$3,075.00",
+      "5/21/26",
+      "180-9000",
+      "RETURN / freight adjustment",
+      "-1",
+      "$14.38",
+      "($14.38)",
+      "5/30/26"
+    ],
+    "Table": [
+      [
+        "Item",
+        "Part / description",
+        "Qty",
+        "Unit cost",
+        "Ext. price",
+        "Required by"
+      ],
+      [
+        "030-0017",
+        "CABLE, 18 GA / green-yellow",
+        "24",
+        "$0.38",
+        "$9.12",
+        "4/24/26"
+      ],
+      [
+        "030-0021",
+        "BOLT M8 x 1.25, grade 10.9",
+        "100",
+        "$1.05",
+        "$105.00",
+        "4/30/26"
+      ],
+      [
+        "060-0030",
+        "STRUT 1-5/8\" x 13/16\" (Slotted)",
+        "14",
+        "$14.26",
+        "$199.64",
+        "5/02/26"
+      ],
+      [
+        "000-4001",
+        "HOSE ASSY, 3/4\" ID, 250 PSI",
+        "2",
+        "$205.90",
+        "$411.80",
+        "5/02/26"
+      ],
+      [
+        "075-1004",
+        "ANGLE 4\" x 3\" x 1/4\" (0.25 in)",
+        "8",
+        "",
+        "",
+        "5/19/26"
+      ],
+      [
+        "075-1004",
+        "ANGLE 4\" x 3\" x 1/4\" (0.25 in)",
+        "8",
+        "",
+        "",
+        "5/19/26"
+      ],
+      [
+        "112-0810",
+        "BOX, 18.00 x 14.00 x 9.00",
+        "1,025",
+        "$3.00",
+        "$3,075.00",
+        "5/21/26"
+      ],
+      [
+        "180-9000",
+        "RETURN / freight adjustment",
+        "-1",
+        "$14.38",
+        "($14.38)",
+        "5/30/26"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "A0C557F4DBFD5770EB095270B10237DBA5886A4320A383CAF6184AB38D5617CF",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "Build.System.runtimeconfig.json",
+      "8/01/2026 3:00 PM",
+      "JSON Source File",
+      "1 KB",
+      "Build.System.dll",
+      "8/01/2026 3:00 PM",
+      "Application extension",
+      "1,029 KB",
+      "Build.System.exe",
+      "8/01/2026 3:00 PM",
+      "Application",
+      "305 KB",
+      "Build.System.deps.json",
+      "8/01/2026 3:00 PM",
+      "JSON Source File",
+      "34 KB",
+      "System.Collections.Immutable.dll",
+      "4/22/2026 10:14 AM",
+      "Application extension",
+      "954 KB",
+      "System.Collections.Concurrent.dll",
+      "4/22/2026 10:14 AM",
+      "Application extension",
+      "224 KB",
+      "System.ComponentModel.DataAnnotations.dll",
+      "4/22/2026 10:14 AM",
+      "Application extension",
+      "17 KB",
+      "System.ComponentModel.TypeConverter.dll",
+      "4/22/2026 10:14 AM",
+      "Application extension",
+      "750 KB",
+      "System.Diagnostics.EventLog.dll",
+      "4/22/2026 10:19 AM",
+      "Application extension",
+      "730 KB",
+      "System.IO.FileSystem.Watcher.dll",
+      "4/22/2026 10:22 AM",
+      "Application extension",
+      "60 KB",
+      "System.IO.Pipelines.dll",
+      "4/22/2026 10:22 AM",
+      "Application extension",
+      "301 KB",
+      "System.Net.Http.Json.dll",
+      "4/22/2026 10:22 AM",
+      "Application extension",
+      "80 KB",
+      "System.Xml.ReaderWriter.dll",
+      "4/22/2026 10:22 AM",
+      "Application extension",
+      "1,108 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "Build.System.runtimeconfig.json",
+        "8/01/2026 3:00 PM",
+        "JSON Source File",
+        "1 KB"
+      ],
+      [
+        "Build.System.dll",
+        "8/01/2026 3:00 PM",
+        "Application extension",
+        "1,029 KB"
+      ],
+      [
+        "Build.System.exe",
+        "8/01/2026 3:00 PM",
+        "Application",
+        "305 KB"
+      ],
+      [
+        "Build.System.deps.json",
+        "8/01/2026 3:00 PM",
+        "JSON Source File",
+        "34 KB"
+      ],
+      [
+        "System.Collections.Immutable.dll",
+        "4/22/2026 10:14 AM",
+        "Application extension",
+        "954 KB"
+      ],
+      [
+        "System.Collections.Concurrent.dll",
+        "4/22/2026 10:14 AM",
+        "Application extension",
+        "224 KB"
+      ],
+      [
+        "System.ComponentModel.DataAnnotations.dll",
+        "4/22/2026 10:14 AM",
+        "Application extension",
+        "17 KB"
+      ],
+      [
+        "System.ComponentModel.TypeConverter.dll",
+        "4/22/2026 10:14 AM",
+        "Application extension",
+        "750 KB"
+      ],
+      [
+        "System.Diagnostics.EventLog.dll",
+        "4/22/2026 10:19 AM",
+        "Application extension",
+        "730 KB"
+      ],
+      [
+        "System.IO.FileSystem.Watcher.dll",
+        "4/22/2026 10:22 AM",
+        "Application extension",
+        "60 KB"
+      ],
+      [
+        "System.IO.Pipelines.dll",
+        "4/22/2026 10:22 AM",
+        "Application extension",
+        "301 KB"
+      ],
+      [
+        "System.Net.Http.Json.dll",
+        "4/22/2026 10:22 AM",
+        "Application extension",
+        "80 KB"
+      ],
+      [
+        "System.Xml.ReaderWriter.dll",
+        "4/22/2026 10:22 AM",
+        "Application extension",
+        "1,108 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "E2A7C62F4C2B04DDC54BCF733D5040E0F5EF7DC3488BB157FC21C9184234BE15",
+    "ExpectedLines": [
+      "Task",
+      "PID",
+      "CPU",
+      "Memory",
+      "Disk activity",
+      "State",
+      "RenderService (worker 1)",
+      "22301",
+      "12.5%",
+      "1,098.1 MB",
+      "160.4 MB/s",
+      "Running",
+      "RenderService (worker 2)",
+      "23301",
+      "9.2%",
+      "1,026.9 MB",
+      "12.9 MB/s",
+      "Running",
+      "Backup / restore",
+      "940",
+      "0.4%",
+      "678.0 MB",
+      "0.0 MB/s",
+      "Paused",
+      "Metrics.Bridge-x64",
+      "18064",
+      "0.0%",
+      "126.9 MB",
+      "0.1 MB/s",
+      "Running",
+      "System monitor",
+      "17842",
+      "1.3%",
+      "108.0 MB",
+      "0.0 MB/s",
+      "Running",
+      "E-mail & calendar",
+      "26162",
+      "0.0%",
+      "46.5 MB",
+      "Suspended",
+      "File indexer (x86)",
+      "2390",
+      "2.3%",
+      "24.7 MB",
+      "5.1 MB/s",
+      "Running",
+      "Host.UI.exe",
+      "380",
+      "0.0%",
+      "12.6 MB",
+      "Idle"
+    ],
+    "Table": [
+      [
+        "Task",
+        "PID",
+        "CPU",
+        "Memory",
+        "Disk activity",
+        "State"
+      ],
+      [
+        "RenderService (worker 1)",
+        "22301",
+        "12.5%",
+        "1,098.1 MB",
+        "160.4 MB/s",
+        "Running"
+      ],
+      [
+        "RenderService (worker 2)",
+        "23301",
+        "9.2%",
+        "1,026.9 MB",
+        "12.9 MB/s",
+        "Running"
+      ],
+      [
+        "Backup / restore",
+        "940",
+        "0.4%",
+        "678.0 MB",
+        "0.0 MB/s",
+        "Paused"
+      ],
+      [
+        "Metrics.Bridge-x64",
+        "18064",
+        "0.0%",
+        "126.9 MB",
+        "0.1 MB/s",
+        "Running"
+      ],
+      [
+        "System monitor",
+        "17842",
+        "1.3%",
+        "108.0 MB",
+        "0.0 MB/s",
+        "Running"
+      ],
+      [
+        "E-mail & calendar",
+        "26162",
+        "0.0%",
+        "46.5 MB",
+        "",
+        "Suspended"
+      ],
+      [
+        "File indexer (x86)",
+        "2390",
+        "2.3%",
+        "24.7 MB",
+        "5.1 MB/s",
+        "Running"
+      ],
+      [
+        "Host.UI.exe",
+        "380",
+        "0.0%",
+        "12.6 MB",
+        "",
+        "Idle"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "9273CCD84DFE203A23696D97C36200B52BCABF6DC80D3A2D4F9A50F22D601818",
+    "ExpectedLines": [
+      "Console / Local build",
+      "PS C:\\Dev\\Packages\\engine-09> dotnet build .\\Engine.Cli.csproj -c Release",
+      "Restoring packages for Engine.Cli.csproj...",
+      "Restored C:\\Dev\\Packages\\engine-09\\Engine.Core\\Engine.Core.csproj (518 ms).",
+      "C:\\Dev\\Packages\\engine-09\\src\\Parser.cs(41,18): error CS1002: ; expected",
+      "C:\\Dev\\Packages\\engine-09\\src\\Parser.cs(42,13): error CS1513: } expected",
+      "Build FAILED.",
+      "0 Warning(s)",
+      "2 Error(s)",
+      "Time Elapsed 00:00:04.09",
+      "PS C:\\Dev\\Packages\\engine-09> Get-Item .\\logs\\restore_00003.log"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "65B02547CAB7531057855D0D5D96277ECF11EEA5B8B422DFEF5D809700F5970B",
+    "ExpectedLines": [
+      "OrderTotals.cs / CalculateTotal",
+      "public static decimal CalculateTotal(Row[] rows, decimal rate)",
+      "{",
+      "if (rate < 0m || rate >= 1.00m) throw new ArgumentException(\"rate\");",
+      "var subtotal = rows.Where(r => r.Qty != 0)",
+      ".Sum(r => r.UnitPrice * r.Qty);",
+      "var discount = subtotal > 500.00m ? 0.02m : 0.00m;",
+      "var net = subtotal * (1m - discount);",
+      "return Math.Round(net * (1m + rate), 2, MidpointRounding.ToEven);",
+      "}"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "7E9169552E4A4CBDA47392742EB819E3123CF735820D3C1A29CBECEC92598BE5",
+    "ExpectedLines": [
+      "Output / inventory-service (staging)",
+      "[07:59:01.066] INFO  opening tcp://127.0.0.1:8502",
+      "[07:59:01.078] INFO  monitor ready, 3/3 nodes active",
+      "[08:03:51.082] GET /api/v2/stock?bin=01-A&sku=03%2FB HTTP/1.1 200",
+      "[08:03:51.106] POST /api/v2/orders/0004/retry HTTP/1.1 409",
+      "{\"id\":\"A1-B8-0I\",\"ok\":false,\"events\":[12,13,14],\"reason\":\"stale-version\"}",
+      "[08:03:51.119] WARN duplicate key [tenant=Q1, row=0004]",
+      "[08:03:51.140] INFO  retry #1 @ 08:03:51.390 (+250 ms)",
+      "[08:03:51.430] INFO  retry #1 succeeded (12.86 ms)"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "6BA36627C7DFE7A149CEE2E6684B5FFD618923B86B9BEC7015DDFEFF114EA6FC",
+    "ExpectedLines": [
+      "Build review",
+      "Did the import keep both dated copies of the same report?",
+      "The last one looks like RoadTest_2026-09-18 (2).pdf.",
+      "8:54 AM",
+      "Both items are present. A conflict on the old filename triggered a rename.",
+      "Open \"September reports\" and compare the entries below.",
+      "RoadTest_2026-09-18.pdf",
+      "RoadTest_2026-09-18 (2).pdf",
+      "Verified 2 files, 0 skipped. Last update: 8:56 AM",
+      "Reply in thread"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "DC7E711FF5E091C3EC268BF83D9CC1D5A96128B8F53DB348B2A070DA51AF68F5",
+    "ExpectedLines": [
+      "Release notes & package review",
+      "Can you compare the file sizes for the .NET 8.0 and 9.0 builds?",
+      "The x64 zip is 9.72 MiB larger. The change is limited to native files.",
+      "I checked the DLLs under the following directory.",
+      "C:\\Apps\\Bridge.9.0.1\\bin\\win-x64\\runtimes\\win\\lib\\net9.0\\",
+      "Verified all 38 files against checksums.txt",
+      "OK, hold the 9.0.1 release until the ARM64 check passes."
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "3EB4544A231144F0894C5A5363B6F4D5F08256EC8D4A31CD8B261E18D65FE975",
+    "ExpectedLines": [
+      "RE: Order #000813-B / revision 2",
+      "Demo orders <purchasing+test@example.org>",
+      "Thu, Oct 8, 2026 at 10:49 AM",
+      "Could you confirm the 2-1/2\" adapter still ships on 10/19?",
+      "Our order lists 1,080 pcs at $7.60 each (excl. freight & tax).",
+      "Please send the revised drawing to parts.qa@example.org.",
+      "PO_000813-B_v2 (reviewed).pdf",
+      "2.03 MB"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "0C6E410588A980D38300E9168A24828FEA96255D6FBC87CBBADAF19951E6721D",
+    "ExpectedLines": [
+      "Couldn't open \"Quarter-end (final).xlsx\"",
+      "The file is in use. Close it and try again, or save a new copy.",
+      "Details",
+      "Path: \\\\files.example.org\\Shared\\Finance\\FY26\\Q4\\Quarter-end (final).xlsx",
+      "Error code: 0x80070020 (ERROR_SHARING_VIOLATION)",
+      "Correlation ID: 91098fb1-8f79-4bf5-96b3-1692f8774f0d",
+      "Save a copy",
+      "Try again"
+    ],
+    "Table": []
+  }
+]

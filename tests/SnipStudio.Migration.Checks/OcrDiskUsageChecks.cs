@@ -7,6 +7,7 @@ internal static partial class Program
     private static void CheckDiskUsageTable()
     {
         CheckDiskUsagePixels();
+        CheckDesktopTextRuns();
         using var session = new EditorSession();
         session.OpenImageBytes(CreateImage(1024, 300));
         var baseline = session.GetCaptureBaseline();
@@ -72,6 +73,48 @@ internal static partial class Program
         Check(session.PrepareRecognizedTable(missing)?.TabSeparatedText ==
             tsv.Replace("\t9.16 GiB\t", "\t\t", StringComparison.Ordinal),
             "An unread logical size stays blank without duplicating the physical size or shifting its timestamp");
+    }
+
+    private static void CheckDesktopTextRuns()
+    {
+        using var image = new Bitmap(480,154);
+        using var font = new Font("Segoe UI",14,GraphicsUnit.Pixel);
+        using var strong = new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel);
+        var result = new TextRecognitionResult { Available = true };
+        var rows = new (string Original, string Provider, Font Face)[]
+        {
+            ("Export_0014-A (draft).pdf", "(draft).pdf", strong),
+            ("System.IO.FileSystem.dll", "System.lO.FileSystem.dll", font),
+            ("Check totals & tax", "Check totals tax", font),
+            ("2 Error(s)", "2 Error(s)", font)
+        };
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.White);
+            for (int i=0;i<rows.Length;i++)
+            {
+                var row=rows[i];
+                int top=12+32*i;
+                var ink = Color.FromArgb(30,40,60);
+                TextRenderer.DrawText(g,row.Original,row.Face,new Point(30,top),ink,Color.White,flags);
+                int end=30+TextRenderer.MeasureText(g,row.Original,row.Face,Size.Empty,flags).Width;
+                int start=i==0 ? 145 : 30;
+                RectangleF bounds = new(start,top+3,end-start,15);
+                result.Lines.Add(InterruptedLine(row.Provider,bounds,(row.Provider,bounds)));
+            }
+        }
+        OcrFontProof.Recover(result,image,CancellationToken.None);
+        Check(result.Lines.Select(l=>l.Text).SequenceEqual(rows.Select(r=>r.Original)),
+            "Re-read missing attachment prefixes, ambiguous file letters and punctuation without dropping a leading count");
+        Check(result.Lines[0].Bounds.Left < 35 && result.Lines[0].Words.First().Text == "Export_0014-A",
+            "Recovered attachment text and selection extend back to the beginning of the filename");
+        var protectedRun = result.Lines[2];
+        protectedRun.Text = rows[2].Provider;
+        result.ProtectedGraphics.Add(protectedRun.Bounds);
+        OcrFontProof.Recover(result,image,CancellationToken.None);
+        Check(result.Lines[2] == protectedRun && protectedRun.Text == rows[2].Provider,
+            "The run reader leaves protected text areas untouched");
     }
 
     private static void CheckDiskUsagePixels()

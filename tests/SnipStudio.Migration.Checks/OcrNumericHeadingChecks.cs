@@ -33,6 +33,25 @@ internal static partial class Program
         Check(session.PrepareRecognizedTable(data)?.TabSeparatedText == expected &&
             session.PrepareRecognizedTextForCopy(data) == expected.Replace("\t\t", " ").Replace('\t', ' '),
             "Adjacent right-aligned number columns share their own left-aligned headings and preserve a missing ID");
+        var native = Snapshot([.. labels, .. headings, .. values]).NativeResult;
+        native.RawText = "native text";
+        var original = native.Lines.ToArray();
+        var ordered = new[] { 0, 5, 6, 1, 7, 10, 2, 8, 11, 3, 12, 4, 9, 13 }.Select(i => original[i]).ToArray();
+        EditorSession.OrderDenseTableRows(native);
+        Check(native.Lines.SequenceEqual(ordered) && native.RawText == "native text" &&
+            native.Text == string.Join(Environment.NewLine, ordered.Select(line => line.Text)),
+            "A dense numeric table uses row order without cloning cells, filling blanks, or changing raw evidence");
+        EditorSession.OrderDenseTableRows(native);
+        Check(native.Lines.SequenceEqual(ordered), "An already ordered table preserves all region identities");
+        var mixed = Snapshot([.. original, Run("Notes", 15, 5, 40)]).NativeResult;
+        var panels = mixed.Lines.ToArray();
+        EditorSession.OrderDenseTableRows(mixed);
+        Check(mixed.Lines.SequenceEqual(panels), "An unrelated footer prevents whole-image table reordering");
+        var code = Snapshot(original).NativeResult;
+        code.IsCodeLayout = true;
+        var before = code.Lines.ToArray();
+        EditorSession.OrderDenseTableRows(code);
+        Check(code.Lines.SequenceEqual(before), "Code indentation is not interpreted as a dense table");
         var separate = Snapshot([.. labels, .. headings, .. values, Run("Port", 165, 0, 30)]);
         Check(session.PrepareRecognizedTable(separate)?.TabSeparatedText ==
             "Job\tID\tPort\tCPU\r\nLoad\t\t0093\t1.0%\r\nLoad\t\t258\t0.0%\r\nSave\t\t\t15.0%\r\nPrint\t\t1,034\t2.5%",
