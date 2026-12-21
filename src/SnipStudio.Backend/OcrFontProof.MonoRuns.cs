@@ -54,99 +54,108 @@ internal static partial class OcrFontProof
                 result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
                 return true;
             }
-            using var sample = new Bitmap(96, Cell);
-            using var probe = Graphics.FromImage(sample);
-            var hints = runs.Skip(1).OrderByDescending(r => r.W).Select(r =>
-                (Run:r, Text:string.Join(" ",result.Lines.Where(l => l.Bounds.IntersectsWith(r.Area))
-                    .OrderBy(l => l.Bounds.Left).Select(l => l.Text))))
-                .Where(x => x.Text.Length >= 3 && x.Run.W >= 48).Take(4).ToArray();
-            if (hints.Length < 2) return false;
-            int attempts = 0;
-            foreach (int size in Enumerable.Range(10,14).OrderBy(n => Math.Abs(n - hints.Average(x => x.Run.H)*1.1)))
-            foreach (string family in new[] { "Consolas", "Cascadia Mono", "Courier New", "Lucida Console" })
-            {
-                using var font = new Font(family,size,GraphicsUnit.Pixel);
-                if (font.Name != family) continue;
-                foreach (var mode in new[] { TextRenderingHint.SystemDefault, TextRenderingHint.AntiAliasGridFit,
-                    TextRenderingHint.ClearTypeGridFit })
-                {
-                    token.ThrowIfCancellationRequested();
-                    bool gdi = mode == TextRenderingHint.SystemDefault;
-                    var face = new DesktopFace(family,size,FontStyle.Regular,gdi,false);
-                    probe.TextRenderingHint = g.TextRenderingHint = mode;
-                    if (!hints.Any(h => HasAnchor(h.Run,h.Text,font,face,sample,probe,fmt))) continue;
-                    if (++attempts > 8) return false;
-                    var lines = new List<TextLineRegion>();
-                    var origins = new List<int>();
-                    var budget = new WorkBudget();
-                    var cache = new Dictionary<(byte,byte),Atlas>();
-                    int pitch = 0;
-                    foreach (var run in runs.OrderByDescending(r => r.W))
-                    {
-                        token.ThrowIfCancellationRequested();
-                        if (result.ProtectedGraphics.Any(p => p.IntersectsWith(run.Area)) && run != runs[0]) break;
-                        using var brush = new SolidBrush(Gray(run.Pen));
-                        var key = (run.Paper,run.Pen);
-                        if (!cache.TryGetValue(key,out var atlas))
-                        {
-                            if (!raster.Reserve(94*Cell)) return false;
-                            cache[key] = atlas = MakeAtlas(font,mode,run.Paper,brush,fmt,gdi);
-                        }
-                        if (atlas.Space < 6 || atlas.IdenticalStems) break;
-                        pitch = (int)atlas.Space;
-                        string? value = gdi ? Decode(run,atlas,s =>
-                            raster.Reserve(run.W+2*Pad+8) && CellMatches(run,s,font,canvas,g),
-                            budget,token,static (_,_) => 0) :
-                            FractionalRow(run,atlas,font,fmt,canvas,g,brush,guides[run],raster,token);
-                        if (raster.Exhausted) return false;
-                        if (value == null && run == runs[0] && runs[1].Paper != run.Paper &&
-                            MonoHeading(result,source,run,fmt,token) is { } title)
-                        {
-                            lines.Add(title);
-                            continue;
-                        }
-                        if (value == null || budget.Exhausted ||
-                            result.ProtectedGraphics.Any(p => p.IntersectsWith(run.Area)) ||
-                            Words(run,value,font,g,fmt,gdi) is not { Count: > 0 } words) break;
-                        var next = new TextLineRegion { Text=value, Bounds=run.Area };
-                        next.Words.AddRange(words);
-                        lines.Add(next);
-                        origins.Add(run.Area.X-atlas.Glyphs.First(c => c.Letter == value[0]).Box.Left);
-                    }
-                    if (lines.Count != runs.Count || origins.Count < 3 ||
-                        lines.Count(l => l.Text.IndexOfAny(['(', ';', '=', '[', '{', '\\', '>']) >= 0) < 2 ||
-                        !CoversOriginal(result,lines.Concat(labels))) continue;
-
-                    // Only integral advances on a common origin prove literal
-                    // indentation. A separate editor gutter is not whitespace.
-                    if (gdi)
-                    {
-                        int margin = origins.Min();
-                        if (origins.Any(x => (x-margin)%pitch != 0 || x-margin > pitch*80)) continue;
-                        int index = 0;
-                        foreach (var line in lines)
-                            if (line.ExcludedGraphicBounds.IsEmpty)
-                                line.Text = new string(' ',(origins[index++]-margin)/pitch) + line.Text;
-                    }
-                    lines.AddRange(labels);
-                    lines.Sort((a,b) => a.Bounds.Top.CompareTo(b.Bounds.Top));
-                    token.ThrowIfCancellationRequested();
-                    result.Lines.Clear();
-                    result.Lines.AddRange(lines);
-                    foreach (var line in lines)
-                        if (!line.ExcludedGraphicBounds.IsEmpty && !result.ProtectedGraphics.Contains(line.ExcludedGraphicBounds))
-                            result.ProtectedGraphics.Add(line.ExcludedGraphicBounds);
-                    // Text already includes all verified whitespace. The
-                    // heuristic layout pass would indent these rows twice.
-                    result.IsCodeLayout = false;
-                    result.Text = string.Join(Environment.NewLine,lines.Select(l => l.Text));
-                    return true;
-                }
-            }
+            return TryCellRows(result,runs,labels,canvas,g,fmt,raster,token,source,guides);
         }
         catch (Exception e) when (e is ArgumentException or ExternalException or InvalidOperationException)
         {
             // The provider's result is retained on an unavailable font or raster.
+        }
+        return false;
+    }
+
+    private static bool TryCellRows(TextRecognitionResult result,List<Strip> runs,List<TextLineRegion> labels,
+        Bitmap canvas,Graphics g,StringFormat fmt,MonoRaster raster,CancellationToken token,
+        Bitmap? source=null,Dictionary<Strip,List<MonoGuide>>? guides=null)
+    {
+        using var sample = new Bitmap(96, Cell);
+        using var probe = Graphics.FromImage(sample);
+        var hints = runs.Skip(1).OrderByDescending(r => r.W).Select(r =>
+            (Run:r, Text:string.Join(" ",result.Lines.Where(l => l.Bounds.IntersectsWith(r.Area))
+                .OrderBy(l => l.Bounds.Left).Select(l => l.Text))))
+            .Where(x => x.Text.Length >= 3 && x.Run.W >= 48).Take(4).ToArray();
+        if (hints.Length < 2) return false;
+        int attempts = 0;
+        foreach (int size in Enumerable.Range(10,14).OrderBy(n => Math.Abs(n - hints.Average(x => x.Run.H)*1.1)))
+        foreach (string family in new[] { "Consolas", "Cascadia Mono", "Courier New", "Lucida Console" })
+        {
+            using var font = new Font(family,size,GraphicsUnit.Pixel);
+            if (font.Name != family) continue;
+            foreach (var mode in new[] { TextRenderingHint.SystemDefault, TextRenderingHint.AntiAliasGridFit,
+                TextRenderingHint.ClearTypeGridFit })
+            {
+                token.ThrowIfCancellationRequested();
+                bool gdi = mode == TextRenderingHint.SystemDefault;
+                if (!gdi && guides==null) continue;
+                var face = new DesktopFace(family,size,FontStyle.Regular,gdi,false);
+                probe.TextRenderingHint = g.TextRenderingHint = mode;
+                if (!hints.Any(h => HasAnchor(h.Run,h.Text,font,face,sample,probe,fmt))) continue;
+                if (++attempts > 8) return false;
+                var lines = new List<TextLineRegion>();
+                var origins = new List<int>();
+                var budget = new WorkBudget();
+                var cache = new Dictionary<(byte,byte),Atlas>();
+                int pitch = 0;
+                foreach (var run in runs.OrderByDescending(r => r.W))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (result.ProtectedGraphics.Any(p => p.IntersectsWith(run.Area)) && run != runs[0]) break;
+                    using var brush = new SolidBrush(Gray(run.Pen));
+                    var key = (run.Paper,run.Pen);
+                    if (!cache.TryGetValue(key,out var atlas))
+                    {
+                        if (!raster.Reserve(94*Cell)) return false;
+                        cache[key] = atlas = MakeAtlas(font,mode,run.Paper,brush,fmt,gdi);
+                    }
+                    if (atlas.Space < 6 || atlas.IdenticalStems) break;
+                    pitch = (int)atlas.Space;
+                    string? value = gdi ? Decode(run,atlas,s =>
+                        raster.Reserve(run.W+2*Pad+8) && CellMatches(run,s,font,canvas,g),
+                        budget,token,static (_,_) => 0) :
+                        FractionalRow(run,atlas,font,fmt,canvas,g,brush,guides![run],raster,token);
+                    if (raster.Exhausted) return false;
+                    if (value == null && source!=null && run == runs[0] && runs[1].Paper != run.Paper &&
+                        MonoHeading(result,source,run,fmt,token) is { } title)
+                    {
+                        lines.Add(title);
+                        continue;
+                    }
+                    if (value == null || budget.Exhausted ||
+                        result.ProtectedGraphics.Any(p => p.IntersectsWith(run.Area)) ||
+                        Words(run,value,font,g,fmt,gdi) is not { Count: > 0 } words) break;
+                    var next = new TextLineRegion { Text=value, Bounds=run.Area };
+                    next.Words.AddRange(words);
+                    lines.Add(next);
+                    origins.Add(run.Area.X-atlas.Glyphs.First(c => c.Letter == value[0]).Box.Left);
+                }
+                if (lines.Count != runs.Count || origins.Count < 3 ||
+                    lines.Count(l => l.Text.IndexOfAny(['(', ';', '=', '[', '{', '\\', '>']) >= 0) < 2 ||
+                    !CoversOriginal(result,lines.Concat(labels))) continue;
+
+                // Only integral advances on a common origin prove literal
+                // indentation. A separate editor gutter is not whitespace.
+                if (gdi)
+                {
+                    int margin = origins.Min();
+                    if (origins.Any(x => (x-margin)%pitch != 0 || x-margin > pitch*80)) continue;
+                    int index = 0;
+                    foreach (var line in lines)
+                        if (line.ExcludedGraphicBounds.IsEmpty)
+                            line.Text = new string(' ',(origins[index++]-margin)/pitch) + line.Text;
+                }
+                lines.AddRange(labels);
+                lines.Sort((a,b) => a.Bounds.Top.CompareTo(b.Bounds.Top));
+                token.ThrowIfCancellationRequested();
+                result.Lines.Clear();
+                result.Lines.AddRange(lines);
+                foreach (var line in lines)
+                    if (!line.ExcludedGraphicBounds.IsEmpty && !result.ProtectedGraphics.Contains(line.ExcludedGraphicBounds))
+                        result.ProtectedGraphics.Add(line.ExcludedGraphicBounds);
+                // Text already includes all verified whitespace. The
+                // heuristic layout pass would indent these rows twice.
+                result.IsCodeLayout = false;
+                result.Text = string.Join(Environment.NewLine,lines.Select(l => l.Text));
+                return true;
+            }
         }
         return false;
     }
@@ -186,7 +195,7 @@ internal static partial class OcrFontProof
             body.Length==runs.Count-2 && !CoveredPanel(runs[^1],false)) return false;
         // Only the body is replaced. Keep coverage checks and changes to
         // recognition clips off the native panel objects, even on failure.
-        var original=new TextRecognitionResult();
+        var original=new TextRecognitionResult { RecoveryRawText=result.RecoveryRawText };
         original.Lines.AddRange(result.Lines.Where(l=>!panels.Contains(l)));
         original.ProtectedGraphics.AddRange(result.ProtectedGraphics);
         bool CommitBody(List<TextLineRegion> lines)
@@ -207,6 +216,10 @@ internal static partial class OcrFontProof
         var raster=new MonoRaster(canvas.Width);
         // ClearType has fewer green levels than grayscale antialiasing.
         int levels=first.Ink.Distinct().Count();
+        // An opaque GDI cell may include an extra fringe shade. Only its
+        // full raster and a common integral origin prove indentation.
+        if (levels==8 && TryCellRows(original,body.ToList(),[],canvas,g,fmt,raster,token))
+            return CommitBody(original.Lines);
         if (levels<=8)
             return ScaledEditor(body.ToList(),fmt,raster,token,panelBody:original) is { } scaled &&
                 CommitBody(scaled);
@@ -335,7 +348,7 @@ internal static partial class OcrFontProof
     // the rounded font size. Verify every non-overlapping glyph and all the
     // intervening paper, then require a common physical column grid.
     private sealed record PhaseGlyph(char Value,float Bearing,int Top,int Width,int Height,byte[] Ink);
-    private readonly record struct EdgeShade(char Letter,int X,int Y,float Bearing,int Direction);
+    private readonly record struct EdgeShade(char Letter,int X,int Y,float Bearing,int Direction,int Column);
     private static List<PhaseGlyph>? PhaseAlphabet(Strip s,Font font,StringFormat format,MonoRaster raster,
         CancellationToken token,float? baseline=null)
     {
@@ -391,6 +404,33 @@ internal static partial class OcrFontProof
         return null;
     }
 
+    // A second read can confirm an entire line when only a distant stem
+    // differs in the first read. It cannot supply or change any glyph.
+    private static bool ConfirmPanelLine(TextRecognitionResult body,TextLineRegion decoded,int column)
+    {
+        foreach (var native in body.Lines)
+        {
+            if (native.Text.Length!=decoded.Text.Length ||
+                Math.Abs(native.Bounds.Left-decoded.Bounds.Left)>3 ||
+                Math.Abs(native.Bounds.Right-decoded.Bounds.Right)>3 ||
+                Math.Abs(native.Bounds.Top-decoded.Bounds.Top)>3 ||
+                Math.Abs(native.Bounds.Bottom-decoded.Bounds.Bottom)>3) continue;
+            if (native.Text==decoded.Text) return true;
+            int count=0;
+            for (int i=0;i<decoded.Text.Length;i++)
+            {
+                if (native.Text[i]==decoded.Text[i]) continue;
+                if (++count>1 || Math.Abs(i-column)<6 ||
+                    native.Text[i] is not ('1' or 'I' or 'l') ||
+                    decoded.Text[i] is not ('1' or 'I' or 'l')) { count=-1; break; }
+            }
+            if (count==1 && !string.IsNullOrEmpty(body.RecoveryRawText) &&
+                body.RecoveryRawText.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries)
+                    .Contains(decoded.Text,StringComparer.Ordinal)) return true;
+        }
+        return false;
+    }
+
     private static List<TextLineRegion>? ScaledEditor(List<Strip> runs,StringFormat format,MonoRaster raster,
         CancellationToken token, bool independentCells=false,TextRecognitionResult? panelBody=null)
     {
@@ -441,11 +481,7 @@ internal static partial class OcrFontProof
             // Corrections elsewhere still require exact pixels. Otherwise
             // require the same repeated edge at distinct glyph positions.
             bool confirmed=panelBody!=null && edges is { Count:1 } && edgeLine!=null &&
-                edgeLine.Text.Length>=10 && panelBody.Lines.Any(l=>l.Text==edgeLine.Text &&
-                    Math.Abs(l.Bounds.Left-edgeLine.Bounds.Left)<=3 &&
-                    Math.Abs(l.Bounds.Right-edgeLine.Bounds.Right)<=3 &&
-                    Math.Abs(l.Bounds.Top-edgeLine.Bounds.Top)<=3 &&
-                    Math.Abs(l.Bounds.Bottom-edgeLine.Bounds.Bottom)<=3);
+                edgeLine.Text.Length>=10 && ConfirmPanelLine(panelBody,edgeLine,edges[0].Column);
             if (!confirmed && edges is { Count: > 0 } && (edges.Count<3 ||
                 edges.Select(e=>(e.Letter,e.X,e.Y,e.Direction)).Distinct().Count()!=1 ||
                 edges.Select(e=>e.Bearing).Distinct().Count()<2))
@@ -521,7 +557,7 @@ internal static partial class OcrFontProof
                     if (edges==null || edge!=null || rowEdge!=null || !char.IsAsciiLetter(glyph.Value) ||
                         k==0 || k==glyph.Width-1 || y<=y0 || y>=y0+glyph.Height-1 ||
                         !SameInk(v,observed,s)) { ok=false; break; }
-                    edge=new(glyph.Value,k,y-y0,glyph.Bearing,Math.Sign(observed-v));
+                    edge=new(glyph.Value,k,y-y0,glyph.Bearing,Math.Sign(observed-v),row.Text.Length+gap);
                 }
                 if (!ok) continue;
                 if (selected!=null && (selected.Value!=glyph.Value || selected.Width!=glyph.Width))
@@ -626,7 +662,7 @@ internal static partial class OcrFontProof
         int a0=0,b0=w;
         while (a0<w && pixels[a0]==bg[0]) a0++;
         while (b0>a0 && pixels[b0-1]==bg[0]) b0--;
-        if (a0>0 && b0<w && b0-a0>=24)
+        if (b0<w && b0-a0>=24)
         {
             byte shade=pixels[a0];
             int row=0;

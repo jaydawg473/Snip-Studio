@@ -1,0 +1,673 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "3262BB62816B525AEECB52E58159CCC267CEF6A3C44B0B483BD8F4F33BB2A20A",
+    "ExpectedLines": [
+      "Folder path",
+      "Modified",
+      "Owner",
+      "Size",
+      "D:\\Workspaces\\Hearth & Loom\\Q4_Art\\Print-ready (2)",
+      "11/04/2026 09:12",
+      "A. Ince",
+      "87 MB",
+      "D:\\Workspaces\\Hearth & Loom\\Q4_Art\\Proofs_v0.9",
+      "10/31/2026 13:01",
+      "R. Olin",
+      "2.1 GB",
+      "D:\\Contracts\\2026-08\\Blue Crane Ltd\\PO #17001",
+      "09/20/2026 18:14",
+      "17 KB",
+      "F:\\Exports\\Bin_01\\shift-B\\2026.11.05\\photos",
+      "11/05/2026 05:28",
+      "K. Finn",
+      "540 MB",
+      "F:\\Exports\\Bin_01\\shift-B\\2026.11.05\\logs",
+      "11/05/2026 05:29",
+      "K. Finn",
+      "8 KB",
+      "\\\\cedar-02\\Design share\\Tiles\\12 x 8\\V3_Frost",
+      "10/14/2026 16:51",
+      "T. Li",
+      "C:\\Users\\will\\Documents\\Lab 11\\Rx-01\\Batch 8",
+      "08/30/2026 10:29",
+      "W. Hall",
+      "954 KB"
+    ],
+    "Table": [
+      [
+        "Folder path",
+        "Modified",
+        "Owner",
+        "Size"
+      ],
+      [
+        "D:\\Workspaces\\Hearth & Loom\\Q4_Art\\Print-ready (2)",
+        "11/04/2026 09:12",
+        "A. Ince",
+        "87 MB"
+      ],
+      [
+        "D:\\Workspaces\\Hearth & Loom\\Q4_Art\\Proofs_v0.9",
+        "10/31/2026 13:01",
+        "R. Olin",
+        "2.1 GB"
+      ],
+      [
+        "D:\\Contracts\\2026-08\\Blue Crane Ltd\\PO #17001",
+        "09/20/2026 18:14",
+        "",
+        "17 KB"
+      ],
+      [
+        "F:\\Exports\\Bin_01\\shift-B\\2026.11.05\\photos",
+        "11/05/2026 05:28",
+        "K. Finn",
+        "540 MB"
+      ],
+      [
+        "F:\\Exports\\Bin_01\\shift-B\\2026.11.05\\logs",
+        "11/05/2026 05:29",
+        "K. Finn",
+        "8 KB"
+      ],
+      [
+        "\\\\cedar-02\\Design share\\Tiles\\12 x 8\\V3_Frost",
+        "10/14/2026 16:51",
+        "T. Li",
+        ""
+      ],
+      [
+        "C:\\Users\\will\\Documents\\Lab 11\\Rx-01\\Batch 8",
+        "08/30/2026 10:29",
+        "W. Hall",
+        "954 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "0063310B9B1A0B23C4698B7A8E1AB92E52B4CB4B6B270922AB3D6C42FFC68474",
+    "ExpectedLines": [
+      "Ref.",
+      "Ledger entry",
+      "Units",
+      "Cost per unit",
+      "Tax",
+      "Amount",
+      "0048",
+      "Cable kit, 3/8 in.",
+      "12",
+      "$18.25",
+      "$0.00",
+      "$219.00",
+      "0049",
+      "Pilot light (amber)",
+      "4",
+      "$2.75",
+      "$0.88",
+      "$11.88",
+      "0050",
+      "Overnight freight",
+      "1",
+      "$92.00",
+      "$92.00",
+      "0051",
+      "Return credit",
+      "-1",
+      "$31.90",
+      "($31.90)",
+      "0052",
+      "SS latch & plate",
+      "200",
+      "$6.25",
+      "$100.00",
+      "$1,350.00",
+      "0053",
+      "Shim, 0.0125\"",
+      "8",
+      "$0.15",
+      "$0.10",
+      "$1.30",
+      "0054",
+      "Shop supplies",
+      "1",
+      "$21.75",
+      "$1.74",
+      "$23.49"
+    ],
+    "Table": [
+      [
+        "Ref.",
+        "Ledger entry",
+        "Units",
+        "Cost per unit",
+        "Tax",
+        "Amount"
+      ],
+      [
+        "0048",
+        "Cable kit, 3/8 in.",
+        "12",
+        "$18.25",
+        "$0.00",
+        "$219.00"
+      ],
+      [
+        "0049",
+        "Pilot light (amber)",
+        "4",
+        "$2.75",
+        "$0.88",
+        "$11.88"
+      ],
+      [
+        "0050",
+        "Overnight freight",
+        "1",
+        "$92.00",
+        "",
+        "$92.00"
+      ],
+      [
+        "0051",
+        "Return credit",
+        "-1",
+        "$31.90",
+        "",
+        "($31.90)"
+      ],
+      [
+        "0052",
+        "SS latch & plate",
+        "200",
+        "$6.25",
+        "$100.00",
+        "$1,350.00"
+      ],
+      [
+        "0053",
+        "Shim, 0.0125\"",
+        "8",
+        "$0.15",
+        "$0.10",
+        "$1.30"
+      ],
+      [
+        "0054",
+        "Shop supplies",
+        "1",
+        "$21.75",
+        "$1.74",
+        "$23.49"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "9BCB6B91A84ECBBB3176F0CB12AB4AEB3949AB661DBF943A45F272D5E2854C23",
+    "ExpectedLines": [
+      "Node",
+      "Channel",
+      "Last seen (UTC)",
+      "RTT",
+      "State",
+      "Route",
+      "M04",
+      "ch. 09",
+      "15:01:44.802",
+      "87 ms",
+      "Waiting",
+      "west/4",
+      "V11",
+      "ch. 11",
+      "15:01:45.019",
+      "15 ms",
+      "Syncing",
+      "east/11",
+      "L01",
+      "ch. 01",
+      "15:01:45.127",
+      "9 ms",
+      "Online",
+      "east/1",
+      "K07",
+      "14:51:09.330",
+      "Paused",
+      "F12",
+      "ch. 12",
+      "15:01:44.917",
+      "50 ms",
+      "Syncing",
+      "aux/12",
+      "G10",
+      "ch. 10",
+      "15:01:45.118",
+      "11 ms",
+      "Online",
+      "aux/10",
+      "M04",
+      "ch. 19",
+      "15:01:44.880",
+      "95 ms",
+      "Waiting",
+      "west/19",
+      "T08",
+      "ch. 08",
+      "15:01:45.000",
+      "32 ms",
+      "Syncing",
+      "east/8"
+    ],
+    "Table": [
+      [
+        "Node",
+        "Channel",
+        "Last seen (UTC)",
+        "RTT",
+        "State",
+        "Route"
+      ],
+      [
+        "M04",
+        "ch. 09",
+        "15:01:44.802",
+        "87 ms",
+        "Waiting",
+        "west/4"
+      ],
+      [
+        "V11",
+        "ch. 11",
+        "15:01:45.019",
+        "15 ms",
+        "Syncing",
+        "east/11"
+      ],
+      [
+        "L01",
+        "ch. 01",
+        "15:01:45.127",
+        "9 ms",
+        "Online",
+        "east/1"
+      ],
+      [
+        "K07",
+        "",
+        "14:51:09.330",
+        "",
+        "Paused",
+        ""
+      ],
+      [
+        "F12",
+        "ch. 12",
+        "15:01:44.917",
+        "50 ms",
+        "Syncing",
+        "aux/12"
+      ],
+      [
+        "G10",
+        "ch. 10",
+        "15:01:45.118",
+        "11 ms",
+        "Online",
+        "aux/10"
+      ],
+      [
+        "M04",
+        "ch. 19",
+        "15:01:44.880",
+        "95 ms",
+        "Waiting",
+        "west/19"
+      ],
+      [
+        "T08",
+        "ch. 08",
+        "15:01:45.000",
+        "32 ms",
+        "Syncing",
+        "east/8"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "DBF4A977184BAF392FF690B55CDB39228A77AB08FE0BDD9B10B3048CBAAAE5FA",
+    "ExpectedLines": [
+      "Lot",
+      "Species / variety",
+      "Rack",
+      "Count",
+      "Grade",
+      "A-13",
+      "Maple, silver",
+      "W-08",
+      "14",
+      "A",
+      "A-14",
+      "Oak, pin",
+      "W-09",
+      "120",
+      "B+",
+      "B-01",
+      "Willow (dwarf)",
+      "7",
+      "C-08",
+      "Elm, 'Frontier'",
+      "S-02",
+      "55",
+      "A-",
+      "C-09",
+      "Ash, green",
+      "S-03",
+      "6",
+      "B",
+      "D-11",
+      "Birch, paper",
+      "E-10",
+      "41",
+      "A+"
+    ],
+    "Table": [
+      [
+        "Lot",
+        "Species / variety",
+        "Rack",
+        "Count",
+        "Grade"
+      ],
+      [
+        "A-13",
+        "Maple, silver",
+        "W-08",
+        "14",
+        "A"
+      ],
+      [
+        "A-14",
+        "Oak, pin",
+        "W-09",
+        "120",
+        "B+"
+      ],
+      [
+        "B-01",
+        "Willow (dwarf)",
+        "",
+        "7",
+        ""
+      ],
+      [
+        "C-08",
+        "Elm, 'Frontier'",
+        "S-02",
+        "55",
+        "A-"
+      ],
+      [
+        "C-09",
+        "Ash, green",
+        "S-03",
+        "6",
+        "B"
+      ],
+      [
+        "D-11",
+        "Birch, paper",
+        "E-10",
+        "41",
+        "A+"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "71A135316990A7E969186EA50789AD716CF9C11F13F38029DC67FEF8307F5AC5",
+    "ExpectedLines": [
+      "Key",
+      "Document title",
+      "Rev.",
+      "Editor",
+      "Due",
+      "Note",
+      "S1",
+      "Side panel - left",
+      "06",
+      "J. Ingles",
+      "05 Mar",
+      "Use DWG-427",
+      "S2",
+      "Side panel - right",
+      "07",
+      "J. Ingles",
+      "06 Mar",
+      "Match S1",
+      "I3",
+      "Intake, 5\" round",
+      "B",
+      "H. Ho",
+      "08 Mar",
+      "V4",
+      "Vane assembly",
+      "A.1",
+      "11 Mar",
+      "Check 0.8 mm",
+      "B5",
+      "Base & stand",
+      "02",
+      "D. Barr",
+      "12 Mar",
+      "Hold / QA",
+      "R6",
+      "Return plenum",
+      "D",
+      "T. Yi",
+      "Verify 1:8",
+      "F7",
+      "Finish options",
+      "01",
+      "E. Hill",
+      "15 Mar",
+      "RAL 9010"
+    ],
+    "Table": [
+      [
+        "Key",
+        "Document title",
+        "Rev.",
+        "Editor",
+        "Due",
+        "Note"
+      ],
+      [
+        "S1",
+        "Side panel - left",
+        "06",
+        "J. Ingles",
+        "05 Mar",
+        "Use DWG-427"
+      ],
+      [
+        "S2",
+        "Side panel - right",
+        "07",
+        "J. Ingles",
+        "06 Mar",
+        "Match S1"
+      ],
+      [
+        "I3",
+        "Intake, 5\" round",
+        "B",
+        "H. Ho",
+        "08 Mar",
+        ""
+      ],
+      [
+        "V4",
+        "Vane assembly",
+        "A.1",
+        "",
+        "11 Mar",
+        "Check 0.8 mm"
+      ],
+      [
+        "B5",
+        "Base & stand",
+        "02",
+        "D. Barr",
+        "12 Mar",
+        "Hold / QA"
+      ],
+      [
+        "R6",
+        "Return plenum",
+        "D",
+        "T. Yi",
+        "",
+        "Verify 1:8"
+      ],
+      [
+        "F7",
+        "Finish options",
+        "01",
+        "E. Hill",
+        "15 Mar",
+        "RAL 9010"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "0BAB728B9C40700CEF94AEA36446195139333E7763A4C2BB7302ECFC36A2748C",
+    "ExpectedLines": [
+      "# packing-floor",
+      "3 members",
+      "Ari Lowe",
+      "09:03 AM",
+      "Does bin B-11 still have the 1/4\" clips?",
+      "I need 24 for the second run (job #0410).",
+      "Noel Wu",
+      "09:05 AM",
+      "Only 16 left. Try aisle 4, shelf C.",
+      "Ari Lowe",
+      "09:08 AM",
+      "Found a full box! Thanks, Noel.",
+      "Message #packing-floor"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "FFBC304206DE7DAE319DEB3B577A33F925D27D22C6F76C9FE14E8308AE7F1EAD",
+    "ExpectedLines": [
+      "cost_rules.py",
+      "# Keep the invoice order, including repeats.",
+      "def line_totals(rows, tax=0.085):",
+      "    totals = []",
+      "    for item in rows:",
+      "        qty = item[\"qty\"]",
+      "        if qty is None:",
+      "            continue",
+      "        net = qty * item[\"price\"]",
+      "        totals.append(round(net * (1 + tax), 2))",
+      "    return totals",
+      "Python",
+      "Spaces: 4",
+      "UTF-8",
+      "Ln 10, Col 18"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "47E35CB897DAD808D210420919B516C467C35B657E0F42CE433250431620CE3A",
+    "ExpectedLines": [
+      "Export shipment list",
+      "File name:",
+      "North_Port-2026-08 (final).csv",
+      "Delimiter:",
+      "Comma (,)",
+      "Encoding:",
+      "UTF-8 with BOM",
+      "Include column headings",
+      "Existing files will be kept.",
+      "Export",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "FC5E324AA21A67F8401A5A74C7032B16B1CB0DDAB1033C8BEDF6C7CB2A2DF853",
+    "ExpectedLines": [
+      "Daily notes",
+      "Saved at 8:29 AM",
+      "Opening checklist",
+      "Friday, June 12",
+      "• Count till #2 ($150.00 float).",
+      "• Collect keys A, B & F from the lockbox.",
+      "• Set out “Back at 1:30” cards.",
+      "• Print today’s list (File > Print, Ctrl+P).",
+      "• Order 6 × 9 envelopes, item EX-09."
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "D04A7651F510A0E90764F5A87478DD11FB6C708AB01EF33E1F638AF22BAC9479",
+    "ExpectedLines": [
+      "Inbox",
+      "Archive",
+      "Reply all",
+      "Forward",
+      "Re: Delivery window (PO 00804)",
+      "Mila Hart <mila@bayline.example>",
+      "Tue 11:47 AM",
+      "To: Owen Li",
+      "Hi Owen,",
+      "Can we move pickup to 2:15–2:45 pm? Dock 3 is booked.",
+      "Please bring the signed B/L and two copies of INV-0048.",
+      "Thanks, Mila"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "AAA651AD86FFBE2613745C359007FEC3A0E01F97ACD507BC11D4791E8491D5E0",
+    "ExpectedLines": [
+      "Build output",
+      "Clear",
+      "PS D:\\demo\\labeler> .\\verify.ps1 -Mode Quick",
+      "[14:07:11] Reading rules\\pack-01.json ...",
+      "[14:07:12] Loaded 104 entries (3 groups).",
+      "WARN: Label \"In/Out\" is wider than 64 px.",
+      "[14:07:13] Wrote out\\labels-preview.pdf",
+      "Done: 103 passed, 1 warning, 0 failed.",
+      "PS D:\\demo\\labeler>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "B51ADBAA7BB3B70ABFB994D4C0077A18784FBD625319765F382A5A6F19F2A095",
+    "ExpectedLines": [
+      "Audio settings",
+      "Output device",
+      "Speakers (USB Audio 2.0)",
+      "Volume",
+      "68%",
+      "Balance",
+      "L 50",
+      "R 50",
+      "Test sound",
+      "Apply",
+      "Close"
+    ],
+    "Table": []
+  }
+]

@@ -15,7 +15,7 @@ internal static partial class OcrFontProof
         if (!result.Available || result.IsCodeLayout || result.Lines.Count is < 3 or > 160) return false;
         try
         {
-            if (TryReadBandedGrid(result, source, token)) return true;
+            if (TryReadBandedGrid(result, source, token, requireUnique:true)) return true;
             return TryReadMonoRows(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or
@@ -27,7 +27,8 @@ internal static partial class OcrFontProof
 
     // A list can have alternating backgrounds but dividers only in the
     // heading. Confirm the full grid before using a divider below it.
-    private static bool TryReadBandedGrid(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    private static bool TryReadBandedGrid(TextRecognitionResult result, Bitmap source, CancellationToken token,
+        bool requireUnique=false)
     {
         int width=source.Width, height=source.Height;
         if (width<220 || height<80 || width>2800 || height>1800 || result.Lines.Count<10 ||
@@ -155,6 +156,44 @@ internal static partial class OcrFontProof
         var grid=new OcrGridRecovery.Grid(edges.ToArray(),bands.Select(b=>b.Top-1).Append(height).ToArray());
         var cells=new List<Strip>();
         var icons=new List<Rectangle>();
+        // A small status dot is not a character. Require a single solid
+        // colour, contiguous runs narrowing towards both ends, a clear
+        // gutter and the same footprint on every data row.
+        Rectangle StatusDot(Rectangle box,int first,int last,int paper)
+        {
+            int size=last-first;
+            if(size is <6 or >18 || last+4>=box.Right || bands.Count<5) return Rectangle.Empty;
+            int top=box.Bottom,bottom=-1,ink=0,colour=0;
+            var spans=new List<int>();
+            for(int y=box.Top;y<box.Bottom;y++)
+            {
+                int n=0,prev=-1;
+                for(int x=first;x<last+4;x++)
+                {
+                    if(Shade(x,y)==paper) continue;
+                    if(x>=last || n>0 && x!=prev+1) return Rectangle.Empty;
+                    int i=(y*width+x)*4;
+                    int rgb=pixels[i]+(pixels[i+1]<<8)+(pixels[i+2]<<16);
+                    if(pixels[i+3]!=255 || ink>0 && rgb!=colour ||
+                        Math.Abs(pixels[i]-pixels[i+2])<48) return Rectangle.Empty;
+                    colour=rgb;
+                    n++;
+                    ink++;
+                    prev=x;
+                }
+                if(n==0) continue;
+                if(bottom>=0 && y!=bottom) return Rectangle.Empty;
+                top=Math.Min(top,y);
+                bottom=y+1;
+                spans.Add(n);
+            }
+            if(Math.Abs(spans.Count-size)>1 || Math.Abs(top+bottom-box.Top-box.Bottom)>4 ||
+                spans[0]>=size || spans[^1]>=size || spans.Max()!=size ||
+                ink*3<size*spans.Count*2 || !spans.SequenceEqual(spans.AsEnumerable().Reverse()))
+                return Rectangle.Empty;
+            var dot=Rectangle.FromLTRB(first,top,last,bottom);
+            return result.Lines.Any(l=>l.Bounds.IntersectsWith(dot)) ? Rectangle.Empty : dot;
+        }
         for(int row=0;row<bands.Count;row++)
         for(int col=0;col<edges.Count-1;col++)
         {
@@ -176,7 +215,13 @@ internal static partial class OcrFontProof
                     int last=first;
                     while(last<left+48 && Enumerable.Range(box.Top,box.Height).Any(y=>Shade(last,y)!=b.Color)) last++;
                     int side=last-first;
-                    if(side>=12 && side<=box.Height-2)
+                    var dot=StatusDot(box,first,last,b.Color);
+                    if(!dot.IsEmpty)
+                    {
+                        icons.Add(dot);
+                        box=Rectangle.FromLTRB(dot.Right+1,box.Top,box.Right,box.Bottom);
+                    }
+                    else if(side>=12 && side<=box.Height-2)
                     {
                         var icon=new Rectangle(first,box.Top+(box.Height-side)/2,side,side);
                         // Transparent icon margins can make the apparent ink
@@ -234,6 +279,8 @@ internal static partial class OcrFontProof
         using var fmt=StringFormat.GenericTypographic;
         fmt.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         var budget=new WorkBudget();
+        var labels=new HashSet<RectangleF>();
+        bool retainedAmbiguity=false;
         int Group(Strip cell) => cell.Area.Top<head.Bottom ? -1 :
             borderless ? edges.FindIndex(x=>x>cell.Area.Left) : 0;
         foreach(var group in cells.GroupBy(Group))
@@ -276,13 +323,46 @@ internal static partial class OcrFontProof
                             atlas=MakeAtlas(face,TextRenderingHint.SystemDefault,s.Paper,pen,fmt,true);
                             maps.Add((s.Paper,s.Pen),atlas);
                         }
-                        text=Decode(s,atlas,value=>Matches(value) &&
-                            (!atlas.IdenticalStems || KeepsIdenticalLetters(value,s.Row.Text)),budget,token,Pair);
+                        string? firstMatch=null;
+                        bool stemTie=false;
+                        text=Decode(s,atlas,value=>
+                        {
+                            if(!Matches(value) || atlas.IdenticalStems && !KeepsIdenticalLetters(value,s.Row.Text))
+                                return false;
+                            firstMatch ??= value;
+                            stemTie=atlas.IdenticalStems && firstMatch!=value &&
+                                firstMatch.Replace('l','I')==value.Replace('l','I');
+                            return true;
+                        },budget,token,Pair);
+                        // A capital I and lowercase l can have identical pixels.
+                        // Never skip the second OCR pass on a tie. Afterwards
+                        // retain the single aligned native token, without
+                        // choosing a spelling or losing unrelated cells.
+                        if(text==null && !requireUnique && !retainedAmbiguity && stemTie &&
+                            group.Key>=0 && firstMatch!=null && firstMatch.Length==s.Row.Text.Length &&
+                            firstMatch.Zip(s.Row.Text).All(p=>p.First==p.Second ||
+                                p.First is 'I' or 'l' && p.Second is 'I' or 'l' or '1') &&
+                            result.Lines.Any(l=>l.Text==s.Row.Text && l.Words.Count==1 &&
+                                Math.Abs(l.Bounds.Left-s.Area.Left)<=1 && Math.Abs(l.Bounds.Right-s.Area.Right)<=1 &&
+                                Math.Abs(l.Bounds.Top-s.Area.Top)<=1 && Math.Abs(l.Bounds.Bottom-s.Area.Bottom)<=1))
+                        {
+                            retainedAmbiguity=true;
+                            text=s.Row.Text;
+                        }
                     }
                     if(text==null || Words(s,text,face,g,fmt,true) is not {Count:>0} words) continue;
                     s.Row.Text=text;
                     s.Row.Bounds=s.Area;
                     s.Row.Words.AddRange(words);
+                    // A short heading can be misclassified as the icon of
+                    // the next heading. Require native agreement, a matching
+                    // rectangle and an exact full-colour raster before release.
+                    if(group.Key<0 && s.Area.Left>=2 && text.Length>=2 && text.All(char.IsLetter) &&
+                        result.Lines.Any(l=>l.Text==text && l.Bounds.IntersectsWith(s.Area)))
+                        foreach(var mark in result.ProtectedGraphics)
+                            if(((RectangleF)s.Area).Contains(mark) && s.Area.Width-mark.Width<=2 &&
+                                s.Area.Height==mark.Height && VerifyCellColors(source,s,text,face,canvas,g))
+                                labels.Add(mark);
                     break;
                 }
                 if(cell.Row.Words.Count==0 || budget.Exhausted) return false;
@@ -351,6 +431,7 @@ internal static partial class OcrFontProof
                 cell.RecognitionClipBounds.Contains(Rectangle.Round(l.Bounds)));
         }
         var numbers=result.ProtectedGraphics.Where(ConfirmedNumber).ToHashSet();
+        numbers.UnionWith(labels);
         if(!CoversOriginal(result,lines,Divider,numbers)) return false;
         token.ThrowIfCancellationRequested();
         result.ProtectedGraphics.RemoveAll(numbers.Contains);
@@ -359,6 +440,8 @@ internal static partial class OcrFontProof
         result.Lines.Clear();
         result.Lines.AddRange(lines);
         result.DetectedGrid=grid;
+        if(retainedAmbiguity)
+            result.Message+=" One table cell has indistinguishable letter shapes. Check the original image.";
         result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
         return true;
     }
@@ -559,7 +642,7 @@ internal static partial class OcrFontProof
     {
         double size=samples.Average(s=>s.H)*1.24;
         foreach(int px in Enumerable.Range(10,19).OrderBy(n=>Math.Abs(n-size)))
-        foreach(var name in new[]{"Segoe UI","Segoe UI Semibold","Arial","Calibri","Consolas","Tahoma"})
+        foreach(var name in new[]{"Segoe UI","Segoe UI Semibold","Arial","Calibri","Consolas","Tahoma","Cambria"})
         foreach(var style in new[]{FontStyle.Regular,FontStyle.Bold})
         {
             token.ThrowIfCancellationRequested();

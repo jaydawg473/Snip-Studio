@@ -63,6 +63,8 @@ internal static partial class OcrFontProof
             RecoverButtonLabels(result, source, token);
             OrderDialogFooter(result, source.Size);
             RecoverWindowCaption(result, source, token);
+            RecoverPrintedSymbols(result,source,token);
+            RecoverAlignedClocks(result,source,token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
         {

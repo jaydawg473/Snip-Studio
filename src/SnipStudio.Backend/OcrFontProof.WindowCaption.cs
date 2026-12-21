@@ -15,8 +15,10 @@ internal static partial class OcrFontProof
     {
         int w = source.Width;
         if (result.DetectedGrid != null || result.Lines.Count < 3 || result.ProtectedGraphics.Count > 510 ||
-            w is < 160 or > 8192 || source.Height < 80 || Math.Abs(result.TextAngle ?? 0) > 1 ||
-            !result.Lines.Any(l => l.Text is "X" or "x" or "×" or "><" && l.Bounds.Top < 48 && l.Bounds.Right > w - 80)) return;
+            w is < 160 or > 8192 || source.Height < 80 || Math.Abs(result.TextAngle ?? 0) > 1) return;
+        bool hasCross = result.Lines.Any(l => l.Text is "X" or "x" or "×" or "><" &&
+            l.Bounds.Top < 48 && l.Bounds.Right > w - 80);
+        if (!hasCross && (result.IsCodeLayout || result.Lines.Count is < 5 or > 24)) return;
 
         token.ThrowIfCancellationRequested();
         var pixels = TextRecognition.ReadPixels(source, new Rectangle(0, 0, w, 80));
@@ -27,6 +29,23 @@ internal static partial class OcrFontProof
         if (h is < 22 or >= 76 || w < 6 * h || source.Height < 3 * h ||
             Pixel(0, h + 3) == paper || (paper >>> 24) != 255) return;
         var caption = result.Lines.Where(l => l.Bounds.Top < h).OrderBy(l => l.Bounds.Left).ToArray();
+        // Some settings panels have a heading but no window controls.
+        // Require a separate toolbar of raised buttons before changing
+        // reading order. Never remove or rewrite text in this branch.
+        if (!hasCross && caption.Length == 1)
+        {
+            var heading = caption[0].Bounds;
+            if (heading.Left < 2 || heading.Left > h || heading.Top < h * .1 ||
+                heading.Bottom > h * .9 || heading.Right > w - h) return;
+            for (int x = 0; x < w; x++)
+                if (Pixel(x, 0) != paper || Pixel(x, h - 1) != paper || Pixel(x, h) != Pixel(0, h)) return;
+            if (!HasRaisedDialogFooter(result.Lines, source, token)) return;
+            OrderCaptionedDialog(result, source);
+            if (result.IsCaptionedDialog)
+                result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+            return;
+        }
+        if (!hasCross) return;
         if (caption.Length != 2) return;
         var title = caption[0];
         var close = caption[1];
@@ -233,6 +252,59 @@ internal static partial class OcrFontProof
             if (second != null) lines.Remove(second);
         }
         result.Text = string.Join(Environment.NewLine, lines.Select(l => l.Text));
+    }
+
+    private static bool HasRaisedDialogFooter(List<TextLineRegion> lines, Bitmap source, CancellationToken token)
+    {
+        int w = source.Width, bottom = source.Height, offset = Math.Max(0, bottom - 160);
+        var last = lines.MaxBy(l => l.Bounds.Bottom)!.Bounds;
+        if (last.Height is < 7 or > 36 || bottom - last.Bottom > 4 * last.Height) return false;
+        var footer = lines.Where(l => Math.Abs(l.Bounds.Top - last.Top) < last.Height * .4)
+            .OrderBy(l => l.Bounds.Left).ToArray();
+        if (footer.Length is < 2 or > 3 || footer.Any(l => l.Text.Length > 24 || l.Words.Count > 4 ||
+            l.Bounds.Left < 4 || l.Bounds.Right > w - 4 || l.Bounds.Top <= offset || l.Bounds.Bottom >= bottom)) return false;
+        int bodyEnd = (int)Math.Ceiling(lines.Except(footer).Max(l => l.Bounds.Bottom));
+        if (bodyEnd + last.Height >= last.Top) return false;
+        var pixels = TextRecognition.ReadPixels(source, Rectangle.FromLTRB(0, offset, w, bottom));
+        int At(int x, int y) => BitConverter.ToInt32(pixels, 4 * ((y - offset) * w + x));
+        int Green(int color) => (color >> 8) & 255;
+        int frameTop = -1, frameBottom = -1, previousRight = -1;
+        foreach (var line in footer)
+        {
+            token.ThrowIfCancellationRequested();
+            var label = line.Bounds;
+            int cx = (int)(label.Left + label.Width / 2), cy = (int)(label.Top + label.Height / 2);
+            int fill = At((int)label.Left - 3, cy);
+            int y = (int)Math.Ceiling(label.Bottom);
+            while (y < bottom && At(cx, y) == fill) y++;
+            if (y >= bottom || y - label.Bottom > 2 * label.Height) return false;
+            // The inset shadow may be lighter than the outer bottom edge.
+            while (y + 1 < bottom && Green(At(cx, y + 1)) < Green(At(cx, y))) y++;
+            int shadow = At(cx, y);
+            if (Green(fill) - Green(shadow) < 50) return false;
+            int left = cx, right = cx, top = y;
+            while (left > 0 && At(left - 1, y) == shadow) left--;
+            while (right + 1 < w && At(right + 1, y) == shadow) right++;
+            while (top > offset && At(right, top - 1) == shadow) top--;
+            if (left <= previousRight || left >= label.Left - 3 || right <= label.Right + 3 ||
+                top <= bodyEnd || top >= label.Top - 2 || y - top < 15 || y - top > 96 ||
+                right - left < (y - top) * 1.4 || Math.Abs(left + right - 2 * cx) > 8 ||
+                Math.Abs(y + top - 2 * cy) > 8 || frameTop >= 0 && (top != frameTop || y != frameBottom)) return false;
+            int light = At(left, top);
+            if (Green(light) <= Green(fill)) return false;
+            for (int x = left; x < right; x++) if (At(x, top) != light) return false;
+            for (int j = top; j < y; j++) if (At(left, j) != light) return false;
+            frameTop = top;
+            frameBottom = y;
+            previousRight = right;
+        }
+        for (int y = Math.Max(bodyEnd, offset + 1); y < frameTop; y++)
+        {
+            int rule = At(0, y);
+            if (rule == At(0, y - 1) || rule == At(0, y + 1)) continue;
+            if (Enumerable.Range(1, w - 1).All(x => At(x, y) == rule)) return true;
+        }
+        return false;
     }
 
     // Native OCR may read the right side of a dialog as a separate column.
