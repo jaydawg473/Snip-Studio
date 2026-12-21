@@ -110,11 +110,24 @@ internal static partial class OcrFontProof
         return 0;
     }
 
-    private sealed record DesktopFace(string Name, int Height, FontStyle Style, bool Gdi);
+    private sealed record DesktopFace(string Name, int Height, FontStyle Style, bool Gdi, bool Transparent);
+
+    // TextRenderer without an explicit background can produce a fringe
+    // darker than the actual brush. Probe the dominant non-background shade.
+    // This is only a rendering hint, never a tolerance on the pixel proof.
+    private static byte Foreground(Strip run)
+    {
+        Span<int> counts = stackalloc int[256];
+        counts.Clear();
+        byte best = run.Pen;
+        foreach (byte v in run.Ink)
+            if (Math.Abs(v-run.Paper) >= 60 && ++counts[v] > counts[best]) best = v;
+        return best;
+    }
 
     // Use the provider's letters as font hints only. Probe either end so
     // that a truncated prefix or a misread first letter is not fatal.
-    private static bool HasAnchor(Strip s, string text, Font font, bool gdi, Bitmap canvas,
+    private static bool HasAnchor(Strip s, string text, Font font, DesktopFace face, Bitmap canvas,
         Graphics g, StringFormat format)
     {
         if (text.Length < 3) return false;
@@ -123,7 +136,7 @@ internal static partial class OcrFontProof
         {
             var sample = tail ? text[^3..] : text[..3];
             g.Clear(Gray(s.Paper));
-            if (gdi) DrawCell(g,sample,font,Pad,ink.Color,Gray(s.Paper));
+            if (face.Gdi) DrawCell(g,sample,font,Pad,ink.Color,Gray(s.Paper),face.Transparent);
             else g.DrawString(sample,font,ink,Pad,Pad,format);
             g.Flush();
             var bytes = TextRecognition.ReadPixels(canvas);
@@ -163,8 +176,9 @@ internal static partial class OcrFontProof
         var changes = new List<(Strip run, TextLineRegion[] old, TextLineRegion next)>();
         var runs = DesktopRuns(image,result,token,true).Concat(DesktopRuns(image,result,token,false))
             .DistinctBy(s => s.Area).Take(240).ToList();
-        foreach (var run in runs.OrderByDescending(s => s.W))
+        foreach (var observed in runs.OrderByDescending(s => s.W))
         {
+            var run = observed;
             if (budget.Exhausted || renders >= 450) break;
             if (result.ProtectedGraphics.Any(r => r.IntersectsWith(run.Area)) ||
                 changes.Any(c => c.run.Area.IntersectsWith(run.Area))) continue;
@@ -202,20 +216,24 @@ internal static partial class OcrFontProof
                 foreach (var saved in known) yield return saved;
                 if (hint.Length < 3) yield break;
                 foreach (int size in Enumerable.Range(10,12).OrderBy(n => Math.Abs(n-run.H*1.16)))
-                foreach (var family in new[] { "Segoe UI", "Arial", "Consolas" })
+                foreach (var family in new[] { "Segoe UI", "Arial", "Consolas", "Tahoma" })
                 foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
-                foreach (bool gdi in new[] { true,false })
+                for (int mode=0; mode<3; mode++)
                 {
-                    if (probes >= 900) yield break;
-                    if (run.H < size*.55 || run.H > size*1.25 || family == "Consolas" && style == FontStyle.Bold) continue;
-                    var face = new DesktopFace(family,size,style,gdi);
+                    if (probes >= 1200) yield break;
+                    if (run.H < size*.55 || run.H > size*1.25 ||
+                        (family is "Consolas" or "Tahoma") && style == FontStyle.Bold) continue;
+                    var face = new DesktopFace(family,size,style,mode!=1,mode==2);
                     if (!known.Contains(face)) yield return face;
                 }
             }
             using var proofCanvas = new Bitmap(run.W+64,Cell);
             using var draw = Graphics.FromImage(proofCanvas);
+            byte dominant = Foreground(observed);
             foreach (var face in Candidates())
             {
+                run = face.Transparent && observed.Paper > observed.Pen && dominant != observed.Pen ?
+                    observed with { Pen = dominant } : observed;
                 token.ThrowIfCancellationRequested();
                 if (budget.Exhausted || renders >= 450) break;
                 if (run.H > face.Height*1.3) continue;
@@ -226,12 +244,12 @@ internal static partial class OcrFontProof
                 {
                     probes++;
                     if (!(face.Name == "Consolas" && (old.Length > 1 || hint.Contains('\\'))) &&
-                        !HasAnchor(run,hint,font,face.Gdi,canvas,g,fmt)) continue;
+                        !HasAnchor(run,hint,font,face,canvas,g,fmt)) continue;
                 }
                 bool Matches(string value)
                 {
                     if (++renders > 450) return false;
-                    if (face.Gdi) return CellMatches(run,value,font,proofCanvas,draw);
+                    if (face.Gdi) return CellMatches(run,value,font,proofCanvas,draw,face.Transparent);
                     using var brush = new SolidBrush(Gray(run.Pen));
                     draw.Clear(Gray(run.Paper));
                     draw.DrawString(value,font,brush,Pad,Pad,fmt);
@@ -264,7 +282,7 @@ internal static partial class OcrFontProof
                 {
                     if (atlases.Count >= 40) continue;
                     using var brush = new SolidBrush(Gray(run.Pen));
-                    atlas = MakeAtlas(font,hintMode,run.Paper,brush,fmt,face.Gdi);
+                    atlas = MakeAtlas(font,hintMode,run.Paper,brush,fmt,face.Gdi,face.Transparent);
                     atlases.Add(key,atlas);
                 }
                 var value = Decode(run,atlas,s => Matches(s) &&

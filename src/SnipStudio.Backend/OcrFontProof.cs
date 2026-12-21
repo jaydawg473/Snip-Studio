@@ -328,7 +328,7 @@ internal static partial class OcrFontProof
     // Draw the printable alphabet once per combination of font and colors.
     // Proportional advances are fractional but the glyphs are grid fitted.
     private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, SolidBrush brush, StringFormat fmt,
-        bool gdi = false)
+        bool gdi = false, bool transparent = false)
     {
         const int count = 94;
         using var canvas = new Bitmap(count * Cell, Cell);
@@ -338,7 +338,7 @@ internal static partial class OcrFontProof
         for (int i = 0; i < count; i++)
         {
             string value = ((char)(i+33)).ToString();
-            if (gdi) DrawCell(g, value, font, i*Cell + Pad, brush.Color, Gray(bg));
+            if (gdi) DrawCell(g, value, font, i*Cell + Pad, brush.Color, Gray(bg), transparent);
             else g.DrawString(value, font, brush, i*Cell + Pad, Pad, fmt);
         }
         g.Flush();

@@ -15,8 +15,12 @@ internal static partial class OcrFontProof
     private const TextFormatFlags CellFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
         TextFormatFlags.SingleLine;
 
-    private static void DrawCell(Graphics g, string value, Font font, int x, Color pen, Color paper) =>
-        TextRenderer.DrawText(g, value, font, new Point(x, Pad), pen, paper, CellFlags);
+    private static void DrawCell(Graphics g, string value, Font font, int x, Color pen, Color paper,
+        bool transparent = false)
+    {
+        if (transparent) TextRenderer.DrawText(g, value, font, new Point(x, Pad), pen, CellFlags);
+        else TextRenderer.DrawText(g, value, font, new Point(x, Pad), pen, paper, CellFlags);
+    }
 
     private static int CellWidth(Graphics g, string value, Font font) =>
         TextRenderer.MeasureText(g, value, font, Size.Empty, CellFlags).Width;
@@ -260,10 +264,10 @@ internal static partial class OcrFontProof
         return null;
     }
 
-    private static bool CellMatches(Strip s, string value, Font face, Bitmap canvas, Graphics g)
+    private static bool CellMatches(Strip s, string value, Font face, Bitmap canvas, Graphics g, bool transparent = false)
     {
         g.Clear(Gray(s.Paper));
-        DrawCell(g, value, face, Pad, Gray(s.Pen), Gray(s.Paper));
+        DrawCell(g, value, face, Pad, Gray(s.Pen), Gray(s.Paper), transparent);
         g.Flush();
         int width = Math.Min(canvas.Width, s.W + 2 * Pad + 8);
         if (CellWidth(g, value, face) + Pad >= width - 1) return false;

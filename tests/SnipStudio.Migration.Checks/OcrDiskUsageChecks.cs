@@ -77,7 +77,7 @@ internal static partial class Program
 
     private static void CheckDesktopTextRuns()
     {
-        using var image = new Bitmap(480,154);
+        using var image = new Bitmap(480,190);
         using var font = new Font("Segoe UI",14,GraphicsUnit.Pixel);
         using var strong = new Font("Segoe UI",15,FontStyle.Bold,GraphicsUnit.Pixel);
         var result = new TextRecognitionResult { Available = true };
@@ -86,7 +86,8 @@ internal static partial class Program
             ("Export_0014-A (draft).pdf", "(draft).pdf", strong),
             ("System.IO.FileSystem.dll", "System.lO.FileSystem.dll", font),
             ("Check totals & tax", "Check totals tax", font),
-            ("2 Error(s)", "2 Error(s)", font)
+            ("2 Error(s)", "2 Error(s)", font),
+            ("Store.IO.Streams.dll", "Store.lO.Streams.dll", font)
         };
         const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
         using (var g = Graphics.FromImage(image))
@@ -97,7 +98,14 @@ internal static partial class Program
                 var row=rows[i];
                 int top=12+32*i;
                 var ink = Color.FromArgb(30,40,60);
-                TextRenderer.DrawText(g,row.Original,row.Face,new Point(30,top),ink,Color.White,flags);
+                if (i == rows.Length-1)
+                {
+                    using var dark = new SolidBrush(Color.FromArgb(32,32,32));
+                    g.FillRectangle(dark,0,top-5,480,30);
+                    TextRenderer.DrawText(g,row.Original,row.Face,new Point(30,top),
+                        Color.FromArgb(238,238,238),flags);
+                }
+                else TextRenderer.DrawText(g,row.Original,row.Face,new Point(30,top),ink,Color.White,flags);
                 int end=30+TextRenderer.MeasureText(g,row.Original,row.Face,Size.Empty,flags).Width;
                 int start=i==0 ? 145 : 30;
                 RectangleF bounds = new(start,top+3,end-start,15);
