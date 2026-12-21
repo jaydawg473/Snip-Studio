@@ -9,6 +9,117 @@ namespace SnipStudio;
 
 internal static partial class OcrFontProof
 {
+    // The editor's coverage check and the final OCR pass must agree about
+    // exactly which pixels belong to the window manager.
+    private static bool TryCaptionControls(Bitmap source, out Rectangle minimize, out Rectangle maximize,
+        out Rectangle close)
+    {
+        minimize = maximize = close = Rectangle.Empty;
+        if (source.Width is < 160 or > 8192 || source.Height < 80) return false;
+        var pixels = TextRecognition.ReadPixels(source, new Rectangle(0, 0, source.Width, 80));
+        if (ReadCaptionControls(source, pixels, CancellationToken.None) is not { } controls) return false;
+        (minimize, maximize, close) = (controls.Minimize, controls.Maximize, controls.Close);
+        return true;
+    }
+
+    private sealed record CaptionControls(int Height, Rectangle Icon, Rectangle Minimize,
+        Rectangle Maximize, Rectangle Close);
+
+    private static CaptionControls? ReadCaptionControls(Bitmap source, byte[] pixels, CancellationToken token)
+    {
+        int w = source.Width;
+        int Pixel(int x, int y) => BitConverter.ToInt32(pixels, 4 * (y * w + x));
+        int paper = Pixel(w - 1, 0);
+        int h = 1;
+        while (h < 76 && Pixel(w - 1, h) == paper) h++;
+        if (h is < 22 or >= 76 || w < 6 * h || source.Height < 3 * h || (paper >>> 24) != 255 ||
+            Pixel(w - 1, h + 3) == paper) return null;
+
+        // A sidebar or editor gutter can continue through one end of
+        // the boundary. Require a continuous transition on the right.
+        for (int x = 0; x < w; x++)
+            if (Pixel(x, 0) != paper || Pixel(x, h - 1) != paper ||
+                x >= w / 2 && Pixel(x, h) != Pixel(w - 1, h)) return null;
+
+        Rectangle Ink(int start, int end)
+        {
+            int left = end, right = start, top = h, bottom = 0;
+            for (int y = 0; y < h; y++)
+            for (int x = start; x < end; x++)
+            {
+                if (Pixel(x, y) == paper) continue;
+                left = Math.Min(left, x);
+                right = Math.Max(right, x + 1);
+                top = Math.Min(top, y);
+                bottom = Math.Max(bottom, y + 1);
+            }
+            return Rectangle.FromLTRB(left, top, right, bottom);
+        }
+        var min = Ink(w - 3 * h, w - 2 * h);
+        if (min.Width < .22 * h || min.Width > .48 * h || min.Height < 1 || min.Height > h * .1) return null;
+        var max = Ink(w - 2 * h, w - h);
+        var close = Ink(w - h, w);
+        if (Math.Abs(max.Width - min.Width) > 1 || Math.Abs(close.Width - min.Width) > 1 ||
+            max.Height != max.Width || Math.Abs(close.Width - close.Height) > 1) return null;
+        int pen = Pixel(min.Left, min.Top);
+        if ((pen >>> 24) != 255 || Math.Abs(((pen >> 8) & 255) - ((paper >> 8) & 255)) < 50) return null;
+        // Pixel rounding can put both horizontal strokes on the top
+        // edge. Require the exact rectangular outline (or open base
+        // with a double top), including every blank interior pixel.
+        int Stroke(int x, int y, int dx, int dy) => Pixel(x, y) != pen ? 0 :
+            Pixel(x + dx, y + dy) == pen ? 2 : 1;
+        int cx = max.Left + max.Width / 2, cy = max.Top + max.Height / 2;
+        int left = Stroke(max.Left, cy, 1, 0), right = Stroke(max.Right - 1, cy, -1, 0);
+        int top = Stroke(cx, max.Top, 0, 1), bottom = Stroke(cx, max.Bottom - 1, 0, -1);
+        if (left == 0 || right == 0 || top == 0 || bottom == 0 && top != 2) return null;
+        int index = 0;
+        foreach (var box in new[] { close, max, min })
+        {
+            if (Math.Abs(box.Top + box.Height / 2f - h / 2f) > h * .1 ||
+                Math.Abs(w - box.Left - box.Width / 2f - (index++ + .55) * h) > h * .18) return null;
+            for (int y = 0; y < box.Height; y++)
+            for (int x = 0; x < box.Width; x++)
+            {
+                int p = Pixel(box.Left + x, box.Top + y);
+                if (p != pen && p != paper) return null;
+                if (box == min && p != pen) return null;
+                if (box == max)
+                {
+                    bool edge = x < left || x >= box.Width - right || y < top || y >= box.Height - bottom;
+                    if (p != (edge ? pen : paper)) return null;
+                }
+            }
+        }
+        if (!DrawnCross(close, Pixel, paper)) return null;
+        var ink = Ink(0, h * 9 / 10);
+        if (ink.Width < h * .3 || ink.Width > h * .65 || ink.Height < h * .3 ||
+            Math.Abs(ink.Top + ink.Height / 2f - h / 2f) > h * .15) return null;
+        var square = new Rectangle(ink.Left, ink.Top - (ink.Width - ink.Height + 1) / 2, ink.Width, ink.Width);
+        var icon = MatchListGraphic(source, new Rectangle(0, 0, h, h), square, Rectangle.Empty, token);
+        return icon.IsEmpty ? null : new CaptionControls(h, icon, min, max, close);
+    }
+
+    private static bool DrawnCross(Rectangle cross, Func<int, int, int> Pixel, int paper)
+    {
+        double tolerance = cross.Width >= 20 ? 1.1 : .8;
+        for (int y = 0; y < cross.Height; y++)
+        {
+            double diagonal = y * (cross.Width - 1.0) / (cross.Height - 1);
+            bool a = false, b = false;
+            for (int x = 0; x < cross.Width; x++)
+            {
+                if (Pixel(cross.Left + x, cross.Top + y) == paper) continue;
+                bool rising = Math.Abs(cross.Width - 1 - x - diagonal) <= tolerance;
+                bool falling = Math.Abs(x - diagonal) <= tolerance;
+                if (!rising && !falling) return false;
+                a |= rising;
+                b |= falling;
+            }
+            if (!a || !b) return false;
+        }
+        return true;
+    }
+
     // A standalone X is valid text. Require the whole window caption, including
     // a colored application icon and a drawn diagonal cross in the button area.
     private static void RecoverWindowCaption(TextRecognitionResult result, Bitmap source, CancellationToken token)
@@ -18,10 +129,32 @@ internal static partial class OcrFontProof
             w is < 160 or > 8192 || source.Height < 80 || Math.Abs(result.TextAngle ?? 0) > 1) return;
         bool hasCross = result.Lines.Any(l => l.Text is "X" or "x" or "×" or "><" &&
             l.Bounds.Top < 48 && l.Bounds.Right > w - 80);
-        if (!hasCross && (result.IsCodeLayout || result.Lines.Count is < 5 or > 24)) return;
-
         token.ThrowIfCancellationRequested();
         var pixels = TextRecognition.ReadPixels(source, new Rectangle(0, 0, w, 80));
+        if (result.ProtectedGraphics.Count <= 508 &&
+            ReadCaptionControls(source, pixels, token) is { } controls)
+        {
+            var buttons = new[] { controls.Minimize, controls.Maximize, controls.Close };
+            var rows = result.Lines.Where(l => l.Bounds.Top < controls.Height).OrderBy(l => l.Bounds.Left).ToArray();
+            if (rows.Length is < 1 or > 4 || rows[0].Bounds.Left < controls.Icon.Right + 2 ||
+                rows[0].Bounds.Left > controls.Height * 1.6 || rows[0].Bounds.Right >= controls.Minimize.Left ||
+                rows[0].Bounds.Bottom >= controls.Height || rows[0].Words.Count == 0) return;
+            // Only drop OCR fragments contained entirely in a proven
+            // control. A word spanning any other ink must stay intact.
+            foreach (var row in rows.Skip(1))
+                if (!buttons.Any(b => RectangleF.Inflate(b, 2, 2).Contains(row.Bounds) &&
+                    row.Bounds.IntersectsWith(b) && row.Words.All(word =>
+                        RectangleF.Inflate(b, 2, 2).Contains(word.Bounds)))) return;
+            token.ThrowIfCancellationRequested();
+            foreach (var graphic in buttons.Append(controls.Icon))
+                if (!result.ProtectedGraphics.Contains(graphic)) result.ProtectedGraphics.Add(graphic);
+            foreach (var row in rows.Skip(1)) result.Lines.Remove(row);
+            if (!result.IsCodeLayout && result.Lines.All(l => !l.Text.StartsWith(' ')))
+                OrderCaptionedDialog(result, source);
+            result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+            return;
+        }
+        if (!hasCross && (result.IsCodeLayout || result.Lines.Count is < 5 or > 24)) return;
         int Pixel(int x, int y) => BitConverter.ToInt32(pixels, (y * w + x) * 4);
         int paper = Pixel(0, 0);
         int h = 1;
@@ -83,23 +216,7 @@ internal static partial class OcrFontProof
         var cross = Ink(w - h * 5 / 4, w, out _);
         if (cross.Width < .22 * h || cross.Width > .48 * h || Math.Abs(cross.Width - cross.Height) > 1 ||
             !RectangleF.Inflate(box, 2, 2).Contains(cross)) return;
-        double tolerance = cross.Width >= 20 ? 1.1 : .8;
-        for (int y = 0; y < cross.Height; y++)
-        {
-            double diagonal = y * (cross.Width - 1.0) / (cross.Height - 1);
-            bool a = false, b = false;
-            for (int x = 0; x < cross.Width; x++)
-            {
-                if (Pixel(cross.Left + x, cross.Top + y) == paper) continue;
-                bool rising = Math.Abs(cross.Width - 1 - x - diagonal) <= tolerance;
-                bool falling = Math.Abs(x - diagonal) <= tolerance;
-                if (!rising && !falling) return;
-                a |= rising;
-                b |= falling;
-            }
-            if (!a || !b) return;
-        }
-
+        if (!DrawnCross(cross, Pixel, paper)) return;
         // Some application icons have transparent top and bottom margins.
         // Restore that square before checking the full native color raster.
         // A colored initial in the same position must remain editable.

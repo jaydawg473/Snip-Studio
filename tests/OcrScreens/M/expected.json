@@ -1,0 +1,599 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "A38A6ADFD97C456EBC8EDA54D436DC84ED7C40A6602BF0079B445EC297002330",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "BatchLog_27-Apr.csv",
+      "4/27/2026 9:32 AM",
+      "CSV File",
+      "1,238 KB",
+      "Cordless Drill (final).pdf",
+      "4/26/2026 3:16 PM",
+      "PDF Document",
+      "528 KB",
+      "FrameKit-v2.7.zip",
+      "4/25/2026 1:53 PM",
+      "Compressed Folder",
+      "47,054 KB",
+      "North Wing",
+      "4/22/2026 11:30 AM",
+      "File folder",
+      "ReturnNotes_RevB.docx",
+      "4/21/2026 3:46 PM",
+      "Word Document",
+      "86 KB",
+      "TrayLayout.dxf",
+      "4/20/2026 10:28 AM",
+      "DXF Drawing",
+      "3,794 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "BatchLog_27-Apr.csv",
+        "4/27/2026 9:32 AM",
+        "CSV File",
+        "1,238 KB"
+      ],
+      [
+        "Cordless Drill (final).pdf",
+        "4/26/2026 3:16 PM",
+        "PDF Document",
+        "528 KB"
+      ],
+      [
+        "FrameKit-v2.7.zip",
+        "4/25/2026 1:53 PM",
+        "Compressed Folder",
+        "47,054 KB"
+      ],
+      [
+        "North Wing",
+        "4/22/2026 11:30 AM",
+        "File folder",
+        ""
+      ],
+      [
+        "ReturnNotes_RevB.docx",
+        "4/21/2026 3:46 PM",
+        "Word Document",
+        "86 KB"
+      ],
+      [
+        "TrayLayout.dxf",
+        "4/20/2026 10:28 AM",
+        "DXF Drawing",
+        "3,794 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "0B39B15B8921B147B96DB3153285054E50D76164646D180692F2D461467E1B4F",
+    "ExpectedLines": [
+      "Item code",
+      "Description",
+      "Qty",
+      "Rate",
+      "Total",
+      "Job ref.",
+      "PK-0472",
+      "Anchor set, 3/8 in.",
+      "24",
+      "$3.75",
+      "$90.00",
+      "Rework #28",
+      "CN-7006",
+      "Locking collar",
+      "4",
+      "$12.95",
+      "$51.80",
+      "C-143",
+      "MX-5038",
+      "Drive plate (LH)",
+      "2",
+      "$112.40",
+      "$224.80",
+      "SR-8903",
+      "Service credit",
+      "1",
+      "-$48.00",
+      "-$48.00",
+      "Return 217",
+      "BL-2709",
+      "Hex bolt M6 x 20",
+      "120",
+      "$0.46",
+      "$55.20",
+      "C-143",
+      "AZ-0156",
+      "Washer, flat",
+      "120",
+      "$0.09",
+      "$10.80",
+      "C-143",
+      "WR-3178",
+      "Spool / blue",
+      "3",
+      "$28.15",
+      "$84.45"
+    ],
+    "Table": [
+      [
+        "Item code",
+        "Description",
+        "Qty",
+        "Rate",
+        "Total",
+        "Job ref."
+      ],
+      [
+        "PK-0472",
+        "Anchor set, 3/8 in.",
+        "24",
+        "$3.75",
+        "$90.00",
+        "Rework #28"
+      ],
+      [
+        "CN-7006",
+        "Locking collar",
+        "4",
+        "$12.95",
+        "$51.80",
+        "C-143"
+      ],
+      [
+        "MX-5038",
+        "Drive plate (LH)",
+        "2",
+        "$112.40",
+        "$224.80",
+        ""
+      ],
+      [
+        "SR-8903",
+        "Service credit",
+        "1",
+        "-$48.00",
+        "-$48.00",
+        "Return 217"
+      ],
+      [
+        "BL-2709",
+        "Hex bolt M6 x 20",
+        "120",
+        "$0.46",
+        "$55.20",
+        "C-143"
+      ],
+      [
+        "AZ-0156",
+        "Washer, flat",
+        "120",
+        "$0.09",
+        "$10.80",
+        "C-143"
+      ],
+      [
+        "WR-3178",
+        "Spool / blue",
+        "3",
+        "$28.15",
+        "$84.45",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "919F883C9C8CFF24BB14ACF0C961566246CDE87D55819ECC702E64753386A8E0",
+    "ExpectedLines": [
+      "Service",
+      "Process ID",
+      "State",
+      "Start mode",
+      "Run as",
+      "ArchiveBridge",
+      "5136",
+      "Running",
+      "Automatic",
+      "Local Service",
+      "Backup Scheduler",
+      "Stopped",
+      "Manual",
+      "System",
+      "Cache Worker",
+      "7824",
+      "Running",
+      "Automatic",
+      "Network Service",
+      "DataFeed.Agent",
+      "9892",
+      "Starting",
+      "Automatic",
+      "LAB\\svc_data",
+      "Event Router",
+      "2504",
+      "Running",
+      "Automatic",
+      "System",
+      "Line Sync",
+      "Stopped",
+      "Disabled",
+      "LAB\\svc_sync"
+    ],
+    "Table": [
+      [
+        "Service",
+        "Process ID",
+        "State",
+        "Start mode",
+        "Run as"
+      ],
+      [
+        "ArchiveBridge",
+        "5136",
+        "Running",
+        "Automatic",
+        "Local Service"
+      ],
+      [
+        "Backup Scheduler",
+        "",
+        "Stopped",
+        "Manual",
+        "System"
+      ],
+      [
+        "Cache Worker",
+        "7824",
+        "Running",
+        "Automatic",
+        "Network Service"
+      ],
+      [
+        "DataFeed.Agent",
+        "9892",
+        "Starting",
+        "Automatic",
+        "LAB\\svc_data"
+      ],
+      [
+        "Event Router",
+        "2504",
+        "Running",
+        "Automatic",
+        "System"
+      ],
+      [
+        "Line Sync",
+        "",
+        "Stopped",
+        "Disabled",
+        "LAB\\svc_sync"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "6C8B2CD0909DAFFAB1F2CB2B2B429E91E267A82CEDB7350C232E90439F8EC88A",
+    "ExpectedLines": [
+      "Station",
+      "Reading",
+      "Limit",
+      "Last sample",
+      "Condition",
+      "Booth A / supply",
+      "23.8 °C",
+      "28.0 °C",
+      "08:16:27.534",
+      "Normal",
+      "Booth B / return",
+      "29.3 °C",
+      "28.0 °C",
+      "08:16:28.009",
+      "High",
+      "Coolant inlet",
+      "-4.5 °C",
+      "2.0 °C",
+      "08:16:28.316",
+      "Normal",
+      "Pump - East",
+      "90 psi",
+      "08:15:55.612",
+      "Offline",
+      "Pump - West",
+      "78 psi",
+      "90 psi",
+      "08:16:28.475",
+      "Normal",
+      "Shaft speed",
+      "1,762 rpm",
+      "1,800 rpm",
+      "08:16:29.142",
+      "Normal"
+    ],
+    "Table": [
+      [
+        "Station",
+        "Reading",
+        "Limit",
+        "Last sample",
+        "Condition"
+      ],
+      [
+        "Booth A / supply",
+        "23.8 °C",
+        "28.0 °C",
+        "08:16:27.534",
+        "Normal"
+      ],
+      [
+        "Booth B / return",
+        "29.3 °C",
+        "28.0 °C",
+        "08:16:28.009",
+        "High"
+      ],
+      [
+        "Coolant inlet",
+        "-4.5 °C",
+        "2.0 °C",
+        "08:16:28.316",
+        "Normal"
+      ],
+      [
+        "Pump - East",
+        "",
+        "90 psi",
+        "08:15:55.612",
+        "Offline"
+      ],
+      [
+        "Pump - West",
+        "78 psi",
+        "90 psi",
+        "08:16:28.475",
+        "Normal"
+      ],
+      [
+        "Shaft speed",
+        "1,762 rpm",
+        "1,800 rpm",
+        "08:16:29.142",
+        "Normal"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "87EECE76AA25A866F0AE38234C4F09ACA18A00F9EB39C318C5E01F6B0E41787D",
+    "ExpectedLines": [
+      "Ticket",
+      "Subject",
+      "Assigned to",
+      "Priority",
+      "Updated",
+      "Status",
+      "#6207",
+      "Packing slip prints twice",
+      "Mira Evans",
+      "Medium",
+      "Jun 12, 3:40 PM",
+      "In progress",
+      "#6204",
+      "Missing fields in CSV export",
+      "High",
+      "Jun 12, 1:22 PM",
+      "Open",
+      "#6198",
+      "Rename zone 7 to \"Cut & Trim\"",
+      "Theo Marsh",
+      "Low",
+      "Jun 11, 9:47 AM",
+      "On hold",
+      "#6195",
+      "Scanner drops Wi-Fi near ramp",
+      "Ray Pena",
+      "High",
+      "Jun 10, 4:05 PM",
+      "Reopened",
+      "#6193",
+      "Access for summer shift",
+      "Medium",
+      "Jun 10, 8:21 AM",
+      "Open",
+      "#6186",
+      "Shelf tags (2 x 4) cut off",
+      "Nina Parks",
+      "Low",
+      "Jun 9, 2:56 PM",
+      "Resolved"
+    ],
+    "Table": [
+      [
+        "Ticket",
+        "Subject",
+        "Assigned to",
+        "Priority",
+        "Updated",
+        "Status"
+      ],
+      [
+        "#6207",
+        "Packing slip prints twice",
+        "Mira Evans",
+        "Medium",
+        "Jun 12, 3:40 PM",
+        "In progress"
+      ],
+      [
+        "#6204",
+        "Missing fields in CSV export",
+        "",
+        "High",
+        "Jun 12, 1:22 PM",
+        "Open"
+      ],
+      [
+        "#6198",
+        "Rename zone 7 to \"Cut & Trim\"",
+        "Theo Marsh",
+        "Low",
+        "Jun 11, 9:47 AM",
+        "On hold"
+      ],
+      [
+        "#6195",
+        "Scanner drops Wi-Fi near ramp",
+        "Ray Pena",
+        "High",
+        "Jun 10, 4:05 PM",
+        "Reopened"
+      ],
+      [
+        "#6193",
+        "Access for summer shift",
+        "",
+        "Medium",
+        "Jun 10, 8:21 AM",
+        "Open"
+      ],
+      [
+        "#6186",
+        "Shelf tags (2 x 4) cut off",
+        "Nina Parks",
+        "Low",
+        "Jun 9, 2:56 PM",
+        "Resolved"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "C2402607AE21C85024B45E04D120264307D805DB2FE62D72545546283E7508FA",
+    "ExpectedLines": [
+      "build_queue.py - Code Editor",
+      "from pathlib import Path",
+      "def collect_files(folder, suffix=\".csv\"):",
+      "    pending = []",
+      "    for item in Path(folder).iterdir():",
+      "        if item.is_file() and item.suffix == suffix:",
+      "            pending.append(item.name)",
+      "    return sorted(pending)",
+      "print(collect_files(\"D:/Inbound/Q3/Ready\"))",
+      "Ln 10, Col 43",
+      "Spaces: 4",
+      "UTF-8"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "5F1772908139E1B3BB2D52BF6D42D594F99D4DDCB6C8F295629A2248BD650D25",
+    "ExpectedLines": [
+      "Dispatch | Weekend coverage",
+      "Kay Patel",
+      "9:26 AM",
+      "Can we move the 8:30 pickup to Dock 3?",
+      "You",
+      "9:31 AM",
+      "Yes, the gate is open until 11:45.",
+      "Ask the driver to bring a signed copy of B-297.",
+      "Read at 9:32 AM",
+      "Write a message",
+      "Send"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "D2369ED0A409E6ED0247A9C0345C40E912C714C44AA17656D97A9537D34F8BA1",
+    "ExpectedLines": [
+      "Save a copy",
+      "File name:",
+      "ZoneMap_West-Rev3 (approved).pdf",
+      "Save in:",
+      "D:\\Projects\\Plant Upgrade\\2026\\Phase 2\\Safety & Access",
+      "Open the document after saving",
+      "Save",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "5D9D5E0B5DC1D6A28F01B3B8A7931D02E9D6D4B9EB1F2EC9943458E3AE865D4B",
+    "ExpectedLines": [
+      "Report Viewer",
+      "The report could not be opened.",
+      "Another process has locked this file for editing.",
+      "\\\\reports-02\\Shared Files\\Field Service\\South\\Week_36\\CallSummary-v4.xlsx",
+      "Error 0x80070020 (sharing violation)",
+      "Try again",
+      "Close"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "B6AAF14F0AB4990D291242C53B7E000377A9CBFE6A74F7D7427C78F7A36BEBF1",
+    "ExpectedLines": [
+      "Command Prompt - Index utility",
+      "D:\\Tools>IndexDocs.exe --source \"E:\\Design Archive\\Site 23\\CAD\" --check",
+      "IndexDocs 3.8.2 (x64)",
+      "Reading: E:\\Design Archive\\Site 23\\CAD\\TopPlate_RevF.dwg",
+      "Reading: E:\\Design Archive\\Site 23\\CAD\\Cover-Upper (RH).dxf",
+      "Warning: ignored 2 temporary files.",
+      "Checked 176 files in 6.42 seconds.",
+      "Exit code: 0",
+      "D:\\Tools>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "ED79B6EEC9C6F73A72A60F0EC37352220FD7AEB3763E0ECE38408FC51F39963E",
+    "ExpectedLines": [
+      "Sync Center",
+      "Transferring 83 items to Archive (F:)",
+      "43% complete",
+      "Current file:",
+      "SubmittalPacket_Aug-26.zip",
+      "Time remaining:",
+      "About 2 minutes",
+      "Pause",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "5E9A268425C581339BE590D23E85BDA5AFFC50B8A13D562AC65258D04C9563CC",
+    "ExpectedLines": [
+      "Print settings",
+      "General",
+      "Labels & paper",
+      "Stock profile",
+      "Media size:",
+      "Shipping label, 4 x 6 in.",
+      "Print density:",
+      "300 dpi",
+      "Printer:",
+      "Warehouse-2 (USB004)",
+      "Apply",
+      "Cancel"
+    ],
+    "Table": []
+  }
+]

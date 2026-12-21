@@ -31,7 +31,7 @@ internal static partial class OcrFontProof
             using var canvas = new Bitmap(source.Width + 64, Cell);
             using var g = Graphics.FromImage(canvas);
             if (guides.Values.All(v=>v.Count==0) &&
-                TryPanelBody(result,runs,canvas,g,fmt,token)) return true;
+                TryPanelBody(result,source,runs,canvas,g,fmt,token)) return true;
             // A rejected mixed-panel probe must leave the ordinary editor
             // and integral-cell probes their full original raster budget.
             var raster = new MonoRaster(canvas.Width);
@@ -163,7 +163,7 @@ internal static partial class OcrFontProof
     // Leave native controls on separate panels intact. In the body the
     // editor may draw a whole string (including its indentation) at a
     // fractional baseline, with different foreground colors on each row.
-    private static bool TryPanelBody(TextRecognitionResult result,List<Strip> runs,Bitmap canvas,
+    private static bool TryPanelBody(TextRecognitionResult result,Bitmap source,List<Strip> runs,Bitmap canvas,
         Graphics g,StringFormat fmt,CancellationToken token)
     {
         if (runs.Count<4 || runs[0].Paper==runs[1].Paper) return false;
@@ -181,13 +181,20 @@ internal static partial class OcrFontProof
             var labels=panels.Where(l=>!string.IsNullOrWhiteSpace(l.Text) &&
                 l.Bounds.IntersectsWith(panel.Area)).ToArray();
             if (labels.Length==0) return false;
+            Rectangle minimize=default,maximize=default,close=default;
+            bool controls=title && TryCaptionControls(source,out minimize,out maximize,out close);
             int start=title ? Math.Clamp((int)labels.Min(l=>l.Bounds.Left)-panel.Area.Left,0,panel.H*2) : 0;
             for (int x=start;x<panel.W;x++)
             {
                 int px=x+panel.Area.Left;
                 if (labels.Any(l=>px>=l.Bounds.Left-3 && px<l.Bounds.Right+3)) continue;
                 for (int y=0;y<panel.H;y++)
-                    if (panel.Ink[y*panel.W+x]!=panel.Paper) return false;
+                {
+                    if (panel.Ink[y*panel.W+x]==panel.Paper) continue;
+                    int py=y+panel.Area.Top;
+                    if (!controls || !(minimize.Contains(px,py) || maximize.Contains(px,py) ||
+                        close.Contains(px,py))) return false;
+                }
             }
             return true;
         }
@@ -201,13 +208,28 @@ internal static partial class OcrFontProof
         bool CommitBody(List<TextLineRegion> lines)
         {
             if (!CoversOriginal(original,lines)) return false;
+            // A verified editor body bypasses the usual desktop pass.
+            // Keep that pixel check for separate status-bar labels only.
+            var footer=panels.Where(l=>l.Bounds.Top>=bottom).OrderBy(l=>l.Bounds.Left).ToArray();
+            if (footer.Length is >=2 and <=8 && body.Length==runs.Count-2)
+            {
+                var status=new TextRecognitionResult();
+                status.Lines.AddRange(footer);
+                status.ProtectedGraphics.AddRange(result.ProtectedGraphics);
+                RecoverDesktopRuns(status,source,token);
+                var checkedLabels=status.Lines.OrderBy(l=>l.Bounds.Left).ToArray();
+                if (checkedLabels.Length==footer.Length && checkedLabels.Zip(footer).All(pair=>
+                    pair.First.Bounds.IntersectsWith(pair.Second.Bounds) &&
+                    pair.First.Bounds.IntersectsWith(runs[^1].Area) && pair.First.ExcludedGraphicBounds.IsEmpty))
+                    footer=checkedLabels;
+            }
             token.ThrowIfCancellationRequested();
             result.Lines.Clear();
             // Subpixel differences in native boxes on one horizontal bar
             // must not put its rightmost label ahead of its leftmost one.
             result.Lines.AddRange(panels.Where(l=>l.Bounds.Bottom<=top).OrderBy(l=>l.Bounds.Left));
             result.Lines.AddRange(lines.OrderBy(l=>l.Bounds.Top));
-            result.Lines.AddRange(panels.Where(l=>l.Bounds.Top>=bottom).OrderBy(l=>l.Bounds.Left));
+            result.Lines.AddRange(footer);
             result.IsCodeLayout=false;
             result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
             return true;
@@ -216,9 +238,10 @@ internal static partial class OcrFontProof
         var raster=new MonoRaster(canvas.Width);
         // ClearType has fewer green levels than grayscale antialiasing.
         int levels=first.Ink.Distinct().Count();
-        // An opaque GDI cell may include an extra fringe shade. Only its
-        // full raster and a common integral origin prove indentation.
-        if (levels==8 && TryCellRows(original,body.ToList(),[],canvas,g,fmt,raster,token))
+        // Opaque GDI rendering and ClearType may have the same number
+        // of shades. The integral reader still requires a full raster
+        // match and a common column grid.
+        if (levels<=8 && TryCellRows(original,body.ToList(),[],canvas,g,fmt,raster,token))
             return CommitBody(original.Lines);
         if (levels<=8)
             return ScaledEditor(body.ToList(),fmt,raster,token,panelBody:original) is { } scaled &&
@@ -460,7 +483,7 @@ internal static partial class OcrFontProof
             var grids=new Dictionary<(byte,byte),List<PhaseGlyph>>();
             var lines=new List<(TextLineRegion Line,float X,float Last)>();
             var edges=independentCells ? null : new List<EdgeShade>();
-            TextLineRegion? edgeLine=null;
+            bool confirmed=panelBody!=null;
             foreach (var s in ordered)
             {
                 var key=(s.Paper,s.Pen);
@@ -472,19 +495,20 @@ internal static partial class OcrFontProof
                 }
                 int previous=edges?.Count??0;
                 if (PhaseLine(s,glyphs,nominal,token,edges) is not { } line) break;
-                if (edges!=null && edges.Count>previous) edgeLine=line.Line;
+                if (confirmed && edges!=null && edges.Count>previous)
+                    confirmed=line.Line.Text.Length>=10 &&
+                        ConfirmPanelLine(panelBody!,line.Line,edges[previous].Column);
                 lines.Add(line);
             }
             if (lines.Count!=runs.Count || lines[0].Line.Text.Length<10) continue;
-            // A single interior letter shade in a mixed panel may differ
-            // only on an entire row already read verbatim at this location.
-            // Corrections elsewhere still require exact pixels. Otherwise
-            // require the same repeated edge at distinct glyph positions.
-            bool confirmed=panelBody!=null && edges is { Count:1 } && edgeLine!=null &&
-                edgeLine.Text.Length>=10 && ConfirmPanelLine(panelBody,edgeLine,edges[0].Column);
-            if (!confirmed && edges is { Count: > 0 } && (edges.Count<3 ||
-                edges.Select(e=>(e.Letter,e.X,e.Y,e.Direction)).Distinct().Count()!=1 ||
-                edges.Select(e=>e.Bearing).Distinct().Count()<2))
+            // A single shade requires a confirmed row. A pair requires
+            // both rows independently confirmed and the same letter edge
+            // at two fractional positions. Preserve the existing repeated
+            // edge proof for three or more rows.
+            if (edges is { Count: > 0 } &&
+                (edges.Count<3 && !confirmed ||
+                 edges.Count>=2 && (edges.Select(e=>(e.Letter,e.X,e.Y,e.Direction)).Distinct().Count()!=1 ||
+                    edges.Select(e=>e.Bearing).Distinct().Count()<2)))
             {
                 // ClearType's cached edge rounding may vary with the last
                 // scaled font. Re-render one near match after the other

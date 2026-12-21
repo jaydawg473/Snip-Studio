@@ -82,12 +82,70 @@ internal static partial class OcrFontProof
         }
     }
 
+    // Chats can have different left margins for incoming and outgoing
+    // messages. Require both a separate name/clock pair and a combined
+    // pair, each followed by a message on its own colored background.
+    private static void SeparateMessageTimes(TextRecognitionResult result, Bitmap source)
+    {
+        var lines=result.Lines;
+        bool Plain(TextLineRegion line)=>line.RecognitionClipBounds.IsEmpty &&
+            line.ExcludedGraphicBounds.IsEmpty && line.Words.All(w=>w.Footprint==null) &&
+            line.Text==string.Join(" ",line.Words.Select(w=>w.Text));
+        bool HasMessage(RectangleF sender,RectangleF time)
+        {
+            if (time.Left-sender.Right<time.Height || Math.Abs(sender.Top-time.Top)>time.Height*.4 ||
+                sender.Left<4 || sender.Top<4 || time.Right>=source.Width-4) return false;
+            int x=(int)sender.Left-3, y=(int)sender.Top-3;
+            int fill=source.GetPixel(x,y).ToArgb();
+            if (fill==source.GetPixel(0,y).ToArgb() ||
+                source.GetPixel((int)time.Right+2,y).ToArgb()!=fill) return false;
+            return lines.Any(l=>l.Bounds.Top>Math.Max(sender.Bottom,time.Bottom) &&
+                l.Bounds.Top-sender.Bottom<time.Height*3 && Math.Abs(l.Bounds.Left-sender.Left)<=3 &&
+                l.Bounds.Width>time.Width*2 && l.Bounds.Top<source.Height &&
+                source.GetPixel(x,(int)l.Bounds.Top).ToArgb()==fill);
+        }
+        var stamps=lines.Where(l=>l.Words.Count is >=2 and <=7 && Plain(l) &&
+            l.Words[^1].Text is "AM" or "PM" &&
+            Regex.IsMatch(l.Words[^2].Text,@"\A(?:0?[1-9]|1[0-2]):[0-5][0-9]\z")).ToArray();
+        if (stamps.Length is <2 or >20 || !stamps.Any(t=>t.Words.Count==2 &&
+            lines.Any(l=>l.Words.Count is >=1 and <=4 && Plain(l) && HasMessage(l.Bounds,t.Bounds)))) return;
+        bool changed=false;
+        foreach (var line in stamps.Where(t=>t.Words.Count>2))
+        {
+            var label=line.Words.Take(line.Words.Count-2).ToList();
+            var clock=line.Words.TakeLast(2).ToList();
+            if (label.Any(w=>w.Text.Any(char.IsDigit))) continue;
+            var name=label.Select(w=>w.Bounds).Aggregate(RectangleF.Union);
+            var time=RectangleF.Union(clock[0].Bounds,clock[1].Bounds);
+            if (!HasMessage(name,time)) continue;
+            var stamp=new TextLineRegion {Text=string.Join(" ",clock.Select(w=>w.Text)),Bounds=time};
+            stamp.Words.AddRange(clock);
+            line.Words.RemoveRange(label.Count,2);
+            line.Text=string.Join(" ",label.Select(w=>w.Text));
+            line.Bounds=name;
+            lines.Insert(lines.IndexOf(line)+1,stamp);
+            changed=true;
+        }
+        if (!changed) return;
+        // A right-aligned delivery receipt can sort after the input box.
+        // Move only an out-of-order, disjoint row past the bottom pair.
+        var before=lines[^3].Bounds;
+        var last=lines[^1].Bounds;
+        var between=lines[^2].Bounds;
+        if (before.Right<last.Left && before.Top<last.Bottom && last.Top<before.Bottom &&
+            between.Bottom<Math.Min(before.Top,last.Top) && between.Left>source.Width/2 &&
+            lines.Take(lines.Count-3).All(l=>l.Bounds.Bottom<between.Top))
+            (lines[^3],lines[^2])=(lines[^2],lines[^3]);
+        result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
+    }
+
     // A sender and a clock can arrive as one OCR line, sometimes with
     // only the meridiem left. Locate a repeated column from intact clocks.
     // Never infer a time from the sequence of nearby messages.
     private static void RecoverAlignedClocks(TextRecognitionResult result,Bitmap source,CancellationToken token)
     {
         if (result.IsCodeLayout || result.Lines.Count is < 5 or > 100) return;
+        SeparateMessageTimes(result,source);
         var rows=result.Lines.Where(l=>l.Words.Count is >=2 and <=8 &&
             l.Words[^1].Text is "AM" or "PM" && l.Words.All(w=>w.Footprint==null) &&
             l.RecognitionClipBounds.IsEmpty && l.ExcludedGraphicBounds.IsEmpty &&

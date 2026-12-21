@@ -53,6 +53,29 @@ internal static partial class OcrFontProof
             else bands.Add((y,y+1,color));
         }
         bands.RemoveAll(b=>b.Bottom-b.Top<=4);
+        // An inset list may start with a few rows of header colour above
+        // every divider. Trim only flat margins and only when multiple
+        // independent rules start on that same scanline.
+        if(bands.Count>=4)
+        {
+            var first=bands[0];
+            int start=first.Top;
+            while(start<first.Top+10 && start<first.Bottom-14 &&
+                Enumerable.Range(0,width).All(x=>Shade(x,start)==first.Color)) start++;
+            if(start>first.Top+1 && start<first.Bottom-14)
+            {
+                int rules=0;
+                for(int x=1;x<width-1;x++)
+                    if(Shade(x,start)!=first.Color && Shade(x-1,start)==first.Color &&
+                        Enumerable.Range(start,first.Bottom-start).All(y=>Shade(x,y)==Shade(x,start))) rules++;
+                if(rules>=2) bands[0]=(start,first.Bottom,first.Color);
+            }
+            var tail=bands[^1];
+            if(tail.Bottom-tail.Top<=10 && tail.Top>bands[^2].Bottom-1 &&
+                Enumerable.Range(tail.Top,tail.Bottom-tail.Top).All(y=>
+                    Enumerable.Range(0,width).All(x=>Shade(x,y)==tail.Color)))
+                bands.RemoveAt(bands.Count-1);
+        }
         // A single selection splits an otherwise uniform list into two
         // runs. Use its height as the pitch only when the visible runs
         // are whole multiples of it (allow a device-pixel rounding error).
@@ -106,7 +129,10 @@ internal static partial class OcrFontProof
                 bands.Add((y,y+step,body.Color));
             }
         }
-        if(bands.Count is <4 or >64 || bands[0].Top>4 || height-bands[^1].Bottom>6) return false;
+        if(bands.Count is <4 or >64 || bands[0].Top>10 || height-bands[^1].Bottom>12) return false;
+        if(bands[0].Top>4)
+            for(int y=0;y<bands[0].Top;y++)
+                for(int x=1;x<width;x++) if(Shade(x,y)!=Shade(0,y)) return false;
         // Beyond the normal border allowance require a uniform margin.
         if(height-bands[^1].Bottom>4)
             for(int y=bands[^1].Bottom+1;y<height;y++)
@@ -209,8 +235,9 @@ internal static partial class OcrFontProof
                 // In Windows details lists, verify the icon and its entire
                 // margin before separating the first text cell.
                 int first=left;
-                while(first<left+14 && Enumerable.Range(box.Top,box.Height).All(y=>Shade(first,y)==b.Color)) first++;
-                if(first<left+14)
+                int inset=Math.Max(14,box.Height/2);
+                while(first<left+inset && Enumerable.Range(box.Top,box.Height).All(y=>Shade(first,y)==b.Color)) first++;
+                if(first<left+inset)
                 {
                     int last=first;
                     while(last<left+48 && Enumerable.Range(box.Top,box.Height).Any(y=>Shade(last,y)!=b.Color)) last++;
@@ -314,7 +341,7 @@ internal static partial class OcrFontProof
                 {
                     bool Matches(string text) => CellMatches(s,text,face,canvas,g);
                     string? text=s.Row.Text;
-                    if(text.Length==0 || !Matches(text))
+                    if(text.Length==0 || !Matches(text) && !MatchesClippedLabel(s,text,face,canvas,g))
                     {
                         if(!maps.TryGetValue((s.Paper,s.Pen),out var atlas))
                         {
@@ -354,6 +381,15 @@ internal static partial class OcrFontProof
                     s.Row.Text=text;
                     s.Row.Bounds=s.Area;
                     s.Row.Words.AddRange(words);
+                    // ClearType decimal digits can be classified as an
+                    // icon before the following field. Verify the entire
+                    // signed amount in RGB, including the decimal point.
+                    if(group.Key>=0 && s.Area.Left>=2 &&
+                        System.Text.RegularExpressions.Regex.IsMatch(text,@"\A-?[$£€¥][0-9][0-9,]*\.[0-9]{2}\z"))
+                        foreach(var mark in result.ProtectedGraphics)
+                            if(((RectangleF)s.Area).Contains(mark) && mark.Right==s.Area.Right &&
+                                mark.Width<=s.W*.6 && mark.Height>=s.H*.7 &&
+                                VerifyCellColors(source,s,text,face,canvas,g)) labels.Add(mark);
                     // A short heading can be misclassified as the icon of
                     // the next heading. Require native agreement, a matching
                     // rectangle and an exact full-colour raster before release.
@@ -454,7 +490,7 @@ internal static partial class OcrFontProof
             if(ink.Left<first.Left || ink.Right>first.Right) return Rectangle.Empty;
             ink=new Rectangle(first.Left,box.Top+(box.Height-first.Height)/2,first.Width,first.Height);
         }
-        foreach(int dy in new[]{0,1,-1})
+        foreach(int dy in new[]{0,1,-1,2,-2})
         {
             token.ThrowIfCancellationRequested();
             var candidate=ink;
@@ -462,6 +498,28 @@ internal static partial class OcrFontProof
             if(box.Contains(candidate) && IsSystemDialogIcon(source,candidate)) return candidate;
         }
         return Rectangle.Empty;
+    }
+
+    // A label drawn inside its measured advance can clip the side bearing
+    // by a pixel. Only confirm existing text this way. Newly decoded values
+    // still require the complete render, including any overhanging stroke.
+    private static bool MatchesClippedLabel(Strip s,string text,Font face,Bitmap canvas,Graphics g)
+    {
+        if(text.Length<3 || !text.Any(char.IsLetter)) return false;
+        int advance=CellWidth(g,text,face);
+        if(advance<s.W || advance>s.W+4 || advance+2*Pad>=canvas.Width) return false;
+        g.Clear(Gray(s.Paper));
+        DrawCell(g,text,face,Pad,Gray(s.Pen),Gray(s.Paper));
+        g.Flush();
+        int width=advance+2*Pad;
+        var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
+        var full=Bounds(pixels,width,0,width,s.Paper);
+        var box=Bounds(pixels,width,Pad,Pad+advance,s.Paper);
+        if(full.Width!=s.W+1 || box.Size!=s.Area.Size) return false;
+        for(int y=0;y<s.H;y++)
+        for(int x=0;x<s.W;x++)
+            if(pixels[4*((box.Y+y)*width+box.X+x)+1]!=s.Ink[y*s.W+x]) return false;
+        return true;
     }
 
     private static bool ReadProportionalCells(Strip[] group, Strip[] samples, Bitmap canvas, Graphics g,
