@@ -1,15 +1,18 @@
 #Requires -Version 7.0
 [CmdletBinding(DefaultParameterSetName='Score')]
 param(
+    [ValidateSet('B','C','D')][string]$Set = 'B',
     [Parameter(Mandatory,ParameterSetName='Prepare')][string]$WriteManifest,
     [Parameter(Mandatory,ParameterSetName='Score')][string]$Report
 )
 $ErrorActionPreference = 'Stop'
-$expected = @(Get-Content -LiteralPath "$PSScriptRoot/expected.json" -Raw | ConvertFrom-Json)
-if ($expected.Count -ne 12) { throw 'Incomplete screenshot set' }
+$root = if ($Set -eq 'B') { $PSScriptRoot } else { Join-Path $PSScriptRoot $Set }
+$expected = @(Get-Content -LiteralPath "$root/expected.json" -Raw | ConvertFrom-Json)
+if ($expected.Count -ne @{B=12;C=8;D=6}[$Set] -or
+    ($expected.Name | Sort-Object -Unique).Count -ne $expected.Count) { throw 'Incomplete screenshot set' }
 $fixtures = foreach ($test in $expected) {
     if ($test.Name -notmatch '^[0-9]{2}$') { throw 'Invalid fixture name' }
-    $file = Join-Path $PSScriptRoot ($test.Name + '.png')
+    $file = Join-Path $root ($test.Name + '.png')
     if ((Get-FileHash -LiteralPath $file).Hash -ne $test.SHA256) { throw "Changed fixture $file" }
     [ordered]@{Name=$test.Name; InputPath=$file; ExpectedLines=$test.ExpectedLines}
 }

@@ -13,6 +13,9 @@ internal static partial class OcrFontProof
 {
     private static readonly Regex LogTimestamp = new(
         @"\A\[?\d{1,2}:\d{2}:\d{2}(?:[.,]\d{1,7})?\]?\s", RegexOptions.CultureInvariant);
+    private static readonly Regex ClockCell = new(
+        @"\A(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:[.,][0-9]{1,7})?\z", RegexOptions.CultureInvariant);
+    internal static bool IsClockCell(string value) => ClockCell.IsMatch(value);
     // Native OCR can start midway through a filename, so discover both
     // ends of the ink independently of the proposed word boundaries.
     private static IEnumerable<Strip> DesktopRuns(Bitmap image, TextRecognitionResult result, CancellationToken token, bool wide)
@@ -211,21 +214,36 @@ internal static partial class OcrFontProof
         // Keep the same work limits and pixel checks for every candidate.
         var anchors = new HashSet<Rectangle>();
         var gaps = new HashSet<Rectangle>();
+        var possibleTimes = new List<Rectangle>();
         var numeric = result.Lines.Where(l => l.Text.Any(char.IsAsciiDigit)).ToArray();
         foreach (var gap in runs)
         {
             token.ThrowIfCancellationRequested();
             if (gap.W > 150 || result.Lines.Any(l => l.Bounds.IntersectsWith(gap.Area))) continue;
             var column = numeric.Where(l => Math.Abs(l.Bounds.Right-gap.Area.Right) < 3).ToArray();
-            if (column.Length < 3) continue;
+            if (column.Length < 3)
+            {
+                // An entire first column may be absent from the provider.
+                // Require a visible heading plus two neighboring cells on
+                // this row. Pixel proof and clock syntax are checked below.
+                if (gap.W >= 32 && gap.Row.ExcludedGraphicBounds.IsEmpty &&
+                    result.Lines.Any(l => Math.Abs(l.Bounds.Left-gap.Area.Left) < 3 &&
+                        l.Bounds.Bottom < gap.Area.Top && l.Text.Any(char.IsLetter)) &&
+                    result.Lines.Count(l => l.Bounds.Left > gap.Area.Right &&
+                        Math.Abs(l.Bounds.Top+l.Bounds.Height/2-gap.Area.Top-gap.H/2f) < 5) >= 2)
+                    possibleTimes.Add(gap.Area);
+                continue;
+            }
             var anchor = runs.Where(s => Math.Abs(s.Area.Right-gap.Area.Right) < 3 &&
                     column.Any(l => l.Bounds.IntersectsWith(s.Area) && l.Text.Length >= 3))
                 .OrderByDescending(s => s.Paper == gap.Paper).ThenByDescending(s => s.W).FirstOrDefault();
-            if (anchor == null) continue;
-            anchors.Add(anchor.Area);
+            if (anchor != null) anchors.Add(anchor.Area);
             gaps.Add(gap.Area);
         }
-        foreach (var observed in runs.OrderBy(s => anchors.Contains(s.Area) ? 0 : gaps.Contains(s.Area) ? 1 : 2)
+        var timeSlots = possibleTimes.Where(box => possibleTimes.Count(other =>
+            Math.Abs(box.Left-other.Left) < 3 && Math.Abs(box.Width-other.Width) < 5) >= 3).ToHashSet();
+        foreach (var observed in runs.OrderBy(s => anchors.Contains(s.Area) ? 0 : gaps.Contains(s.Area) ? 1 :
+                         timeSlots.Contains(s.Area) ? 3 : 2)
                      .ThenByDescending(s => s.W))
         {
             var run = observed;
@@ -249,9 +267,8 @@ internal static partial class OcrFontProof
                 Math.Abs(other.Bounds.Left-right.Bounds.Left) < 3 && result.Lines.Any(left =>
                     Math.Abs(left.Bounds.Right-old[0].Bounds.Right) < 3 &&
                     Math.Abs(left.Bounds.Top-other.Bounds.Top) < 3)) >= 2);
-            // Only add an omitted cell on an established numeric column.
-            if (old.Length == 0 && (run.W > 150 || result.Lines.Count(l =>
-                Math.Abs(l.Bounds.Right-run.Area.Right) < 3 && l.Text.Any(char.IsAsciiDigit)) < 3)) continue;
+            bool missingTime = old.Length == 0 && timeSlots.Contains(run.Area);
+            if (old.Length == 0 && !missingTime && !gaps.Contains(run.Area)) continue;
             string hint = string.Join(" ",old.Select(l => l.Text));
             if (!graphic.IsEmpty && old.Length == 1 && old[0].Bounds.Left < graphic.Right)
             {
@@ -343,7 +360,8 @@ internal static partial class OcrFontProof
                 if (value == null || budget.Exhausted ||
                     aligned && !(face.Name == "Consolas" && LogTimestamp.IsMatch(value)) ||
                     clipped && !(face.Name == "Consolas" && value.Contains('\\')) ||
-                    old.Length == 0 && !(StorageSize.IsMatch(value) || value.TrimStart('-').All(char.IsAsciiDigit))) continue;
+                    old.Length == 0 && (missingTime ? !IsClockCell(value) :
+                        !(StorageSize.IsMatch(value) || value.TrimStart('-').All(char.IsAsciiDigit)))) continue;
                 if (Words(run,value,font,draw,fmt,face.Gdi) is not { Count: > 0 } words) continue;
                 if (!prior.Contains(face) && prior.Count < 6) prior.Add(face);
                 var next = new TextLineRegion { Text=value, Bounds=run.Area, ExcludedGraphicBounds=graphic };
@@ -354,6 +372,11 @@ internal static partial class OcrFontProof
             }
         }
         token.ThrowIfCancellationRequested();
+        // Accept a new time column only with independent proof on at least
+        // three rows. A lone time-like fragment is insufficient evidence.
+        var times = changes.Where(c => timeSlots.Contains(c.run.Area)).Select(c => c.run.Area).ToArray();
+        changes.RemoveAll(c => timeSlots.Contains(c.run.Area) &&
+            times.Count(t => Math.Abs(t.Left-c.run.Area.Left) < 3) < 3);
         if (changes.Count == 0) return;
         foreach (var (_,old,next) in changes)
         {

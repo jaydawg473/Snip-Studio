@@ -1,0 +1,655 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "6E197C89C0F0F4622FF41445C5383AAFB3951BF5B1A7E93B8D38FA248EB699AF",
+    "ExpectedLines": [
+      "Full path",
+      "Allocated",
+      "File size",
+      "Modified",
+      "D:\\Archive\\2026-Q3\\build_07\\Cache\\{8fdbe63a-1f3d-4735-b2c7-69af0c4…",
+      "84.31 GiB",
+      "84.30 GiB",
+      "11/08/2026 4:51 PM",
+      "D:\\Archive\\2026-Q3\\build_07\\Cache\\{8fdbe63a-1f3d-4735-b2c7-69afde9…",
+      "78.13 GiB",
+      "78.13 GiB",
+      "11/08/2026 4:52 PM",
+      "D:\\Machines\\Q4-prep\\lab-02.Differencing_000036.avhdx",
+      "54.06 GiB",
+      "72.08 GiB",
+      "10/18/2026 11:17 AM",
+      "C:\\Data\\Telemetry\\Series_B\\L08-4 (07).bin",
+      "51.87 GiB",
+      "51.87 GiB",
+      "10/12/2026 3:41 PM",
+      "C:\\ProgramData\\Render\\ApiTables-2.19\\snapshot\\job_07_0038~t.tmp",
+      "35.00 GiB",
+      "35.00 GiB",
+      "9/12/2026 7:08 AM",
+      "D:\\Archive\\2026-Q3\\build_07\\Cache\\{87aee06d-492e-45bb-814b-b6cac3…",
+      "17.75 GiB",
+      "17.75 GiB",
+      "11/04/2026 1:09 AM",
+      "C:\\Images\\Ref-B\\2026.11.09-en-US_64 (1).iso",
+      "13.15 GiB",
+      "13.15 GiB",
+      "11/09/2026 6:18 PM",
+      "C:\\Images\\Ref-B\\2026.11.09-en-US_64.iso",
+      "13.15 GiB",
+      "13.15 GiB",
+      "11/09/2026 6:17 PM",
+      "E:\\daily-8\\F06.00.0l.Segment0443.7z.002",
+      "8.59 GiB",
+      "8.59 GiB",
+      "9/02/2026 12:09 PM",
+      "C:\\data\\proj\\local-index\\db.0_8-6.db-wal",
+      "4.05 GiB",
+      "4.05 GiB",
+      "12/01/2026 7:59 PM",
+      "E:\\daily-8\\F06.00.0l.Segment0443.7z.003",
+      "730.09 MiB",
+      "730.09 MiB",
+      "9/02/2026 12:10 PM"
+    ],
+    "Table": [
+      [
+        "Full path",
+        "Allocated",
+        "File size",
+        "Modified"
+      ],
+      [
+        "D:\\Archive\\2026-Q3\\build_07\\Cache\\{8fdbe63a-1f3d-4735-b2c7-69af0c4…",
+        "84.31 GiB",
+        "84.30 GiB",
+        "11/08/2026 4:51 PM"
+      ],
+      [
+        "D:\\Archive\\2026-Q3\\build_07\\Cache\\{8fdbe63a-1f3d-4735-b2c7-69afde9…",
+        "78.13 GiB",
+        "78.13 GiB",
+        "11/08/2026 4:52 PM"
+      ],
+      [
+        "D:\\Machines\\Q4-prep\\lab-02.Differencing_000036.avhdx",
+        "54.06 GiB",
+        "72.08 GiB",
+        "10/18/2026 11:17 AM"
+      ],
+      [
+        "C:\\Data\\Telemetry\\Series_B\\L08-4 (07).bin",
+        "51.87 GiB",
+        "51.87 GiB",
+        "10/12/2026 3:41 PM"
+      ],
+      [
+        "C:\\ProgramData\\Render\\ApiTables-2.19\\snapshot\\job_07_0038~t.tmp",
+        "35.00 GiB",
+        "35.00 GiB",
+        "9/12/2026 7:08 AM"
+      ],
+      [
+        "D:\\Archive\\2026-Q3\\build_07\\Cache\\{87aee06d-492e-45bb-814b-b6cac3…",
+        "17.75 GiB",
+        "17.75 GiB",
+        "11/04/2026 1:09 AM"
+      ],
+      [
+        "C:\\Images\\Ref-B\\2026.11.09-en-US_64 (1).iso",
+        "13.15 GiB",
+        "13.15 GiB",
+        "11/09/2026 6:18 PM"
+      ],
+      [
+        "C:\\Images\\Ref-B\\2026.11.09-en-US_64.iso",
+        "13.15 GiB",
+        "13.15 GiB",
+        "11/09/2026 6:17 PM"
+      ],
+      [
+        "E:\\daily-8\\F06.00.0l.Segment0443.7z.002",
+        "8.59 GiB",
+        "8.59 GiB",
+        "9/02/2026 12:09 PM"
+      ],
+      [
+        "C:\\data\\proj\\local-index\\db.0_8-6.db-wal",
+        "4.05 GiB",
+        "4.05 GiB",
+        "12/01/2026 7:59 PM"
+      ],
+      [
+        "E:\\daily-8\\F06.00.0l.Segment0443.7z.003",
+        "730.09 MiB",
+        "730.09 MiB",
+        "9/02/2026 12:10 PM"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "D310B44B61DCDCDC363015380D20273301DE4F47FC8FEE5780037692B74CA897",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "en-CA",
+      "12/10/2026 10:59 AM",
+      "File folder",
+      "pt-BR",
+      "12/10/2026 10:59 AM",
+      "File folder",
+      "zh-Hant",
+      "12/10/2026 10:59 AM",
+      "File folder",
+      "LibIO.Billing.Core.dll",
+      "12/10/2026 11:03 AM",
+      "Application extension",
+      "750 KB",
+      "LibIO.Billing.Core.dll.config",
+      "12/10/2026 11:03 AM",
+      "CONFIG File",
+      "1 KB",
+      "LibIO.Billing.Core.pdb",
+      "12/10/2026 11:03 AM",
+      "Program Debug Dat...",
+      "85 KB",
+      "libl0_1.dll",
+      "11/24/2026 2:30 PM",
+      "Application extension",
+      "2,301 KB",
+      "Runner.Controls.Primitives.v2.1.0.dll",
+      "11/24/2026 2:31 PM",
+      "Application extension",
+      "730 KB",
+      "Runner.Controls.Primitives.v2.1.0.dll.old",
+      "11/24/2026 2:31 PM",
+      "OLD File",
+      "731 KB",
+      "Settings - QA (2).json",
+      "10/04/2026 6:17 AM",
+      "JSON File",
+      "2 KB",
+      "Settings - QA.json",
+      "10/04/2026 6:16 AM",
+      "JSON File",
+      "2 KB",
+      "Spreadsheet.Bridge.Extensions.dll",
+      "11/24/2026 3:03 PM",
+      "Application extension",
+      "3,566 KB",
+      "Startup.exe",
+      "11/24/2026 3:03 PM",
+      "Application",
+      "282 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "en-CA",
+        "12/10/2026 10:59 AM",
+        "File folder",
+        ""
+      ],
+      [
+        "pt-BR",
+        "12/10/2026 10:59 AM",
+        "File folder",
+        ""
+      ],
+      [
+        "zh-Hant",
+        "12/10/2026 10:59 AM",
+        "File folder",
+        ""
+      ],
+      [
+        "LibIO.Billing.Core.dll",
+        "12/10/2026 11:03 AM",
+        "Application extension",
+        "750 KB"
+      ],
+      [
+        "LibIO.Billing.Core.dll.config",
+        "12/10/2026 11:03 AM",
+        "CONFIG File",
+        "1 KB"
+      ],
+      [
+        "LibIO.Billing.Core.pdb",
+        "12/10/2026 11:03 AM",
+        "Program Debug Dat...",
+        "85 KB"
+      ],
+      [
+        "libl0_1.dll",
+        "11/24/2026 2:30 PM",
+        "Application extension",
+        "2,301 KB"
+      ],
+      [
+        "Runner.Controls.Primitives.v2.1.0.dll",
+        "11/24/2026 2:31 PM",
+        "Application extension",
+        "730 KB"
+      ],
+      [
+        "Runner.Controls.Primitives.v2.1.0.dll.old",
+        "11/24/2026 2:31 PM",
+        "OLD File",
+        "731 KB"
+      ],
+      [
+        "Settings - QA (2).json",
+        "10/04/2026 6:17 AM",
+        "JSON File",
+        "2 KB"
+      ],
+      [
+        "Settings - QA.json",
+        "10/04/2026 6:16 AM",
+        "JSON File",
+        "2 KB"
+      ],
+      [
+        "Spreadsheet.Bridge.Extensions.dll",
+        "11/24/2026 3:03 PM",
+        "Application extension",
+        "3,566 KB"
+      ],
+      [
+        "Startup.exe",
+        "11/24/2026 3:03 PM",
+        "Application",
+        "282 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "48581BB5D3C036857E48A364CE3D3CC22B65E277187EA587B9542CC0F3DFC1E6",
+    "ExpectedLines": [
+      "Part no.",
+      "Line description",
+      "Rev.",
+      "Req.",
+      "Unit cost",
+      "Ext. price",
+      "Order due",
+      "710-B09-03",
+      "BRACKET, LH / 1.25\" x 6\"",
+      "B",
+      "4",
+      "$8.42",
+      "$33.68",
+      "01/14/27",
+      "710-B09-03",
+      "BRACKET, LH / 1.25\" x 6\"",
+      "B",
+      "4",
+      "$8.42",
+      "$33.68",
+      "01/14/27",
+      "710-B09-04",
+      "BRACKET, RH / 1.25\" x 6\"",
+      "B",
+      "8",
+      "$8.42",
+      "$67.36",
+      "01/14/27",
+      "08-LL-704",
+      "CLAMP, 3/4\" OD - 18 GA",
+      "12",
+      "$1.08",
+      "$12.96",
+      "01/15/27",
+      "08-LL-705",
+      "CLAMP, 1-1/4\" OD - 18 GA",
+      "2",
+      "$1.79",
+      "$3.58",
+      "01/15/27",
+      "ZB80-9",
+      "ASSY, PLENUM / 230V",
+      "A1",
+      "2",
+      "$1,032.61",
+      "$2,065.22",
+      "02/03/27",
+      "ZB80-9",
+      "ASSY, PLENUM / 230V",
+      "A1",
+      "-1",
+      "$1,032.61",
+      "($1,032.61)",
+      "04607",
+      "GASKET - 1/8\" x 1/2\" x 72\"",
+      "C",
+      "80",
+      "$0.98",
+      "$78.40",
+      "02/03/27",
+      "04670",
+      "GASKET - 1/8\" x 1/2\" x 27\"",
+      "C",
+      "0",
+      "$0.56",
+      "$0.00",
+      "ZV02-4A",
+      "WIRE, BLK 16 AWG (FT)",
+      "A",
+      "150",
+      "$0.12",
+      "$18.00",
+      "01/28/27"
+    ],
+    "Table": [
+      [
+        "Part no.",
+        "Line description",
+        "Rev.",
+        "Req.",
+        "Unit cost",
+        "Ext. price",
+        "Order due"
+      ],
+      [
+        "710-B09-03",
+        "BRACKET, LH / 1.25\" x 6\"",
+        "B",
+        "4",
+        "$8.42",
+        "$33.68",
+        "01/14/27"
+      ],
+      [
+        "710-B09-03",
+        "BRACKET, LH / 1.25\" x 6\"",
+        "B",
+        "4",
+        "$8.42",
+        "$33.68",
+        "01/14/27"
+      ],
+      [
+        "710-B09-04",
+        "BRACKET, RH / 1.25\" x 6\"",
+        "B",
+        "8",
+        "$8.42",
+        "$67.36",
+        "01/14/27"
+      ],
+      [
+        "08-LL-704",
+        "CLAMP, 3/4\" OD - 18 GA",
+        "",
+        "12",
+        "$1.08",
+        "$12.96",
+        "01/15/27"
+      ],
+      [
+        "08-LL-705",
+        "CLAMP, 1-1/4\" OD - 18 GA",
+        "",
+        "2",
+        "$1.79",
+        "$3.58",
+        "01/15/27"
+      ],
+      [
+        "ZB80-9",
+        "ASSY, PLENUM / 230V",
+        "A1",
+        "2",
+        "$1,032.61",
+        "$2,065.22",
+        "02/03/27"
+      ],
+      [
+        "ZB80-9",
+        "ASSY, PLENUM / 230V",
+        "A1",
+        "-1",
+        "$1,032.61",
+        "($1,032.61)",
+        ""
+      ],
+      [
+        "04607",
+        "GASKET - 1/8\" x 1/2\" x 72\"",
+        "C",
+        "80",
+        "$0.98",
+        "$78.40",
+        "02/03/27"
+      ],
+      [
+        "04670",
+        "GASKET - 1/8\" x 1/2\" x 27\"",
+        "C",
+        "0",
+        "$0.56",
+        "$0.00",
+        ""
+      ],
+      [
+        "ZV02-4A",
+        "WIRE, BLK 16 AWG (FT)",
+        "A",
+        "150",
+        "$0.12",
+        "$18.00",
+        "01/28/27"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "CC941F93496E977AA335DBCEDB7EC4A75D8703CB0566F19B78C351593AFAA9D3",
+    "ExpectedLines": [
+      "Path",
+      "Size on disk",
+      "Logical size",
+      "Files",
+      "Last write",
+      "F:\\Lab Projects\\00617\\Results-2026_12_08\\instrument.out.001...",
+      "6,086 MB",
+      "6,450 MB",
+      "16",
+      "08 Dec 2026",
+      "F:\\Lab Projects\\00617\\Results-2026_12_08\\instrument.out.002...",
+      "5,163 MB",
+      "6,451 MB",
+      "12",
+      "08 Dec 2026",
+      "F:\\Lab Projects\\00617\\Results-2026_12_08\\instrument.out.003...",
+      "5,163 MB",
+      "6,451 MB",
+      "12",
+      "08 Dec 2026",
+      "F:\\Lab Projects\\00617\\Results-2026_12_09\\temp.db",
+      "3,172 MB",
+      "4,000 MB",
+      "1",
+      "09 Dec 2026",
+      "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-0...",
+      "982 MB",
+      "1,008 MB",
+      "1,273",
+      "14 Dec 2026",
+      "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-1...",
+      "972 MB",
+      "1,018 MB",
+      "1,275",
+      "14 Dec 2026",
+      "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-2...",
+      "912 MB",
+      "1,004 MB",
+      "1,276",
+      "14 Dec 2026",
+      "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-3...",
+      "907 MB",
+      "982 MB",
+      "1,277",
+      "14 Dec 2026",
+      "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-4...",
+      "891 MB",
+      "978 MB",
+      "1,278",
+      "14 Dec 2026"
+    ],
+    "Table": [
+      [
+        "Path",
+        "Size on disk",
+        "Logical size",
+        "Files",
+        "Last write"
+      ],
+      [
+        "F:\\Lab Projects\\00617\\Results-2026_12_08\\instrument.out.001...",
+        "6,086 MB",
+        "6,450 MB",
+        "16",
+        "08 Dec 2026"
+      ],
+      [
+        "F:\\Lab Projects\\00617\\Results-2026_12_08\\instrument.out.002...",
+        "5,163 MB",
+        "6,451 MB",
+        "12",
+        "08 Dec 2026"
+      ],
+      [
+        "F:\\Lab Projects\\00617\\Results-2026_12_08\\instrument.out.003...",
+        "5,163 MB",
+        "6,451 MB",
+        "12",
+        "08 Dec 2026"
+      ],
+      [
+        "F:\\Lab Projects\\00617\\Results-2026_12_09\\temp.db",
+        "3,172 MB",
+        "4,000 MB",
+        "1",
+        "09 Dec 2026"
+      ],
+      [
+        "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-0...",
+        "982 MB",
+        "1,008 MB",
+        "1,273",
+        "14 Dec 2026"
+      ],
+      [
+        "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-1...",
+        "972 MB",
+        "1,018 MB",
+        "1,275",
+        "14 Dec 2026"
+      ],
+      [
+        "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-2...",
+        "912 MB",
+        "1,004 MB",
+        "1,276",
+        "14 Dec 2026"
+      ],
+      [
+        "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-3...",
+        "907 MB",
+        "982 MB",
+        "1,277",
+        "14 Dec 2026"
+      ],
+      [
+        "F:\\Lab Projects\\00711\\Logs\\raw\\2026-12-14-104500\\stage-4...",
+        "891 MB",
+        "978 MB",
+        "1,278",
+        "14 Dec 2026"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "7B075DB679CACCC7591EA097B2A2B5D6E935E08FAAD686A7511ABB8A4A43A9DE",
+    "ExpectedLines": [
+      "Dispatch",
+      "Can you double-check the rollback files in D:\\Monthly Reports\\Batch_08?",
+      "QA says “b-0815” is missing from the 12/17 zip, but I can see it here.",
+      "Reviewing 3 attachments",
+      "I found it. The name ends in -0815 (1).csv, with a space.",
+      "I’ll update the index and re-run the check.",
+      "2:08 PM",
+      "Dispatch",
+      "Thanks! Can you compare it with this one too?",
+      "Inventory_00815-B (final).xlsx",
+      "Uploaded 1 file"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "06",
+    "SHA256": "5AD69DFFDC5012983D463A5EF0847BC37B52DEDCCBBC155A33326A8922E72A6F",
+    "ExpectedLines": [
+      "PS D:\\QA\\Builds> .\\verify.ps1 -Build X1-B800 -Verbose",
+      "Scanning D:\\QA\\Builds\\2026.12.03\\bin\\x64\\Release\\...",
+      "[01/09] lib.Core.IO.dll: 001,048,576 bytes",
+      "[02/09] lib.Core.IO.dll.config: 1,752 bytes",
+      "[03/09] legacy\\Sync_08-B\\Bridge.IO.dll: 2,110,928 bytes",
+      "WARNING: Manifest mismatch (0x80070002).",
+      "Expected: 0ab7bd541b01e71c2ff6d401cb19a008",
+      "Received: 0ab7bd541b01e71c2ff6d401cb19a00b",
+      "ERROR: File not found: D:\\QA\\Builds\\2026.12.03\\bin\\x64\\Release\\us-EN\\Resource.v2.json",
+      "Retrying in 3s ... [1 of 3]",
+      "Processed 8 of 9 files (88.9%). Exit code: 2.",
+      "PS D:\\QA\\Builds>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "77A0383DE7074BB6C096475F7F9A56F2DC79047CF2D942DC725BFD060D603143",
+    "ExpectedLines": [
+      "const readPart = (row, index) => {",
+      "const key = String(row[\"Part #\"] ?? \"\").trim();",
+      "const qty = Number.parseInt(row[\"Qty.\"] || \"0\", 10);",
+      "if (!/^[A-Z0-9_-]{6,12}$/.test(key)) {",
+      "throw new Error(\"Invalid ID at row \" + (index + 2));",
+      "}",
+      "return {",
+      "id: key.replace(/-B0(?=\\d)/g, \"-B8\"),",
+      "order: row.orderId?.padStart(7, \"0\"),",
+      "flagged: qty <= 0 || row.status !== \"OK\"",
+      "};",
+      "};"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "91BE29725B26EF173CD5FAD6B941F394A000456C434E47F9B54337648763C649",
+    "ExpectedLines": [
+      "Restore files",
+      "The destination already has a file with this name.",
+      "D:\\Workspace\\Archive & History\\2026-11\\Production (B03)\\Results_1126-v2.0.8.zip",
+      "Existing file: 78.03 MB, modified 11/30/2026 at 10:20:04 PM",
+      "Incoming file: 78.08 MB, modified 11/30/2026 at 10:20:40 PM",
+      "Do this for the next 11 conflicts",
+      "Replace",
+      "Skip",
+      "Cancel"
+    ],
+    "Table": []
+  }
+]

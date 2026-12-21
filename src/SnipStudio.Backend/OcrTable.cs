@@ -177,6 +177,8 @@ public sealed partial class EditorSession
             if (group.Count() * 2 < rows - 1 ||
                 (group.Max(c => c.Bounds.Left) - group.Min(c => c.Bounds.Left) > 4 &&
                  group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) > 4)) return;
+            if (group.Key == 0 && group.Count() == rows - 1 &&
+                group.All(c => global::SnipStudio.OcrFontProof.IsClockCell(c.Text))) numeric = true;
             if (group.Key != 0 && group.Count() >= 3 && group.All(c => char.IsAsciiDigit(c.Text[0])) &&
                 group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) <= 4) numeric = true;
         }
