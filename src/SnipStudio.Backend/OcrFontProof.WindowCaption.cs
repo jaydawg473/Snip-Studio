@@ -136,9 +136,19 @@ internal static partial class OcrFontProof
         {
             var buttons = new[] { controls.Minimize, controls.Maximize, controls.Close };
             var rows = result.Lines.Where(l => l.Bounds.Top < controls.Height).OrderBy(l => l.Bounds.Left).ToArray();
-            if (rows.Length is < 1 or > 4 || rows[0].Bounds.Left < controls.Icon.Right + 2 ||
-                rows[0].Bounds.Left > controls.Height * 1.6 || rows[0].Bounds.Right >= controls.Minimize.Left ||
+            if (rows.Length is < 1 or > 4 || rows[0].Bounds.Right >= controls.Minimize.Left ||
                 rows[0].Bounds.Bottom >= controls.Height || rows[0].Words.Count == 0) return;
+            // As in the single-close-button path, OCR can attach a
+            // token from the app icon to the start of the title.
+            var heading = rows[0];
+            var initial = heading.Words[0];
+            bool attached = initial.Bounds.IntersectsWith(controls.Icon);
+            if (attached && (heading.Words.Count < 2 || !heading.ExcludedGraphicBounds.IsEmpty ||
+                !RectangleF.Inflate(controls.Icon, 2, 2).Contains(initial.Bounds) ||
+                !heading.Text.StartsWith(initial.Text + " ", StringComparison.Ordinal))) return;
+            float start = heading.Words[attached ? 1 : 0].Bounds.Left;
+            if (start < controls.Icon.Right + 2 || start < controls.Height * .92 ||
+                start > controls.Height * 1.6 || !attached && heading.Bounds.Left < controls.Icon.Right + 2) return;
             // Only drop OCR fragments contained entirely in a proven
             // control. A word spanning any other ink must stay intact.
             foreach (var row in rows.Skip(1))
@@ -146,6 +156,13 @@ internal static partial class OcrFontProof
                     row.Bounds.IntersectsWith(b) && row.Words.All(word =>
                         RectangleF.Inflate(b, 2, 2).Contains(word.Bounds)))) return;
             token.ThrowIfCancellationRequested();
+            if (attached)
+            {
+                heading.Words.RemoveAt(0);
+                heading.Text = heading.Text[initial.Text.Length..].TrimStart();
+                heading.Bounds = heading.Words.Select(word => word.Bounds).Aggregate(RectangleF.Union);
+                heading.ExcludedGraphicBounds = controls.Icon;
+            }
             foreach (var graphic in buttons.Append(controls.Icon))
                 if (!result.ProtectedGraphics.Contains(graphic)) result.ProtectedGraphics.Add(graphic);
             foreach (var row in rows.Skip(1)) result.Lines.Remove(row);
