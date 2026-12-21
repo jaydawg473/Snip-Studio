@@ -798,9 +798,36 @@ internal static partial class OcrFontProof
                                     value=root;
                                 }
                             }
-                            // An isolated hyphen can be lost between an initial
-                            // and a number. Require a unique complete rendering.
                             string hint=s.Row.Text;
+                            // A sloping separator touching two capitals may
+                            // have no clean glyph boundary. Compare the entire
+                            // cell against both slash directions and a bar.
+                            // Accept only one spelling, with the same font,
+                            // baseline and complete ink as the original cell.
+                            if(value==null && hint.Length is >=3 and <=64)
+                            {
+                                var stems=Enumerable.Range(1,hint.Length-2).Where(i=>
+                                    hint[i] is 'I' or 'l' or '1' or '|' &&
+                                    char.IsAsciiLetterUpper(hint[i-1]) &&
+                                    char.IsAsciiLetterUpper(hint[i+1])).Take(3).ToArray();
+                                if(stems.Length is 1 or 2)
+                                {
+                                    var candidates=new List<(string Text,bool Label)>();
+                                    foreach(int at in stems)
+                                    foreach(char separator in "/\\|")
+                                    {
+                                        if(hint[at]==separator) continue;
+                                        if(--budget.Renders<=0) return false;
+                                        string candidate=hint[..at]+separator+hint[(at+1)..];
+                                        if(Matches(s,candidate,font,checkSeparator:true))
+                                            candidates.Add((candidate,false));
+                                        else if(hint.Contains(' ') &&
+                                            RenderMatches(s,candidate,font,labelFormat,checkSeparator:true))
+                                            candidates.Add((candidate,true));
+                                    }
+                                    if(candidates.Count==1) (value,label)=candidates[0];
+                                }
+                            }
                             // A missed capital can also hide a word break.
                             // Limit extra probes to a lower-case initial and
                             // a mixed identifier, so ordinary labels do not
@@ -820,6 +847,8 @@ internal static partial class OcrFontProof
                                     value=candidate;
                                 }
                             }
+                            // An isolated hyphen can be lost between an initial
+                            // and a number. Require a unique complete rendering.
                             if(value==null && hint.Length is >=2 and <=24 && hint.Any(char.IsAsciiDigit)
                                 && hint.Any(char.IsAsciiLetter) && hint.All(char.IsAsciiLetterOrDigit))
                             {
