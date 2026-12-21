@@ -17,13 +17,15 @@ internal static partial class OcrFontProof
     // ends of the ink independently of the proposed word boundaries.
     private static IEnumerable<Strip> DesktopRuns(Bitmap image, TextRecognitionResult result, CancellationToken token, bool wide)
     {
+        const int rowSeparation = 6;
+        static int Center(TextLineRegion line) => (int)Math.Round(line.Bounds.Top+line.Bounds.Height/2);
         var centers = new List<int>();
         foreach (var line in result.Lines.OrderBy(l => l.Bounds.Height))
         {
             token.ThrowIfCancellationRequested();
             if (line.Bounds.Height is < 7 or > 24) continue;
-            int y = (int)Math.Round(line.Bounds.Top+line.Bounds.Height/2);
-            if (centers.Any(c => Math.Abs(c-y) < 6)) continue;
+            int y = Center(line);
+            if (centers.Any(c => Math.Abs(c-y) < rowSeparation)) continue;
             centers.Add(y);
             // A tight second pass separates icons from small type and
             // avoids sampling the edge of a nearby selected row.
@@ -36,8 +38,9 @@ internal static partial class OcrFontProof
                 // with descenders. Include the other cells and a clear edge.
                 foreach (var sibling in result.Lines)
                 {
-                    if (sibling.Bounds.Height is < 6 or > 22 ||
-                        Math.Abs(sibling.Bounds.Top+sibling.Bounds.Height/2-y) > 3) continue;
+                    // Every anchor skipped as a duplicate must contribute its extent.
+                    if (sibling.Bounds.Height is < 6 or > 24 ||
+                        Math.Abs(Center(sibling)-y) >= rowSeparation) continue;
                     top = Math.Max(0,Math.Min(top,(int)Math.Floor(sibling.Bounds.Top)-2));
                     bottom = Math.Min(image.Height,Math.Max(bottom,(int)Math.Ceiling(sibling.Bounds.Bottom)+2));
                 }
