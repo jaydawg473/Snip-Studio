@@ -58,7 +58,13 @@ public sealed partial class MainWindow
             DesktopPreferences initial = baseline.Clone();
             if (!baseline.RememberCaptureDelay) initial.CaptureDelaySeconds = sessionCaptureDelaySeconds;
             var settings = new DesktopSettingsView(AppWindow.Id, initial, draft =>
-                SaveSettings(store, baseline, initial.CaptureDelaySeconds, draft));
+                SaveSettings(store, baseline, initial.CaptureDelaySeconds, draft), () =>
+            {
+                var editor = closed ? desktopOwner : this;
+                return editor is { closed: false, busy: false, closePending: false } && !applicationExitPending
+                    ? editor.CaptureAsync(CaptureKind.Rectangle, scrolling: false, includeOpenSnips: true, delayOverride: 0)
+                    : Task.CompletedTask;
+            });
             settings.Closed += (_, _) =>
             {
                 if (ReferenceEquals(settingsWindow, settings)) settingsWindow = null;

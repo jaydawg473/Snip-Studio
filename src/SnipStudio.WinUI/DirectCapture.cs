@@ -4,6 +4,9 @@ namespace SnipStudio.WinUI;
 
 internal readonly record struct DirectCapture(bool Recording, int Seconds)
 {
+    internal static bool NeedsAnotherEditor(bool hasImage, DesktopPreferences settings) =>
+        hasImage && settings.CaptureInNewWindow;
+
     internal static bool TryParse(string[] args, out DirectCapture action)
     {
         if (DesktopJumpList.TryGetCaptureDelay(args, out int screenshot))

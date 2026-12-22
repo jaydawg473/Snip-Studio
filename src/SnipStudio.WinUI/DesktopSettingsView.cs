@@ -48,9 +48,20 @@ internal sealed class DesktopSettingsView : Window
         JsonNode.DeepEquals(initialSettings, JsonSerializer.SerializeToNode(draft));
     private CancellationToken CancellationToken => lifetime.Token;
 
-    internal DesktopSettingsView(WindowId placementOwner, DesktopPreferences preferences, Action<DesktopPreferences> save)
+    internal DesktopSettingsView(WindowId placementOwner, DesktopPreferences preferences, Action<DesktopPreferences> save, Func<Task> captureSettings)
     {
         this.save = save;
+        var capture = new KeyboardAccelerator
+        {
+            Key = Windows.System.VirtualKey.N,
+            Modifiers = Windows.System.VirtualKeyModifiers.Control
+        };
+        capture.Invoked += async (_, args) =>
+        {
+            args.Handled = true;
+            if (!busy && !closed) await captureSettings();
+        };
+        layout.KeyboardAccelerators.Add(capture);
         originalEditorPath = preferences.EditorApplicationPath;
         draft = preferences.Clone();
         initialSettings = JsonSerializer.SerializeToNode(draft);
@@ -169,7 +180,7 @@ internal sealed class DesktopSettingsView : Window
         AddToggle(page, "Ask to save edits when leaving a screenshot", draft.AskSaveEditedScreenshots, value => draft.AskSaveEditedScreenshots = value);
         AddPath(page, "Screenshot folder", draft.ScreenshotFolder, value => draft.ScreenshotFolder = value, folder: true);
         AddHeading(page, "Capture behavior");
-        AddToggle(page, "Use separate windows for captures outside New and Ctrl+N", draft.CaptureInNewWindow, value => draft.CaptureInNewWindow = value);
+        AddToggle(page, "Open each new screenshot in a separate window", draft.CaptureInNewWindow, value => draft.CaptureInNewWindow = value);
         captureDelay = AddNumber(page, "Delay (seconds)", draft.CaptureDelaySeconds, 0, 10, value => draft.CaptureDelaySeconds = value);
         AddToggle(page, "Remember capture delay between sessions", draft.RememberCaptureDelay, value => draft.RememberCaptureDelay = value);
         AddToggle(page, "Correct colors on HDR displays", draft.UseHdrColorCorrection, value => draft.UseHdrColorCorrection = value);

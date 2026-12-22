@@ -194,7 +194,7 @@ public sealed partial class MainWindow
     {
         if (busy || closed || closePending || applicationExitPending) return Task.CompletedTask;
         return recordingCaptureMode ? BeginRecordingCaptureAsync()
-            : CaptureAsync(selectedCaptureKind, scrolling: false, preserveOpenSnip: true);
+            : CaptureAsync(selectedCaptureKind, scrolling: false);
     }
 
     private void OnScreenshotModeClicked(object sender, RoutedEventArgs args)
@@ -317,23 +317,24 @@ public sealed partial class MainWindow
         await CaptureAsync(selectedCaptureKind, scrolling: false, includeOpenSnips: true);
 
     private async Task CaptureAsync(CaptureKind kind, bool scrolling, bool includeOpenSnips = false,
-        bool preserveOpenSnip = false)
+        int? delayOverride = null)
     {
         await RunActionAsync(scrolling ? "Choose the scrolling area…" : "Preparing capture…", async () =>
         {
-            if (editorWindows.Any(editor => editor != this && !editor.closed && (editor.busy || editor.closePending)))
+            if (AnotherEditorBusy)
             {
                 SetStatus("Finish or cancel the open action in the other Snip Studio window before capturing.");
                 return false;
             }
             bool editorWasVisible = AppWindow.IsVisible;
-            bool newWindow = session.HasImage && (!editorWasVisible || preserveOpenSnip || preferences.CaptureInNewWindow);
-            if (!newWindow && !await ConfirmReplaceAsync()) return false;
-            List<nint> hiddenWindows = CaptureTransientWindowHandles();
+            bool newWindow = DirectCapture.NeedsAnotherEditor(session.HasImage, preferences);
+            if (!newWindow && !await ConfirmSaveChangesAsync(ShouldPromptToSave(), revealOwner: true)) return false;
+            // Settings is a valid screenshot target. Only recording hides it.
+            List<nint> hiddenWindows = OpenOcrToolWindowHandles().ToList();
             if (!includeOpenSnips)
                 foreach (MainWindow editor in editorWindows)
                     if (editor != this && !editor.closed) hiddenWindows.Add(editor.WindowHandle);
-            var request = DirectCapture.CreateRequest(preferences, kind, ScreenshotDelaySeconds,
+            var request = DirectCapture.CreateRequest(preferences, kind, delayOverride ?? ScreenshotDelaySeconds,
                 WindowHandle, includeOpenSnips, hiddenWindows);
             CapturedImage? capture = null;
             bool failed = false;
@@ -359,6 +360,41 @@ public sealed partial class MainWindow
             if (capture is null) { SetStatus("Capture canceled. Your previous snip is kept."); return false; }
             return await CompleteCaptureAsync(capture, newWindow, scrolling);
         }, commitDraft: false);
+    }
+
+    private bool AnotherEditorBusy => editorWindows.Any(editor =>
+        editor != this && !editor.closed && (editor.busy || editor.closePending));
+
+    private bool CanReuseForTaskbar => !busy && !closed && !closePending && !applicationExitPending &&
+        !preferences.CaptureInNewWindow && !AnotherEditorBusy;
+
+    private bool screenshotPending;
+    internal bool QueueTaskbarScreenshot(uint sender)
+    {
+        if (screenshotPending || !CanReuseForTaskbar)
+            return false;
+        screenshotPending = true;
+        if (DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                Task? capture = null;
+                await TaskbarEditorCloseRequest.ReceiveScreenshotAsync(sender, seconds =>
+                {
+                    if (!CanReuseForTaskbar) return false;
+                    capture = CaptureAsync(preferences.LastScreenshotCaptureKind, scrolling: false, delayOverride: seconds);
+                    return true;
+                });
+                if (capture != null) await capture;
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException and not AccessViolationException)
+            {
+                if (!closed) ReportUnexpectedFailure(failure);
+            }
+            finally { screenshotPending = false; }
+        })) return true;
+        screenshotPending = false;
+        return false;
     }
 
     internal Task OpenTaskbarCaptureAsync(CapturedImage capture) =>
@@ -422,7 +458,7 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private static List<nint> CaptureTransientWindowHandles()
+    private static List<nint> RecordingTransientWindowHandles()
     {
         List<nint> windows = OpenOcrToolWindowHandles().ToList();
         if (settingsWindow is { } settings) windows.Add(settings.WindowHandle);
@@ -468,7 +504,7 @@ public sealed partial class MainWindow
                 if (editorWasVisible) AppWindow.Hide();
                 selectedRegion = await CaptureCoordinator.SelectRecordingRegionAsync(
                     DirectCapture.CreateRecordingRequest(preferences, selectedRecordingCaptureKind,
-                        WindowHandle, CaptureTransientWindowHandles()), ActionToken);
+                        WindowHandle, RecordingTransientWindowHandles()), ActionToken);
                 ActionToken.ThrowIfCancellationRequested();
                 if (selectedRegion.HasValue) return true;
                 SetStatus("Recording canceled. Your previous snip is kept.");

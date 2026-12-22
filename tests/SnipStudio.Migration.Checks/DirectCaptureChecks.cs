@@ -14,6 +14,35 @@ internal static partial class Program
             DirectCapture.RevealAfterCapture(true, false, false, false) &&
             DirectCapture.RevealAfterCapture(false, false, false, true),
             "Keep a hidden listener hidden after cancel or a separate handoff, but show the result or error");
+        foreach (var (delay, available, calls, accepted) in new[] {
+            (0, true, 1, 1), (3, true, 1, 1), (5, true, 1, 1), (10, true, 1, 1),
+            (3, false, 1, 0), (255, true, 0, 0) })
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var server = new System.IO.Pipes.NamedPipeServerStream(
+                "AutomationForge.SnipStudio.Screenshot." + Environment.ProcessId, System.IO.Pipes.PipeDirection.InOut,
+                1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+            int count = 0;
+            Task receive = TaskbarEditorCloseRequest.ReceiveScreenshotAsync((uint)Environment.ProcessId, value =>
+            {
+                count++;
+                return value == delay && available;
+            });
+            await server.WaitForConnectionAsync(limit.Token);
+            await server.WriteAsync(new byte[] { (byte)delay }, limit.Token);
+            byte[] answer = new byte[1];
+            await server.ReadExactlyAsync(answer, limit.Token);
+            await receive;
+            Check(count == calls && answer[0] == accepted, $"Taskbar screenshot delay {delay}, available {available}");
+        }
+
+        var windows = new DesktopPreferences();
+        Check(!DirectCapture.NeedsAnotherEditor(true, windows), "New and Ctrl+N reuse the current editor by default");
+        windows.CaptureInNewWindow = true;
+        Check(!DirectCapture.NeedsAnotherEditor(false, windows) && DirectCapture.NeedsAnotherEditor(true, windows),
+            "Separate windows preserve a snip without opening an extra blank editor");
+        windows.CaptureInNewWindow = false;
+        Check(!DirectCapture.NeedsAnotherEditor(true, windows), "Switching separate windows off restores reuse");
         var settings = new DesktopPreferences
         {
             LastScreenshotCaptureKind = CaptureKind.Freeform, CaptureDelaySeconds = 10,

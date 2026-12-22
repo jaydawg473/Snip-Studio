@@ -10,7 +10,7 @@ using SnipStudio.WinUI.Backend;
 
 namespace SnipStudio.WinUI;
 
-internal static class TaskbarEditorCloseRequest
+internal static partial class TaskbarEditorCloseRequest
 {
     internal const nuint Acknowledged = 0x5353;
     internal static readonly uint Message = RegisterWindowMessageW("AutomationForge.SnipStudio.ConfirmCloseAll.v1");

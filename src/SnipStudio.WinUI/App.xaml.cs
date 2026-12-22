@@ -49,6 +49,12 @@ public partial class App : Application
                 StartupDiagnostics.Stage("OnLaunched.DirectCapture.begin");
                 DesktopJumpList.TryInitializeIdentity(out _);
                 var store = new DesktopPreferencesStore();
+                if (!action.Recording && await Task.Run(() => TaskbarEditorCloseRequest.TryForwardScreenshotAsync(action.Seconds)))
+                {
+                    startupCompleted = true;
+                    Exit();
+                    return;
+                }
                 bool opened = await action.RunAsync(store.Load,
                     request => CaptureCoordinator.CaptureAsync(request),
                     request => CaptureCoordinator.SelectRecordingRegionAsync(request),

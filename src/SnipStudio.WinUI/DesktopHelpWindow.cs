@@ -78,6 +78,8 @@ internal sealed class DesktopHelpWindow : Window
             2. Select a shape in the floating toolbar. For example, select Window to snip an entire app without dragging, or Rectangle to draw around part of it.
             3. Select the window or draw the rectangle. The new snip opens in the editor. Escape cancels selection and keeps the previous snip.
 
+            Turn off “Open each new screenshot in a separate window” and save Settings to reuse the current editor for New and Ctrl+N. From Settings, press Ctrl+N to snip the settings page without closing it or saving changes.
+
             The photo toolbar also offers a capture delay. Use Scrolling capture for a longer snip, then Finish to keep the collected views.
 
             Drag one image or editable snip from File Explorer onto Snip Studio, or press Ctrl+O to open it. Drop a video to review it in a separate window. Ctrl+V pastes an image from the clipboard. Settings controls whether screenshots and edits are copied automatically.

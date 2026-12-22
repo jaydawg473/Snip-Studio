@@ -45,6 +45,9 @@ internal sealed class InstallerExitHook
 
     private nint WindowProcedure(nint hwnd, uint message, nuint wParam, nint lParam, nuint id, nuint data)
     {
+        if (message != 0 && message == TaskbarEditorCloseRequest.ScreenshotMessage && window is MainWindow editor &&
+            wParam is > 0 and <= int.MaxValue && lParam == 0)
+            return editor.QueueTaskbarScreenshot((uint)wParam) ? (nint)TaskbarEditorCloseRequest.ScreenshotAccepted : 0;
         if (TaskbarEditorCloseRequest.Message != 0 && message == TaskbarEditorCloseRequest.Message &&
             wParam == TaskbarEditorCloseRequest.Acknowledged && lParam == 0)
             return MainWindow.QueueTaskbarEditorClose(window.DispatcherQueue, window as MainWindow)
