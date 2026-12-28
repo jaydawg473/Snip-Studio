@@ -196,7 +196,15 @@ internal sealed class DesktopSettingsView : Window
                 (byte)(draft.ScreenshotBorderArgb >> 8), (byte)draft.ScreenshotBorderArgb),
             IsAlphaEnabled = true
         };
-        var color = new Button { Content = "Choose border color", Flyout = new Flyout { Content = picker } };
+        var color = new Button
+        {
+            Content = "Choose border color",
+            Flyout = new Flyout
+            {
+                ShouldConstrainToRootBounds = false,
+                Content = new ScrollViewer { Content = picker, MaxHeight = 560 }
+            }
+        };
         picker.ColorChanged += (_, args) =>
         {
             var selected = args.NewColor;

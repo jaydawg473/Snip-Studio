@@ -426,7 +426,11 @@ internal sealed class AdvancedTextDialog
     {
         var color = new ColorPicker { Color = initial, IsAlphaEnabled = false };
         var apply = new Button { Content = "Use color" };
-        var flyout = new Flyout { Content = Stack(color, apply) };
+        var flyout = new Flyout
+        {
+            ShouldConstrainToRootBounds = false,
+            Content = new ScrollViewer { Content = Stack(color, apply), MaxHeight = 560 }
+        };
         apply.Click += (_, _) => { flyout.Hide(); onApply(color.Color); };
         picker = color;
         return new Button { Content = label, Flyout = flyout };

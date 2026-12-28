@@ -253,28 +253,33 @@
                                 <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
                             </StackPanel>
                             <Button.Flyout>
-                                <Flyout Opening="OnInkFlyoutOpening" Closed="OnInkFlyoutClosed">
-                                    <StackPanel Spacing="8">
-                                        <ColorPicker x:Name="InkColorPicker" Color="#FFE24046" ColorChanged="OnInkColorChanged" IsAlphaEnabled="False" IsAlphaSliderVisible="False" IsAlphaTextInputVisible="False" IsColorChannelTextInputVisible="True" AutomationProperties.Name="Ink color" />
-                                        <StackPanel x:Name="InkStrokeControls" Visibility="Collapsed" Spacing="6">
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                                <local:StudioNumberStepper x:Name="PickerStrokeWidth" Header="Width (px)" Minimum="1" Maximum="100" Value="3" SmallChange="1" MinWidth="152" ValueChanged="OnPickerStrokeWidthChanged" />
-                                                <local:StudioNumberStepper x:Name="PickerStrokeOpacity" Grid.Column="1" Header="Opacity (%)" Minimum="1" Maximum="100" Value="100" SmallChange="1" LargeChange="10" MinWidth="152" ValueChanged="OnPickerOpacityChanged" />
-                                            </Grid>
-                                            <Grid x:Name="InkSampleBackground" Height="32" CornerRadius="4" AutomationProperties.Name="Live stroke preview">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                                <Border Background="#FFFFFFFF" />
-                                                <Border Grid.Column="1" Background="#FFD8DDE6" />
-                                                <Line x:Name="InkSampleLine" Grid.ColumnSpan="2" X1="0" X2="150" Y1="0" Y2="0" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                            </Grid>
-                                        </StackPanel>
-                                        <StackPanel x:Name="RecentInkPanel" Spacing="4" Visibility="Collapsed">
-                                            <TextBlock Text="Recent colors" />
-                                            <StackPanel x:Name="RecentInkSwatches" Orientation="Horizontal" Spacing="4" />
-                                        </StackPanel>
-                                        <Button x:Name="ApplyTextInkButton" Content="Apply text color" Click="OnApplyTextInkClicked" Visibility="Collapsed" />
-                                    </StackPanel>
+                                <Flyout ShouldConstrainToRootBounds="False" Opening="OnInkFlyoutOpening" Closed="OnInkFlyoutClosed">
+                                    <Grid x:Name="InkFlyoutLayout" MaxHeight="660">
+                                        <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                        <ScrollViewer x:Name="InkOptionsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
+                                            <StackPanel Spacing="8">
+                                                <ColorPicker x:Name="InkColorPicker" Color="#FFE24046" ColorChanged="OnInkColorChanged" IsAlphaEnabled="False" IsAlphaSliderVisible="False" IsAlphaTextInputVisible="False" IsColorChannelTextInputVisible="True" AutomationProperties.Name="Ink color" />
+                                                <StackPanel x:Name="InkStrokeControls" Visibility="Collapsed" Spacing="6">
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                        <local:StudioNumberStepper x:Name="PickerStrokeWidth" Header="Width (px)" Minimum="1" Maximum="100" Value="3" SmallChange="1" MinWidth="152" ValueChanged="OnPickerStrokeWidthChanged" />
+                                                        <local:StudioNumberStepper x:Name="PickerStrokeOpacity" Grid.Column="1" Header="Opacity (%)" Minimum="1" Maximum="100" Value="100" SmallChange="1" LargeChange="10" MinWidth="152" ValueChanged="OnPickerOpacityChanged" />
+                                                    </Grid>
+                                                    <Grid x:Name="InkSampleBackground" Height="32" CornerRadius="4" AutomationProperties.Name="Live stroke preview">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                        <Border Background="#FFFFFFFF" />
+                                                        <Border Grid.Column="1" Background="#FFD8DDE6" />
+                                                        <Line x:Name="InkSampleLine" Grid.ColumnSpan="2" X1="0" X2="150" Y1="0" Y2="0" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                    </Grid>
+                                                </StackPanel>
+                                                <StackPanel x:Name="RecentInkPanel" Spacing="4" Visibility="Collapsed">
+                                                    <TextBlock Text="Recent colors" />
+                                                    <StackPanel x:Name="RecentInkSwatches" Orientation="Horizontal" Spacing="4" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                        <Button x:Name="ApplyTextInkButton" Grid.Row="1" Margin="0,8,0,0" Content="Apply text color" Click="OnApplyTextInkClicked" Visibility="Collapsed" />
+                                    </Grid>
                                 </Flyout>
                             </Button.Flyout>
                         </Button>

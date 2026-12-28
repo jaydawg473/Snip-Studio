@@ -20,6 +20,11 @@ public sealed partial class MainWindow
 
     private void OnInkFlyoutOpening(object sender, object args)
     {
+        // The picker can extend outside the editor, but must fit the monitor at its current DPI.
+        InkFlyoutLayout.MaxHeight = TryGetWindowSizingWorkArea(out var work)
+            ? Math.Clamp(work.Height / WindowSizingRasterScale() - 80, 100, 660)
+            : 660;
+        InkOptionsScroll.ChangeView(null, 0, null, true);
         unrecordedInk = null;
         textInkFlyout = selectedTool == PreviewTool.Text;
         textInkFlyoutSelection = textInkFlyout ? Viewport.CaptureInlineSelection() : null;
