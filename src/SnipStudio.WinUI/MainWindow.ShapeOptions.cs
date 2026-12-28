@@ -38,10 +38,11 @@ public sealed partial class MainWindow
 
     private async void OnShapeChoiceClicked(object sender, RoutedEventArgs args)
     {
-        if (sender == RectangleButton) await ChooseToolAsync(PreviewTool.Rectangle);
-        else if (sender == EllipseButton) await ChooseToolAsync(PreviewTool.Ellipse);
-        else if (sender == LineButton) await ChooseToolAsync(PreviewTool.Line);
-        else if (sender == ArrowButton) await ChooseToolAsync(PreviewTool.Arrow);
+        if (sender is not AppBarToggleButton button) return;
+        if (button == RectangleButton) await ChooseToolAsync(PreviewTool.Rectangle);
+        else if (button == EllipseButton) await ChooseToolAsync(PreviewTool.Ellipse);
+        else if (button == LineButton) await ChooseToolAsync(PreviewTool.Line);
+        else if (button == ArrowButton) await ChooseToolAsync(PreviewTool.Arrow);
     }
 
     private static void ShowLinePattern(DropDownButton button, ShapeOutlinePattern? pattern)
