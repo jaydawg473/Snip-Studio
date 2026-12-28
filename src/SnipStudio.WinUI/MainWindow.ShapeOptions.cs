@@ -9,51 +9,39 @@ namespace SnipStudio.WinUI;
 public sealed partial class MainWindow
 {
     private ShapeOutlinePattern drawingLinePattern = ShapeOutlinePattern.Solid;
-    private PreviewTool? pendingShapeTool;
+    private PreviewTool lastShapeTool = PreviewTool.Rectangle;
     private AnnotationSnapshot? widthSelection;
     private float? pendingSelectionWidth;
 
     private void UpdateShapeToolIcon(PreviewTool tool)
     {
-        (ToggleMenuFlyoutItem? item, string? iconKey) = tool switch
+        var button = ShapeButton(tool);
+        ShapesButton.IsChecked = button is not null;
+        if (button?.Icon is PathIcon icon)
         {
-            PreviewTool.Rectangle => (RectangleButton, "ShapeRectangleIcon"),
-            PreviewTool.Ellipse => (EllipseButton, "ShapeEllipseIcon"),
-            PreviewTool.Line => (LineButton, "ShapeLineIcon"),
-            PreviewTool.Arrow => (ArrowButton, "ShapeArrowIcon"),
-            _ => (null, null)
-        };
-        ShapesButton.IsChecked = item is not null;
-        // Keep the command bar's PathIcon attached through selection and overflow changes.
-        // A non-shape tool leaves the last chosen shape visible on the button.
-        if (iconKey is not null && Root.Resources[iconKey] is PathIconSource { Data: { } geometry })
-            ShapesModeIcon.Data = geometry;
-        string label = item is null ? "Shapes" : $"Shapes, {item.Text} selected";
+            lastShapeTool = tool;
+            ShapesModeIcon.Data = icon.Data;
+        }
+        string label = button is null ? "Shapes" : $"Shapes, {button.Label} selected";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShapesButton, label);
         SetWorkspaceToolTip(ShapesButton, label);
     }
 
-    private void OnShapeChoiceClicked(object sender, RoutedEventArgs args)
+    private AppBarToggleButton? ShapeButton(PreviewTool tool) => tool switch
     {
-        if (busy || closed) return;
-        pendingShapeTool = (sender as ToggleMenuFlyoutItem)?.Name switch
-        {
-            nameof(RectangleButton) => PreviewTool.Rectangle,
-            nameof(EllipseButton) => PreviewTool.Ellipse,
-            nameof(LineButton) => PreviewTool.Line,
-            nameof(ArrowButton) => PreviewTool.Arrow,
-            _ => null
-        };
-    }
+        PreviewTool.Rectangle => RectangleButton,
+        PreviewTool.Ellipse => EllipseButton,
+        PreviewTool.Line => LineButton,
+        PreviewTool.Arrow => ArrowButton,
+        _ => null
+    };
 
-    private void OnShapeFlyoutClosed(object sender, object args)
+    private async void OnShapeChoiceClicked(object sender, RoutedEventArgs args)
     {
-        PreviewTool? selection = pendingShapeTool;
-        pendingShapeTool = null;
-        // WinUI closes the flyout after Click. Apply the tool on the next
-        // dispatcher turn so the command bars are never rebuilt in the popup.
-        if (selection is PreviewTool next)
-            DispatcherQueue.TryEnqueue(async () => await ChooseToolAsync(next));
+        if (sender == RectangleButton) await ChooseToolAsync(PreviewTool.Rectangle);
+        else if (sender == EllipseButton) await ChooseToolAsync(PreviewTool.Ellipse);
+        else if (sender == LineButton) await ChooseToolAsync(PreviewTool.Line);
+        else if (sender == ArrowButton) await ChooseToolAsync(PreviewTool.Arrow);
     }
 
     private static void ShowLinePattern(DropDownButton button, ShapeOutlinePattern? pattern)

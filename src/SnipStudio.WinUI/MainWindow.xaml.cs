@@ -599,7 +599,8 @@ public sealed partial class MainWindow : Window
         InkContextBar.Visibility = ink || eraser ? Visibility.Visible : Visibility.Collapsed;
         InkColorContainer.Visibility = StrokeEyedropperButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         StrokeWidthContainer.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
-        DrawLinePatternContainer.Visibility = drawShape ? Visibility.Visible : Visibility.Collapsed;
+        RectangleButton.Visibility = EllipseButton.Visibility = LineButton.Visibility = ArrowButton.Visibility =
+            DrawLinePatternContainer.Visibility = drawShape ? Visibility.Visible : Visibility.Collapsed;
         ShowLinePattern(DrawLinePatternButton, drawingLinePattern);
         SnapHighlighterContainer.Visibility = selectedTool == PreviewTool.Highlighter ? Visibility.Visible : Visibility.Collapsed;
         InlineStrokePreviewContainer.Visibility = selectedTool is PreviewTool.Pen or PreviewTool.Highlighter ? Visibility.Visible : Visibility.Collapsed;
@@ -621,12 +622,7 @@ public sealed partial class MainWindow : Window
         UpdateToolContext();
     }
 
-    private void OnShapesClicked(object sender, RoutedEventArgs args)
-    {
-        if (busy || closed) return;
-        ShapesButton.IsChecked = selectedTool.IsShapeTool();
-        Microsoft.UI.Xaml.Controls.Primitives.FlyoutBase.ShowAttachedFlyout(ShapesButton);
-    }
+    private async void OnShapesClicked(object sender, RoutedEventArgs args) => await ChooseToolAsync(lastShapeTool);
 
     private void OnInkColorChanged(ColorPicker sender, ColorChangedEventArgs args)
     {
