@@ -24,7 +24,10 @@ public sealed partial class MainWindow
             _ => (null, null)
         };
         ShapesButton.IsChecked = item is not null;
-        if (iconKey is not null) ShapesModeIcon.IconSource = (IconSource)Root.Resources[iconKey];
+        // Keep the command bar's PathIcon attached through selection and overflow changes.
+        // A non-shape tool leaves the last chosen shape visible on the button.
+        if (iconKey is not null && Root.Resources[iconKey] is PathIconSource { Data: { } geometry })
+            ShapesModeIcon.Data = geometry;
         string label = item is null ? "Shapes" : $"Shapes, {item.Text} selected";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShapesButton, label);
         SetWorkspaceToolTip(ShapesButton, label);
