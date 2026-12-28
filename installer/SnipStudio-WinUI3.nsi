@@ -33,6 +33,8 @@ Unicode true
   !define STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256 "B4B9AD6CF3FA7C172933F2C5360660E39590AA27DECB76804DB43A97D48AA226"
   !define STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256 "A1CE31B5ADBE002494B545395DBD49C3DE006566A0254A3AAFE7011D506CDDC7"
   !define STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256 "92B5C47143261CF345AE71D448CF4CF0947EF13FA84771820D6610CC20676441"
+  !define STABLE_PREVIOUS_WINUI_0710_PUBLIC_APP_SHA256 "FCC3F16DCAFB398E9F8E045A257D45F36FDA3DA3C213E25A388F0AE7E60B16DF"
+  !define STABLE_PREVIOUS_WINUI_0711_PUBLIC_APP_SHA256 "850B25028C48D5F4A13145404C15E78C3FF682C767F1ED000F7D3F47DF1E2332"
   !define PREVIEW_EXIT_MESSAGE "AutomationForge.SnipStudio.RequestInstallerExit.v1"
   !define PREVIEW_DEPLOYMENT_MUTEX "Global\AutomationForge.SnipStudio.Deployment.v1"
   !define PREVIEW_TRANSACTION_FOLDER ".SnipStudio-transaction"
@@ -81,6 +83,7 @@ Var PreviewDestinationOwned
 Var StableUninstallRetryStarted
 Var StableLegacyUpgrade
 Var StablePayloadUpgrade
+Var StableUpgradeLauncherHash
 Var StableLegacyBrokerCaption
 Var StableOriginalMoved
 Var StableUninstallerSHA256
@@ -469,6 +472,7 @@ Function VerifyOwnedPreviewLauncher
   !ifdef SNIP_STUDIO_STABLE
     StrCpy $StableLegacyUpgrade 0
     StrCpy $StablePayloadUpgrade 0
+    StrCpy $StableUpgradeLauncherHash ""
   !endif
   ClearErrors
   ReadRegStr $0 HKCU "${APP_KEY}" "InstallLocation"
@@ -519,6 +523,8 @@ Function VerifyOwnedPreviewLauncher
     StrCmp $5 "${STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade
     StrCmp $5 "${STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade
     StrCmp $5 "${STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade
+    StrCmp $5 "${STABLE_PREVIOUS_WINUI_0710_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade
+    StrCmp $5 "${STABLE_PREVIOUS_WINUI_0711_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade
     StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_upgrade
     StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy
     StrCmp $5 "370991B1BEE29F8B3AAC29C95323438AD9B8BEA94B3859C008FE3AD38AF8CD5C" destination_owner_verified_legacy ; stable 0.6.23
@@ -526,6 +532,7 @@ Function VerifyOwnedPreviewLauncher
   destination_owner_verified_legacy:
     StrCpy $StableLegacyUpgrade 1
   destination_owner_verified_upgrade:
+    StrCpy $StableUpgradeLauncherHash $5
     StrCpy $StablePayloadUpgrade 1
   !else
     StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified
@@ -2200,8 +2207,10 @@ Section "${APP_NAME} (required)" MainApplication
   DetailPrint "Applying the update..."
   !ifdef SNIP_STUDIO_STABLE
     ${If} $StablePayloadUpgrade == 1
+      ; Recheck only the exact launcher accepted during ownership validation.
+      ; A joined list of 16 SHA-256 digests exceeds the NSIS string limit.
       Push "${APP_EXE}"
-      Push "${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|370991B1BEE29F8B3AAC29C95323438AD9B8BEA94B3859C008FE3AD38AF8CD5C|291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E|${STABLE_PREVIOUS_WINUI_071_APP_SHA256}|${STABLE_PREVIOUS_WINUI_072_APP_SHA256}|${STABLE_PREVIOUS_WINUI_073_APP_SHA256}|${STABLE_PREVIOUS_WINUI_074_APP_SHA256}|${STABLE_PREVIOUS_WINUI_075_APP_SHA256}|${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}|${STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256}|${STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256}|${STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256}|${STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256}|${STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256}"
+      Push "$StableUpgradeLauncherHash"
       Call RetirePreviewInstalledFile
     ${EndIf}
   !endif

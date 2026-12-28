@@ -18,7 +18,25 @@ function Test-Order([string]$Block, [string[]]$Parts) {
     return $true
 }
 
-function Get-PolicyFailures([string]$Text) {
+# Exact launcher digests from signed releases, independent of the installer definitions.
+$launcherPins = [ordered]@{
+    STABLE_PREVIOUS_WINUI_APP_SHA256 = '3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41'
+    STABLE_PREVIOUS_WINUI_071_APP_SHA256 = '546DD80132EB0D291813DA96AD2C78B205334DC41C9FE9B7BBE156620446DC51'
+    STABLE_PREVIOUS_WINUI_072_APP_SHA256 = '25D22E5387891A11E2F5D7F6D31EEE5FDD96D6A6F190A717ED9251F50B4DECF6'
+    STABLE_PREVIOUS_WINUI_073_APP_SHA256 = '12CBA22C3605AA96A5649ACA9EBA07D752C644AD883EE89903B6ED1F46DF87F3'
+    STABLE_PREVIOUS_WINUI_074_APP_SHA256 = 'CD78AC4315AA0939BE175E2C8EF349CFDEA5A47017C3AFB5FA5E5645FC22B5A7'
+    STABLE_PREVIOUS_WINUI_075_APP_SHA256 = '1926EC89DBA8A88E6374E26BEF45AC027D9D7827265EAB044C0B2D33B921ABCA'
+    STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256 = 'D7F2E9C57AAE5D02BAA33894E458093A2BB3CE23103F78007F08988CDAEBC173'
+    STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256 = '84BA5D9893CDCF618C554CF8EE35C76B357392468360696948A3E6C7102327B6'
+    STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256 = '66C3B70313DAD23FBA804DC98867184B6FF77BACA9E8E40D91AC24ACFA909C18'
+    STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256 = 'B4B9AD6CF3FA7C172933F2C5360660E39590AA27DECB76804DB43A97D48AA226'
+    STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256 = 'A1CE31B5ADBE002494B545395DBD49C3DE006566A0254A3AAFE7011D506CDDC7'
+    STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256 = '92B5C47143261CF345AE71D448CF4CF0947EF13FA84771820D6610CC20676441'
+    STABLE_PREVIOUS_WINUI_0710_PUBLIC_APP_SHA256 = 'FCC3F16DCAFB398E9F8E045A257D45F36FDA3DA3C213E25A388F0AE7E60B16DF'
+    STABLE_PREVIOUS_WINUI_0711_PUBLIC_APP_SHA256 = '850B25028C48D5F4A13145404C15E78C3FF682C767F1ED000F7D3F47DF1E2332'
+}
+
+function Get-PolicyFailures([string]$Text, [ref]$CheckCount) {
     $install = Get-InstallerBlock $Text 'Section "${APP_NAME} (required)" MainApplication' 'SectionEnd'
     $uninstall = Get-InstallerBlock $Text 'Section "Uninstall"' 'SectionEnd'
     $init = Get-InstallerBlock $Text 'Function .onInit' 'FunctionEnd'
@@ -32,9 +50,6 @@ function Get-PolicyFailures([string]$Text) {
     $reinstall = Get-InstallerBlock $Text 'Function BackUpStableReinstallFile' 'FunctionEnd'
     $reinstallPaths = @([regex]::Matches($reinstall, '(?m)^\s*\$\{Case\} "([^"]+)"') |
         ForEach-Object { $_.Groups[1].Value })
-    $launcherRetirement = [regex]::Match($install, '(?m)^\s*(Push "(\$\{STABLE_PREVIOUS_WINUI_APP_SHA256\}\|[^"\r\n]+)")\s*$')
-    $launcherRetirementCommand = $launcherRetirement.Groups[1].Value
-    $launcherRetirementHashes = $launcherRetirement.Groups[2].Value.Split('|')
     $retire = Get-InstallerBlock $Text 'Function RetirePreviewInstalledFile' 'FunctionEnd'
     $restore = Get-InstallerBlock $Text 'Function RestorePreviewOriginalFile' 'FunctionEnd'
     $owned = Get-InstallerBlock $Text 'Function un.VerifyStableUninstallOwnership' 'FunctionEnd'
@@ -81,111 +96,18 @@ function Get-PolicyFailures([string]$Text) {
         'Recognize the verified public v0.6.21 launcher' = $Text.Contains(
             'StrCmp $5 "291BFEBCA716AC8811D2CBE09F0FEBC7D3531C4303F0E3B797108E110001B81E" 0 destination_owner_free'
         )
-        'Recognize the exact public v0.7.1 launcher for WinUI migration and transactional retirement' = (
-            $Text.Contains('!define STABLE_PREVIOUS_WINUI_071_APP_SHA256 "546DD80132EB0D291813DA96AD2C78B205334DC41C9FE9B7BBE156620446DC51"') -and
+        'Bind retirement to the one launcher digest approved for this upgrade' = (
+            $Text -cmatch '(?m)^Var StableUpgradeLauncherHash\s*$' -and
             (Test-Order $launcherOwner @(
-                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
-                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_071_APP_SHA256}" destination_owner_verified_upgrade',
-                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
-                'destination_owner_verified_legacy:', 'StrCpy $StableLegacyUpgrade 1',
-                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
-            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_071_APP_SHA256}' -and
-            (Test-Order $install @(
-                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
-                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
-            ))
-        )
-        'Recognize the exact deployed 0.7.5 launcher for WinUI migration and transactional retirement' = (
-            $Text.Contains('!define STABLE_PREVIOUS_WINUI_075_APP_SHA256 "1926EC89DBA8A88E6374E26BEF45AC027D9D7827265EAB044C0B2D33B921ABCA"') -and
-            (Test-Order $launcherOwner @(
-                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
-                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_APP_SHA256}" destination_owner_verified_upgrade',
-                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
-                'destination_owner_verified_legacy:', 'StrCpy $StableLegacyUpgrade 1',
-                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
-            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_075_APP_SHA256}' -and
-            (Test-Order $install @(
-                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
-                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
-            ))
-        )
-        'Recognize the exact refreshed 0.7.5 launcher for WinUI migration and transactional retirement' = (
-            $Text.Contains('!define STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256 "D7F2E9C57AAE5D02BAA33894E458093A2BB3CE23103F78007F08988CDAEBC173"') -and
-            (Test-Order $launcherOwner @(
-                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
-                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}" destination_owner_verified_upgrade',
-                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
-                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
-            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}' -and
-            (Test-Order $install @(
-                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
-                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
-            ))
-        )
-        'Recognize the exact published 0.7.5 launcher for WinUI migration and transactional retirement' = (
-            $Text.Contains('!define STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256 "84BA5D9893CDCF618C554CF8EE35C76B357392468360696948A3E6C7102327B6"') -and
-            (Test-Order $launcherOwner @(
-                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
-                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade',
-                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
-                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
-            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256}' -and
-            (Test-Order $install @(
-                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
-                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
-            ))
-        )
-        'Recognize the exact published 0.7.6 launcher for WinUI migration and transactional retirement' = (
-            $Text.Contains('!define STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256 "66C3B70313DAD23FBA804DC98867184B6FF77BACA9E8E40D91AC24ACFA909C18"') -and
-            (Test-Order $launcherOwner @(
-                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
-                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade',
-                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
-                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
-            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256}' -and
-            (Test-Order $install @(
-                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
-                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
-            ))
-        )
-        'Recognize the exact published 0.7.7 launcher for WinUI migration and transactional retirement' = (
-            $Text.Contains('!define STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256 "B4B9AD6CF3FA7C172933F2C5360660E39590AA27DECB76804DB43A97D48AA226"') -and
-            (Test-Order $launcherOwner @(
-                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
-                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade',
-                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
-                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
-            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256}' -and
-            (Test-Order $install @(
-                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
-                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
-            ))
-        )
-        'Recognize the exact published 0.7.8 launcher for WinUI migration and transactional retirement' = (
-            $Text.Contains('!define STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256 "A1CE31B5ADBE002494B545395DBD49C3DE006566A0254A3AAFE7011D506CDDC7"') -and
-            (Test-Order $launcherOwner @(
-                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
-                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade',
-                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
-                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
-            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256}' -and
-            (Test-Order $install @(
-                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
-                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
-            ))
-        )
-        'Recognize the exact published 0.7.9 launcher for WinUI migration and transactional retirement' = (
-            $Text.Contains('!define STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256 "92B5C47143261CF345AE71D448CF4CF0947EF13FA84771820D6610CC20676441"') -and
-            (Test-Order $launcherOwner @(
-                'StrCmp $5 "${APP_SHA256}" destination_owner_verified',
-                'StrCmp $5 "${STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade',
-                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
-                'destination_owner_verified_upgrade:', 'StrCpy $StablePayloadUpgrade 1'
-            )) -and $launcherRetirementHashes -ccontains '${STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256}' -and
-            (Test-Order $install @(
-                '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', $launcherRetirementCommand,
-                'Call RetirePreviewInstalledFile', 'Push "${APP_EXE}"', 'Call PublishPreviewStagedFile'
-            ))
+                'StrCpy $StablePayloadUpgrade 0', 'StrCpy $StableUpgradeLauncherHash ""',
+                'Call ReadPreviewRetiredSHA256', 'Pop $5', 'StrCmp $5 "" destination_owner_free',
+                'destination_owner_verified_upgrade:', 'StrCpy $StableUpgradeLauncherHash $5',
+                'StrCpy $StablePayloadUpgrade 1', 'destination_owner_verified:'
+            )) -and
+            [regex]::Matches($Text, '(?m)^\s*StrCpy \$StableUpgradeLauncherHash ').Count -eq 2 -and
+            ($install -replace '(?m)^\s*;[^\r\n]*', '') -cmatch '(?m)^\s*Push "\$\{APP_EXE\}"\s+Push "\$StableUpgradeLauncherHash"\s+Call RetirePreviewInstalledFile\s*$' -and
+            (Test-Order $retire @('Pop $R0', 'Call ReadPreviewRetiredSHA256', 'Pop $4',
+                'StrCpy $5 $R0 64', 'StrCmp $4 $5 retirement_backup_file'))
         )
         'Accept the exact public 0.7.0 launcher for payload migration and keep WinUI shutdown' = (
             $Text.Contains('!define STABLE_PREVIOUS_WINUI_APP_SHA256 "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"') -and
@@ -242,7 +164,7 @@ function Get-PolicyFailures([string]$Text) {
         ))
         'Close, verify and stage exact predecessor overlaps while the launcher is withheld' = (Test-Order $install @(
             'Call CloseInstalledPreviewForUpdate', 'Call CheckInstalledPreviewFiles', 'Call CheckPreviewRetirementOwner',
-            '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', 'Push "${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|',
+            '${If} $StablePayloadUpgrade == 1', 'Push "${APP_EXE}"', 'Push "$StableUpgradeLauncherHash"',
             'Call RetirePreviewInstalledFile', 'StrCpy $PreviewHoldExecutable 1', 'Call PublishPreviewStagedFile',
             '${If} $StablePayloadUpgrade == 1',
             '!include "${LEGACY_OVERLAP_INCLUDE}"', '!define PREVIEW_FILE_CHECK "PublishPreviewStagedFile"'
@@ -410,10 +332,27 @@ function Get-PolicyFailures([string]$Text) {
                 'Call AbortStableRegistration', 'Call RollBackPreviewDeployment'))
         )
     }
+    foreach ($pin in $launcherPins.GetEnumerator()) {
+        $definition = '!define ' + $pin.Key + ' "' + $pin.Value + '"'
+        $branch = 'StrCmp $5 "${' + $pin.Key + '}" destination_owner_verified_upgrade'
+        $checks["Accept the exact signed launcher $($pin.Key) for WinUI upgrades"] = (
+            $Text -cmatch ('(?m)^\s*' + [regex]::Escape($definition) + '\s*$') -and
+            $launcherOwner -cmatch ('(?m)^\s*' + [regex]::Escape($branch) + '\s*$') -and
+            (Test-Order $launcherOwner @(
+                'StrCmp $5 "${APP_SHA256}" destination_owner_verified', $branch,
+                'StrCmp $5 "${PREVIOUS_APP_SHA256}" destination_owner_verified_legacy',
+                'destination_owner_verified_legacy:', 'StrCpy $StableLegacyUpgrade 1',
+                'destination_owner_verified_upgrade:', 'StrCpy $StableUpgradeLauncherHash $5',
+                'StrCpy $StablePayloadUpgrade 1'
+            ))
+        )
+    }
+    if ($CheckCount) { $CheckCount.Value = $checks.Count }
     @($checks.GetEnumerator() | Where-Object { !$_.Value } | ForEach-Object Key)
 }
 
-$failures = @(Get-PolicyFailures $source)
+$count = 0
+$failures = @(Get-PolicyFailures $source ([ref]$count))
 if ($failures.Count) { throw "Stable installer policy failed: $($failures -join '; ')" }
 
 $mutations = @{
@@ -428,33 +367,9 @@ $mutations = @{
     'Call NormalizePreviewDestinationPath' = 'GetFullPathName $0 "$0"'
     'StrCmp $0 $INSTDIR destination_registered_path_done' = 'Goto destination_registered_path_done'
     '0 destination_owner_free ; stable 0.6.21' = '0 destination_owner_verified ; stable 0.6.21'
-    '!define STABLE_PREVIOUS_WINUI_071_APP_SHA256 "546DD80132EB0D291813DA96AD2C78B205334DC41C9FE9B7BBE156620446DC51"' = '!define STABLE_PREVIOUS_WINUI_071_APP_SHA256 "*"'
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_071_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_071_APP_SHA256}" destination_owner_verified_legacy'
-    '|${STABLE_PREVIOUS_WINUI_071_APP_SHA256}' = ''
-    '!define STABLE_PREVIOUS_WINUI_075_APP_SHA256 "1926EC89DBA8A88E6374E26BEF45AC027D9D7827265EAB044C0B2D33B921ABCA"' = '!define STABLE_PREVIOUS_WINUI_075_APP_SHA256 "*"'
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_APP_SHA256}" destination_owner_verified_legacy'
-    '|${STABLE_PREVIOUS_WINUI_075_APP_SHA256}' = ''
-    '!define STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256 "D7F2E9C57AAE5D02BAA33894E458093A2BB3CE23103F78007F08988CDAEBC173"' = '!define STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256 "*"'
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}" destination_owner_verified_legacy'
-    '|${STABLE_PREVIOUS_WINUI_075_REFRESH_APP_SHA256}' = ''
-    '!define STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256 "84BA5D9893CDCF618C554CF8EE35C76B357392468360696948A3E6C7102327B6"' = '!define STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256 "*"'
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256}" destination_owner_verified_legacy'
-    '|${STABLE_PREVIOUS_WINUI_075_PUBLIC_APP_SHA256}' = ''
-    '!define STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256 "66C3B70313DAD23FBA804DC98867184B6FF77BACA9E8E40D91AC24ACFA909C18"' = '!define STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256 "*"'
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256}" destination_owner_verified_legacy'
-    '|${STABLE_PREVIOUS_WINUI_076_PUBLIC_APP_SHA256}' = ''
-    '!define STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256 "B4B9AD6CF3FA7C172933F2C5360660E39590AA27DECB76804DB43A97D48AA226"' = '!define STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256 "*"'
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256}" destination_owner_verified_legacy'
-    '|${STABLE_PREVIOUS_WINUI_077_PUBLIC_APP_SHA256}' = ''
-    '!define STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256 "A1CE31B5ADBE002494B545395DBD49C3DE006566A0254A3AAFE7011D506CDDC7"' = '!define STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256 "*"'
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256}" destination_owner_verified_legacy'
-    '|${STABLE_PREVIOUS_WINUI_078_PUBLIC_APP_SHA256}' = ''
-    '!define STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256 "92B5C47143261CF345AE71D448CF4CF0947EF13FA84771820D6610CC20676441"' = '!define STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256 "*"'
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256}" destination_owner_verified_legacy'
-    '|${STABLE_PREVIOUS_WINUI_079_PUBLIC_APP_SHA256}' = ''
-    'StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_upgrade' = 'StrCmp $5 "${STABLE_PREVIOUS_WINUI_APP_SHA256}" destination_owner_verified_legacy'
-    '!define STABLE_PREVIOUS_WINUI_APP_SHA256 "3A6676711A8DCB47997BEC3F2899894D042365127196AFFFDF683204DB9C0A41"' = '!define STABLE_PREVIOUS_WINUI_APP_SHA256 "*"'
-    '"${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}|' = '"${PREVIOUS_APP_SHA256}|'
+    'StrCpy $StableUpgradeLauncherHash ""' = 'StrCpy $StableUpgradeLauncherHash $5'
+    'StrCpy $StableUpgradeLauncherHash $5' = 'StrCpy $StableUpgradeLauncherHash $4'
+    'Push "$StableUpgradeLauncherHash"' = 'Push "${STABLE_PREVIOUS_WINUI_APP_SHA256}|${PREVIOUS_APP_SHA256}"'
     'StrCpy $StablePayloadUpgrade 1' = 'StrCpy $StablePayloadUpgrade 0'
     '/SD IDNO IDYES stable_exit_confirmed' = '/SD IDYES IDYES stable_exit_confirmed'
     'FindWindowExW(p -3, p r0, p 0, w r1)' = 'FindWindowExW(p -3, p r0, p 0, p 0)'
@@ -486,6 +401,13 @@ $mutations = @{
     'StrCmp $2 2 stable_restore_key_absent' = 'Goto stable_restore_key_absent'
     'StrCmp $StableRegistrationRecovered 1 stable_restore_original_files' = 'Goto stable_restore_original_files'
 }
+foreach ($pin in $launcherPins.GetEnumerator()) {
+    $definition = '!define ' + $pin.Key + ' "' + $pin.Value + '"'
+    $branch = 'StrCmp $5 "${' + $pin.Key + '}" destination_owner_verified_upgrade'
+    $mutations[$definition] = '!define ' + $pin.Key + ' "*"'
+    $mutations[$branch] = $branch.Replace('_upgrade', '_legacy')
+    $mutations['    ' + $branch] = ''
+}
 foreach ($before in $mutations.Keys) {
     $mutated = $source.Replace($before, $mutations[$before])
     if ($mutated -eq $source -or @(Get-PolicyFailures $mutated).Count -eq 0) {
@@ -493,4 +415,4 @@ foreach ($before in $mutations.Keys) {
     }
 }
 
-"PASS: 37 stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
+"PASS: $count stable installer source-policy checks and $($mutations.Count) negative mutations. No native execution."
