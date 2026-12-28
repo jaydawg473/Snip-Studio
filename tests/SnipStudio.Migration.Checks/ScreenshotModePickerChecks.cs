@@ -21,6 +21,16 @@ internal static partial class Program
             new() { Bounds = new Rectangle(8, 30, 133, 140), Title = "Behind the top window" }
         ];
         Rectangle rightMonitor = new(0, -40, 480, 240);
+        Rectangle[] displays = [new(-480, -40, 480, 240), rightMonitor];
+        Point cursor = new(400, 50);
+        Check(CaptureOverlay.IsSelectionCovered(1, desktopBounds, displays, cursor,
+                  p => p == new Point(-240, 80) ? 2 : 1),
+            "A topmost client covering the negative-coordinate display is detected from the other monitor");
+        Check(CaptureOverlay.IsSelectionCovered(1, desktopBounds, displays, cursor, p => p == cursor ? 2 : 1),
+            "A partially covered selection is detected under the pointer away from the monitor centers");
+        Check(!CaptureOverlay.IsSelectionCovered(1, rightMonitor, displays, cursor,
+                  p => p.X < 0 ? 2 : p == cursor ? 0 : 1),
+            "The overlay ignores outside displays and missing hit targets when it is already on top");
         List<CaptureWindow> monitors = CaptureService.CreateMonitorTargets(desktopBounds,
             [new Rectangle(-480, -40, 480, 240), rightMonitor], primaryIndex: 1);
 

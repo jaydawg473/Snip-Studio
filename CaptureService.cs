@@ -336,6 +336,9 @@ namespace SnipStudio
         private readonly List<CaptureWindow> windows;
         private readonly List<CaptureWindow> modeMonitors;
         private readonly SelectionToolbar selectionToolbar;
+        private readonly Timer startupVisibility = new Timer { Interval = 125 };
+        private Rectangle[] startupDisplays;
+        private int visibilityChecksLeft;
         private Rectangle toolbarMonitor;
         private readonly List<Point> freeformPoints = new List<Point>();
         private readonly Font instructionFont = new Font("Segoe UI", 11f, FontStyle.Regular);
@@ -528,6 +531,54 @@ namespace SnipStudio
             LayoutSelectionToolbar();
             Activate();
             Focus();
+
+            // A full-screen client such as Remote Desktop can raise its own topmost
+            // window after the initial activation. Check every display briefly,
+            // including displays other than the one holding the pointer.
+            startupDisplays = Array.ConvertAll(Screen.AllScreens, screen => screen.Bounds);
+            visibilityChecksLeft = 12;
+            startupVisibility.Tick += CheckStartupVisibility;
+            startupVisibility.Start();
+        }
+
+        private void CheckStartupVisibility(object sender, EventArgs e)
+        {
+            if (!Visible || !IsHandleCreated || DialogResult != DialogResult.None || dragging || wholeTargetPressed)
+            {
+                startupVisibility.Stop();
+                return;
+            }
+            if (--visibilityChecksLeft <= 0) startupVisibility.Stop();
+            if (!IsSelectionCovered(Handle, desktopBounds, startupDisplays, Cursor.Position, RootAtPoint)) return;
+
+            // Reorder only this overlay. Don't reactivate it, resize it or alter the
+            // foreground client's flags when it competes for the same z-order band.
+            CaptureNativeMethods.SetWindowPos(Handle, CaptureNativeMethods.HwndTopmost, 0, 0, 0, 0,
+                CaptureNativeMethods.SwpNoActivate | CaptureNativeMethods.SwpNoMove | CaptureNativeMethods.SwpNoSize);
+        }
+
+        private static IntPtr RootAtPoint(Point point)
+        {
+            // Child windows such as the mode picker belong to the overlay.
+            return CaptureNativeMethods.GetAncestor(CaptureNativeMethods.WindowFromPoint(point), CaptureNativeMethods.GaRoot);
+        }
+
+        internal static bool IsSelectionCovered(IntPtr overlay, Rectangle desktopBounds, Rectangle[] displays,
+            Point pointer, Func<Point, IntPtr> rootAt)
+        {
+            if (desktopBounds.Contains(pointer))
+            {
+                IntPtr root = rootAt(pointer);
+                if (root != IntPtr.Zero && root != overlay) return true;
+            }
+            foreach (Rectangle display in displays)
+            {
+                Rectangle area = Rectangle.Intersect(desktopBounds, display);
+                if (area.Width <= 0 || area.Height <= 0) continue;
+                IntPtr root = rootAt(new Point(area.Left + area.Width / 2, area.Top + area.Height / 2));
+                if (root != IntPtr.Zero && root != overlay) return true;
+            }
+            return false;
         }
 
         internal Bitmap CopySelection()
@@ -1410,6 +1461,7 @@ namespace SnipStudio
         {
             if (disposing)
             {
+                startupVisibility.Dispose();
                 if (freeformPath != null)
                     freeformPath.Dispose();
                 instructionFont.Dispose();

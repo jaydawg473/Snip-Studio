@@ -15,6 +15,10 @@ namespace SnipStudio
         internal const int ExtendedStyle = -20;
         internal const int TransparentStyle = 0x00000020;
         internal const uint SwpShowWindow = 0x0040;
+        internal const uint SwpNoSize = 0x0001;
+        internal const uint SwpNoMove = 0x0002;
+        internal const uint SwpNoActivate = 0x0010;
+        internal const uint GaRoot = 2;
         internal static readonly IntPtr HwndTopmost = new IntPtr(-1);
 
         internal delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
@@ -57,6 +61,12 @@ namespace SnipStudio
 
         [DllImport("user32.dll")]
         internal static extern IntPtr GetShellWindow();
+
+        [DllImport("user32.dll")]
+        internal static extern IntPtr WindowFromPoint(Point point);
+
+        [DllImport("user32.dll")]
+        internal static extern IntPtr GetAncestor(IntPtr window, uint flags);
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
         internal static extern int GetWindowLong(IntPtr window, int index);
