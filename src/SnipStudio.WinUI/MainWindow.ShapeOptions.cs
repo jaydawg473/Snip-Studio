@@ -17,10 +17,12 @@ public sealed partial class MainWindow
     {
         var button = ShapeButton(tool);
         ShapesButton.IsChecked = button is not null;
-        if (button?.Icon is PathIcon icon)
+        if (button is not null)
         {
             lastShapeTool = tool;
-            ShapesModeIcon.Data = icon.Data;
+            // Each rendered PathIcon needs its own geometry instance.
+            if (Root.Resources[$"Shape{tool}Icon"] is PathIconSource { Data: { } geometry })
+                ShapesModeIcon.Data = geometry;
         }
         string label = button is null ? "Shapes" : $"Shapes, {button.Label} selected";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ShapesButton, label);
