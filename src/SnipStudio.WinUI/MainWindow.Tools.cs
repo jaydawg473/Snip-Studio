@@ -166,41 +166,27 @@ public sealed partial class MainWindow
             Viewport.SetSelectedAnnotation(null);
         }
         SetTool(next);
-        if (next == PreviewTool.Highlighter) await PrepareHighlighterRecognitionAsync();
     }
 
-    private async void OnBlockHighlighterClicked(object sender, RoutedEventArgs args)
+    private void OnBlockHighlighterClicked(object sender, RoutedEventArgs args)
     {
         Viewport.CancelGesture();
         Viewport.BlockHighlighter = BlockHighlighterButton.IsChecked == true;
         SnapHighlighterButton.Visibility = Viewport.BlockHighlighter ? Visibility.Collapsed : Visibility.Visible;
         UpdateToolContext();
         SetStatus(ToolInstruction());
-        if (!Viewport.BlockHighlighter) await PrepareHighlighterRecognitionAsync();
     }
 
-    private async void OnSnapHighlighterChanged(object sender, RoutedEventArgs args)
+    private void OnSnapHighlighterChanged(object sender, RoutedEventArgs args)
     {
         Viewport.SnapHighlighterToText = SnapHighlighterButton.IsChecked == true;
-        if (selectedTool == PreviewTool.Highlighter) await PrepareHighlighterRecognitionAsync();
-    }
-
-    private Task PrepareHighlighterRecognitionAsync()
-    {
-        if (Viewport.BlockHighlighter || !Viewport.SnapHighlighterToText || !session.HasImage ||
-            (ocrSnapshot is { } cached && session.IsOcrSnapshotCurrent(cached))) return Task.CompletedTask;
-
-        return RunActionAsync("Finding text for the highlighter…", async () =>
-        {
-            ocrSnapshot = await session.RecognizeTextAsync(ActionToken);
-            bool ready = ocrSnapshot.Available && ocrSnapshot.Lines.Count > 0;
-            SetStatus(ready ? ToolInstruction() : "No text found. Hold Shift to highlight freehand.");
-            return ready;
-        }, commitDraft: false);
+        if (selectedTool == PreviewTool.Highlighter) SetStatus(ToolInstruction());
     }
 
     private IReadOnlyList<OcrBounds> PreviewSnappedHighlight(ImagePoint start, ImagePoint end, double tolerance) =>
-        CurrentRecognition() is OcrSnapshot snapshot ? session.PreviewSnappedHighlight(snapshot, start, end, tolerance) : [];
+        CurrentRecognition() is OcrSnapshot snapshot ? session.PreviewSnappedHighlight(snapshot, start, end, tolerance)
+            : [new OcrBounds(Math.Min(start.X, end.X) - tolerance, Math.Min(start.Y, end.Y) - tolerance,
+                Math.Abs(start.X - end.X) + 2 * tolerance, Math.Abs(start.Y - end.Y) + 2 * tolerance)];
 
     private void ResetDocumentSelection()
     {
@@ -277,7 +263,7 @@ public sealed partial class MainWindow
                     args.SnapTolerance, args.Argb, (byte)(args.Argb >> 24)) : null;
                 if (highlighted is null)
                 {
-                    SetStatus("Drag across recognized words, or hold Shift to highlight freehand.");
+                    SetStatus("No words matched. Choose Block for an area or hold Shift for freehand.");
                     return;
                 }
                 ocrSnapshot = highlighted;

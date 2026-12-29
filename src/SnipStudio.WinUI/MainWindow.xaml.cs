@@ -433,7 +433,9 @@ public sealed partial class MainWindow : Window
         OcrLineEditSnapshot? switchingFrom = wasEditingText && args.Tool == PreviewTool.Text && !args.IsDrag
             ? ocrLineDraft : null;
         long previousRevision = switchingFrom is null ? -1 : session.Revision;
-        await RunActionAsync(args.Tool == PreviewTool.OcrSelect ? "Reading selection…" : "Rendering edit…", async () =>
+        string progress = args.Tool == PreviewTool.OcrSelect ? "Reading selection…" :
+            args.SnapTolerance > 0 && CurrentRecognition() is null ? "Finding text for the highlighter…" : "Rendering edit…";
+        await RunActionAsync(progress, async () =>
         {
             if (switchingFrom is not null)
                 ocrRowNavigationSnapshot = session.PrepareOcrNavigationAfterLineEdit(switchingFrom, previousRevision, selectedAnnotationIndex);
