@@ -48,6 +48,68 @@
                 <Style x:Key="StudioCaptureActionStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                     <Setter Property="Height" Value="34"/><Setter Property="MinHeight" Value="34"/><Setter Property="MinWidth" Value="0"/><Setter Property="Padding" Value="8,0"/><Setter Property="CornerRadius" Value="6"/><Setter Property="FontSize" Value="12"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="AllowFocusOnInteraction" Value="False"/>
                 </Style>
+                <!-- A compact OCR command centers both children in the actual row height.
+                     The default LabelOnRight template positions them with separate top margins. -->
+                <Style x:Key="OcrActionStyle" TargetType="AppBarButton" BasedOn="{StaticResource DefaultAppBarButtonStyle}">
+                    <Setter Property="Width" Value="Auto"/>
+                    <Setter Property="Height" Value="34"/>
+                    <Setter Property="VerticalAlignment" Value="Center"/>
+                    <Setter Property="FontSize" Value="12"/>
+                    <Setter Property="Padding" Value="10,0"/>
+                    <Setter Property="CornerRadius" Value="6"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="AppBarButton">
+                                <Grid Background="Transparent">
+                                    <VisualStateManager.VisualStateGroups>
+                                        <VisualStateGroup x:Name="CommonStates">
+                                            <VisualState x:Name="Normal"/>
+                                            <VisualState x:Name="PointerOver">
+                                                <VisualState.Setters>
+                                                    <Setter Target="Surface.Background" Value="{ThemeResource AppBarButtonBackgroundPointerOver}"/>
+                                                    <Setter Target="Surface.BorderBrush" Value="{ThemeResource AppBarButtonBorderBrushPointerOver}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Pressed">
+                                                <VisualState.Setters>
+                                                    <Setter Target="Surface.Background" Value="{ThemeResource AppBarButtonBackgroundPressed}"/>
+                                                    <Setter Target="Surface.BorderBrush" Value="{ThemeResource AppBarButtonBorderBrushPressed}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="Disabled">
+                                                <VisualState.Setters>
+                                                    <Setter Target="Glyph.Foreground" Value="{ThemeResource AppBarButtonForegroundDisabled}"/>
+                                                    <Setter Target="Caption.Foreground" Value="{ThemeResource AppBarButtonForegroundDisabled}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="OverflowNormal"/>
+                                            <VisualState x:Name="OverflowPointerOver">
+                                                <VisualState.Setters>
+                                                    <Setter Target="Surface.Background" Value="{ThemeResource AppBarButtonBackgroundPointerOver}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                            <VisualState x:Name="OverflowPressed">
+                                                <VisualState.Setters>
+                                                    <Setter Target="Surface.Background" Value="{ThemeResource AppBarButtonBackgroundPressed}"/>
+                                                </VisualState.Setters>
+                                            </VisualState>
+                                        </VisualStateGroup>
+                                    </VisualStateManager.VisualStateGroups>
+                                    <Border x:Name="Surface" Margin="2" CornerRadius="{TemplateBinding CornerRadius}"
+                                            Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}" Control.IsTemplateFocusTarget="True"/>
+                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="{TemplateBinding Padding}" VerticalAlignment="Center">
+                                        <Viewbox Height="18" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw">
+                                            <ContentPresenter x:Name="Glyph" Content="{TemplateBinding Icon}" Foreground="{TemplateBinding Foreground}"/>
+                                        </Viewbox>
+                                        <TextBlock x:Name="Caption" Text="{TemplateBinding Label}" FontSize="{TemplateBinding FontSize}"
+                                                   Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"/>
+                                    </StackPanel>
+                                </Grid>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
                 <Style x:Key="StudioSizeStepStyle" TargetType="RepeatButton">
                     <Setter Property="Width" Value="28" />
                     <Setter Property="Height" Value="30" />
@@ -389,17 +451,17 @@
                 </CommandBar>
                 <CommandBar x:Name="OcrContextBar" Grid.Column="1" Visibility="Collapsed" DefaultLabelPosition="Right" ClosedDisplayMode="Compact" IsOpen="False" IsDynamicOverflowEnabled="True" OverflowButtonVisibility="Auto" HorizontalAlignment="Left" HorizontalContentAlignment="Left" Background="Transparent" Padding="0">
                     <CommandBar.Resources><ResourceDictionary><x:Double x:Key="AppBarThemeCompactHeight">34</x:Double><x:Double x:Key="AppBarThemeMinHeight">34</x:Double></ResourceDictionary></CommandBar.Resources>
-                    <AppBarButton Label="Copy all text" Icon="Copy" Click="OnCopyAllOcrClicked" />
-                    <AppBarButton x:Name="CopySelectedOcrButton" Label="Copy selection" Icon="Copy" Click="OnCopySelectedOcrClicked" />
-                    <AppBarButton Label="Copy as table" Click="OnCopyOcrTableClicked" ToolTipService.ToolTip="Copy rows and columns from recognized text">
+                    <AppBarButton Style="{StaticResource OcrActionStyle}" Label="Copy all text" Icon="Copy" Click="OnCopyAllOcrClicked" />
+                    <AppBarButton Style="{StaticResource OcrActionStyle}" x:Name="CopySelectedOcrButton" Label="Copy selection" Icon="Copy" Click="OnCopySelectedOcrClicked" />
+                    <AppBarButton Style="{StaticResource OcrActionStyle}" Label="Copy as table" Click="OnCopyOcrTableClicked" ToolTipService.ToolTip="Copy rows and columns from recognized text">
                         <AppBarButton.Icon><PathIcon Data="M 2,3 L 18,3 L 18,17 L 2,17 Z M 3.5,4.5 L 3.5,8 L 8,8 L 8,4.5 Z M 9.5,4.5 L 9.5,8 L 16.5,8 L 16.5,4.5 Z M 3.5,9.5 L 3.5,15.5 L 8,15.5 L 8,9.5 Z M 9.5,9.5 L 9.5,15.5 L 16.5,15.5 L 16.5,9.5 Z" /></AppBarButton.Icon>
                     </AppBarButton>
-                    <AppBarButton Label="Quick redact…" Click="OnQuickRedactClicked" ToolTipService.ToolTip="Review proposed email and phone redactions">
+                    <AppBarButton Style="{StaticResource OcrActionStyle}" Label="Quick redact…" Click="OnQuickRedactClicked" ToolTipService.ToolTip="Review proposed email and phone redactions">
                         <AppBarButton.Icon><PathIcon Data="M 2,3 L 18,3 L 18,5 L 2,5 Z M 2,8 L 15,8 L 15,12 L 2,12 Z M 2,15 L 18,15 L 18,17 L 2,17 Z" /></AppBarButton.Icon>
                     </AppBarButton>
-                    <AppBarButton x:Name="EditOcrButton" Label="Edit line" Icon="Edit" Click="OnEditOcrClicked" ToolTipService.ToolTip="Edit the selected line (F2)" />
-                    <AppBarButton Label="Translate" Click="OnTranslateOcrClicked" />
-                    <AppBarButton x:Name="DeleteSelectedOcrButton" Label="Delete selection" Icon="Delete" Click="OnDeleteObjectClicked" />
+                    <AppBarButton Style="{StaticResource OcrActionStyle}" x:Name="EditOcrButton" Label="Edit line" Icon="Edit" Click="OnEditOcrClicked" ToolTipService.ToolTip="Edit the selected line (F2)" />
+                    <AppBarButton Style="{StaticResource OcrActionStyle}" Padding="6,0,14,0" Label="Translate" Click="OnTranslateOcrClicked" />
+                    <AppBarButton Style="{StaticResource OcrActionStyle}" x:Name="DeleteSelectedOcrButton" Label="Delete selection" Icon="Delete" Click="OnDeleteObjectClicked" />
                     <CommandBar.SecondaryCommands>
                         <AppBarButton Label="Convert to text…" Click="OnConvertOcrClicked" />
                         <AppBarButton Label="Review recognized text…" Click="OnReviewOcrClicked" />
