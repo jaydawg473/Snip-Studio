@@ -81,6 +81,9 @@ internal static partial class Program
         Check(session.Append(next).Status == ScrollingAppendStatus.Accepted &&
               session.Append(last).Status == ScrollingAppendStatus.Accepted,
             "Synthetic scrolling preview accepts both unique overlaps");
+        int added = secondOffset - firstOffset;
+        Check(session.LatestStrip == new Rectangle(0, height - footer - added, width, added),
+            "Live outline excludes the repeated footer and overlap");
         int[] markerRows = [height - footer, height - footer + firstOffset];
         Check(session.GetJoinRows().SequenceEqual(markerRows),
             "Preview markers follow the actual strip boundaries above a sticky footer");
@@ -173,8 +176,15 @@ internal static partial class Program
             bool finish = false;
             bool previous = mode == "Previous 25% step";
             bool overshoot = mode == "Adaptive with overshoot";
+            var strips = new List<Rectangle>();
             var driver = new ScrollingCaptureDriver
             {
+                ShowStripAsync = previous ? null! : (strip, token) =>
+                {
+                    strips.Add(strip);
+                    clock += ScrollingCaptureService.StripFeedbackMilliseconds;
+                    return Task.CompletedTask;
+                },
                 ReadFrame = () => page.Clone(new Rectangle(0, y, width, viewport), PixelFormat.Format32bppArgb),
                 ScrollWheel = delta =>
                 {
@@ -199,8 +209,13 @@ internal static partial class Program
                 Viewport = viewport, Views = result.FrameCount, Wheels = wheels, VirtualMilliseconds = clock, Reversals = reversals });
             Check(result.EndReason == ScrollingCaptureEndReason.UserStopped &&
                 ScrollingCaptureService.FramesIdentical(page, result.Image), mode + " preserves every source pixel");
+            if (!previous)
+                Check(strips.Count == result.FrameCount - 1 && strips.All(strip =>
+                    strip.X == 0 && strip.Width == width && strip.Top >= 0 && strip.Bottom <= viewport && strip.Height > 0)
+                    && strips.Sum(strip => strip.Height) == height - viewport,
+                    mode + " flashes once per accepted join and only for newly captured rows");
             Check(previous ? result.FrameCount == 19 : overshoot ? reversals == 1 && result.FrameCount < 19 :
-                result.FrameCount == 10 && clock == 2160, mode + " has the expected step and recovery count");
+                result.FrameCount == 10 && clock == 3240, mode + " has the expected step and recovery count");
         }
     }
 
@@ -223,6 +238,25 @@ internal static partial class Program
         owner.Opacity = 1;
         if (ScrollingCaptureService.IsFullyInvisible(owner.Handle)) return 1;
         Console.WriteLine("Zero, partial and full window opacity checks passed.");
+        using var outline = new CaptureStripOutline();
+        foreach (bool cancel in new[] { false, true })
+        {
+            using var cancellation = new CancellationTokenSource();
+            var strip = owner.RectangleToScreen(new Rectangle(20, 30, 200, 50));
+            var active = Form.ActiveForm;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            Task flash = outline.FlashAsync(strip, cancellation.Token);
+            bool placed = outline.Visible && outline.Bounds == strip && outline.TopMost && active == Form.ActiveForm
+                && outline.Region?.IsVisible(1, 1) == true && !outline.Region.IsVisible(100, 25);
+            if (cancel) cancellation.Cancel();
+            while (!flash.IsCompleted && clock.ElapsedMilliseconds < 2000)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Console.WriteLine($"Strip cancel={cancel} placed={placed} hidden={!outline.Visible} completed={flash.Status}");
+            if (!placed || outline.Visible || !(cancel ? flash.IsCanceled : flash.IsCompletedSuccessfully)) return 1;
+        }
         foreach (var screen in Screen.AllScreens)
         {
             using var review = new ScrollingCaptureReview(image, [400], 2, "Synthetic scrolling preview", false,

@@ -72,11 +72,16 @@ internal sealed class CaptureSessionHud : Form
     protected override void OnHandleCreated(EventArgs args)
     {
         base.OnHandleCreated(args);
+        ConfigureCaptureFeedback(Handle);
+    }
+
+    internal static void ConfigureCaptureFeedback(nint handle)
+    {
         int disabled = 1;
-        _ = DwmSetWindowAttribute(Handle, 3, ref disabled, sizeof(int));
+        _ = DwmSetWindowAttribute(handle, 3, ref disabled, sizeof(int));
         // Optional defense in depth. Overlapping HUDs are hidden for every
         // frame regardless of whether this Windows version accepts WDA_EXCLUDEFROMCAPTURE.
-        _ = SetWindowDisplayAffinity(Handle, 0x11);
+        _ = SetWindowDisplayAffinity(handle, 0x11);
     }
 
     private void PlaceOutsideRegion()
@@ -113,6 +118,62 @@ internal sealed class CaptureSessionHud : Form
     }
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
+}
+
+// Only the rim is a window. Leave the captured content unobstructed and
+// hide the rim before the next target check, scroll or pixel read.
+internal sealed class CaptureStripOutline : Form
+{
+    internal CaptureStripOutline()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        AutoScaleMode = AutoScaleMode.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        TopMost = true;
+        BackColor = Color.FromArgb(0, 120, 215);
+    }
+
+    protected override bool ShowWithoutActivation => true;
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var value = base.CreateParams;
+            value.ExStyle |= 0x08000000 | 0x00000020; // WS_EX_NOACTIVATE | WS_EX_TRANSPARENT
+            return value;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs args)
+    {
+        base.OnHandleCreated(args);
+        CaptureSessionHud.ConfigureCaptureFeedback(Handle);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (ClientSize.Height > 6)
+            e.Graphics.DrawRectangle(Pens.White, 2, 2, ClientSize.Width - 5, ClientSize.Height - 5);
+    }
+
+    internal async System.Threading.Tasks.Task FlashAsync(Rectangle strip, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        Bounds = strip;
+        var rim = new Region(ClientRectangle);
+        var center = Rectangle.Inflate(ClientRectangle, -3, -3);
+        if (center.Width > 0 && center.Height > 0) rim.Exclude(center);
+        Region = rim;
+        try
+        {
+            Show();
+            Update();
+            await System.Threading.Tasks.Task.Delay(global::SnipStudio.ScrollingCaptureService.StripFeedbackMilliseconds, token);
+        }
+        finally { Hide(); }
+    }
 }
 
 internal sealed class CaptureDelayHud : Form

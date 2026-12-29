@@ -72,6 +72,7 @@ namespace SnipStudio
     // in-memory frames, a virtual clock and completed delays; no input is sent.
     internal sealed class ScrollingCaptureDriver
     {
+        internal Func<Rectangle, CancellationToken, Task> ShowStripAsync;
         internal Func<Bitmap> ReadFrame;
         internal Func<int, bool> ScrollWheel;
         internal Func<ScrollingCaptureInterruption> CheckInterruption;
@@ -88,6 +89,8 @@ namespace SnipStudio
 
     public sealed class ScrollingCaptureService
     {
+        internal const int StripFeedbackMilliseconds = 120;
+        internal Func<Rectangle, CancellationToken, Task> ShowStripAsync { get; set; }
         internal const int MinimumWidth = 80;
         internal const int MinimumHeight = 100;
         public const int MaximumDurationSeconds = 180;
@@ -151,7 +154,7 @@ namespace SnipStudio
                 throw new InvalidOperationException(initialProblem + " Activate the selected window and start again.");
 
             Stopwatch duration = Stopwatch.StartNew();
-            ScrollingCaptureDriver driver = new ScrollingCaptureDriver();
+            ScrollingCaptureDriver driver = new ScrollingCaptureDriver { ShowStripAsync = ShowStripAsync };
             driver.ReadFrame = delegate { return ReadFrame(target); };
             driver.ScrollWheel = delegate(int delta) { return target.ScrollWheel(delta); };
             driver.CheckInterruption = delegate
@@ -216,6 +219,8 @@ namespace SnipStudio
                                         session.ScrollableHeight, appended.Confidence);
                                     wheelDelta = -Math.Min(wheelCeiling, nextDelta);
                                     Report(report, session, "Captured more content. Scrolling down...");
+                                    if (driver.ShowStripAsync != null)
+                                        await driver.ShowStripAsync(session.LatestStrip, cancellationToken);
                                     break;
                                 }
                                 if (appended.Status == ScrollingAppendStatus.Unchanged)

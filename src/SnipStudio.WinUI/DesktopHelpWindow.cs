@@ -80,7 +80,7 @@ internal sealed class DesktopHelpWindow : Window
 
             Turn off “Open each new screenshot in a separate window” and save Settings to reuse the current editor for New and Ctrl+N. From Settings, press Ctrl+N to snip the settings page without closing it or saving changes.
 
-            The photo toolbar also offers a capture delay. For a long page, scroll to where you want to start, then choose Scrolling capture. Drag around the visible content that moves, leaving out fixed headers, sidebars and scrollbars. Release to start automatic scrolling. Keep the page in front and let Snip Studio scroll. Select Finish to review the captured portion, then Use capture to open it in the editor. Press Esc during capture to cancel.
+            The photo toolbar also offers a capture delay. For a long page, scroll to where you want to start, then choose Scrolling capture. Drag around the visible content that moves, leaving out fixed headers, sidebars and scrollbars. Release to start automatic scrolling. Keep the page in front and let Snip Studio scroll. A blue outline briefly marks each new strip added to the image. Select Finish to review the captured portion, then Use capture to open it in the editor. Press Esc during capture to cancel.
 
             Drag one image or editable snip from File Explorer onto Snip Studio, or press Ctrl+O to open it. Drop a video to review it in a separate window. Ctrl+V pastes an image from the clipboard. Settings controls whether screenshots and edits are copied automatically. A green checkmark confirms when an image, text, or a table reaches the clipboard.
             """, ("capture-mode.png", "From left to right, the snip modes are Rectangle, Window, Full screen, Freeform, and All monitors."));

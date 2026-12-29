@@ -91,6 +91,8 @@ public static partial class CaptureCoordinator
             if (chosen is not { } region) return null;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
             using var controller = new CaptureSessionHud(region, linked);
+            using var outline = new CaptureStripOutline();
+            bool outlineWasShown = false;
             controller.Show();
             using var taskbars = request.HideTaskbars
                 ? global::SnipStudio.TaskbarVisibilityScope.Hide(request.KeepPrimaryTaskbarVisible) : null;
@@ -103,12 +105,24 @@ public static partial class CaptureCoordinator
                 if (hideHud) controller.Hide();
                 try
                 {
-                    if (hideHud) FlushCompositionBounded();
+                    if (hideHud || outlineWasShown)
+                    {
+                        FlushCompositionBounded();
+                        outlineWasShown = false;
+                    }
                     taskbars?.VerifyHidden();
                     return global::SnipStudio.CaptureService.CaptureRegion(bounds);
                 }
                 finally { if (hideHud && !controller.IsDisposed) controller.Show(); }
-            }, controller.Handle);
+            }, controller.Handle)
+            {
+                ShowStripAsync = (strip, cancellation) =>
+                {
+                    strip.Offset(region.Location);
+                    outlineWasShown = true;
+                    return outline.FlashAsync(strip, cancellation);
+                }
+            };
             using var result = await service.CaptureAsync(region, update =>
             {
                 controller.UpdateProgress(update.FrameCount, update.Height, update.Status);

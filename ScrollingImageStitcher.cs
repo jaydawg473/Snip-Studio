@@ -49,6 +49,7 @@ namespace SnipStudio
         // composers. The scroll driver uses this conservative height for its
         // next step instead of treating all captured chrome as scrolling space.
         internal int ScrollableHeight { get; private set; }
+        internal Rectangle LatestStrip { get; private set; }
 
         internal ScrollingStitchSession(Bitmap firstFrame)
         {
@@ -133,6 +134,7 @@ namespace SnipStudio
                 Height = (int)proposedHeight;
                 FrameCount++;
                 ScrollableHeight = next.Height - top - bottom;
+                LatestStrip = new Rectangle(0, start, Width, best.Offset);
                 for (int i = retainedWholeStrips; i < oldStrips.Count; i++) oldStrips[i].Image.Dispose();
                 return accepted;
             }
