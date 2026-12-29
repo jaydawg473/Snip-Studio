@@ -21,6 +21,7 @@ internal static partial class Program
             "One visible pixel blocks capture and missing or inconsistent frame data uses the original bounds");
         await CheckScrollingFrameTimeoutAsync();
         await CheckScrollingPreviewJoinRowsAsync();
+        await CheckLongScrollStepsAsync();
         CheckTaskbarRestorationWarning(rejectRestoreRequest: true, observeRestoredTaskbar: false);
         CheckTaskbarRestorationWarning(rejectRestoreRequest: false, observeRestoredTaskbar: false);
         CheckTaskbarRestorationWarning(rejectRestoreRequest: false, observeRestoredTaskbar: true);
@@ -143,6 +144,63 @@ internal static partial class Program
             var content = new Rectangle(0, 0, width, height - footer);
             graphics.DrawImage(body, content, new Rectangle(0, offset, content.Width, content.Height), GraphicsUnit.Pixel);
             return frame;
+        }
+    }
+
+    private static async Task CheckLongScrollStepsAsync()
+    {
+        const int width = 855, viewport = 450, height = 2397;
+        Check(ScrollingCaptureService.ChooseWheelDelta(120, 120, viewport, .85) == 112 &&
+            ScrollingCaptureService.ChooseWheelDelta(120, 120, viewport, 1) == 240 &&
+            ScrollingCaptureService.ChooseWheelDelta(120, 300, viewport, 1) == 108,
+            "Animated content keeps conservative steps and fast wheel targets are scaled down");
+        using var page = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(page))
+        {
+            graphics.Clear(Color.White);
+            var random = new Random(723);
+            for (int y = 0; y < height; y += 20)
+            {
+                graphics.DrawString($"Message {y:D4}   {random.Next():X8}    capture the entire page",
+                    SystemFonts.DefaultFont, Brushes.Black, 12, y);
+                graphics.FillRectangle(Brushes.SlateBlue, random.Next(320, 700), y + 3, random.Next(20, 120), 12);
+            }
+        }
+        foreach (string mode in new[] { "Previous 25% step", "Adaptive", "Adaptive with overshoot" })
+        {
+            int y = 0, wheels = 0, reversals = 0;
+            long clock = 0;
+            bool finish = false;
+            bool previous = mode == "Previous 25% step";
+            bool overshoot = mode == "Adaptive with overshoot";
+            var driver = new ScrollingCaptureDriver
+            {
+                ReadFrame = () => page.Clone(new Rectangle(0, y, width, viewport), PixelFormat.Format32bppArgb),
+                ScrollWheel = delta =>
+                {
+                    // One pixel per wheel unit, except a target that accelerates large jumps.
+                    // Replay the previous 25% policy through the same sampling and stitching loop.
+                    if (previous && wheels > 0) delta = -(viewport / 4);
+                    if (delta > 0) reversals++;
+                    wheels++;
+                    int motion = overshoot && Math.Abs(delta) > 120 ? delta * 2 : delta;
+                    y = Math.Clamp(y - motion, 0, height - viewport);
+                    return true;
+                },
+                CheckInterruption = () => finish
+                    ? new ScrollingCaptureInterruption(ScrollingCaptureEndReason.UserStopped, "Finish")
+                    : null!,
+                DelayAsync = (ms, _) => { clock += ms; return Task.CompletedTask; },
+                ElapsedMilliseconds = () => clock
+            };
+            using var result = await new ScrollingCaptureService().CaptureSessionAsync(
+                new Rectangle(0, 0, width, viewport), driver, update => finish = update.Height == height, CancellationToken.None);
+            performance.Add(new { Operation = "Long scroll", Mode = mode, Width = width, Height = height,
+                Viewport = viewport, Views = result.FrameCount, Wheels = wheels, VirtualMilliseconds = clock, Reversals = reversals });
+            Check(result.EndReason == ScrollingCaptureEndReason.UserStopped &&
+                ScrollingCaptureService.FramesIdentical(page, result.Image), mode + " preserves every source pixel");
+            Check(previous ? result.FrameCount == 19 : overshoot ? reversals == 1 && result.FrameCount < 19 :
+                result.FrameCount == 10 && clock == 2160, mode + " has the expected step and recovery count");
         }
     }
 

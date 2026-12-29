@@ -178,6 +178,7 @@ namespace SnipStudio
                 {
                     Report(report, session, "Captured the first view. Scrolling down...");
                     int wheelDelta = -120, scrollActions = 0, unchangedCount = 0, unchangedWheel = 0;
+                    int wheelCeiling = 240;
                     while (scrollActions < MaximumScrollActions)
                     {
                         // Native delays yield the UI; virtual completed delays keep
@@ -209,7 +210,11 @@ namespace SnipStudio
                                     acceptedFrame = settled.Image;
                                     settled.Image = null;
                                     unchangedCount = unchangedWheel = 0;
-                                    wheelDelta = -ChooseWheelDelta(Math.Abs(wheelDelta), appended.Offset, session.ScrollableHeight);
+                                    // Don't repeat a jump that already required backing up on this page.
+                                    if (recoveryAttempts > 0) wheelCeiling = Math.Min(wheelCeiling, Math.Abs(wheelDelta));
+                                    int nextDelta = ChooseWheelDelta(Math.Abs(wheelDelta), appended.Offset,
+                                        session.ScrollableHeight, appended.Confidence);
+                                    wheelDelta = -Math.Min(wheelCeiling, nextDelta);
                                     Report(report, session, "Captured more content. Scrolling down...");
                                     break;
                                 }
@@ -428,16 +433,24 @@ namespace SnipStudio
 
         internal static int ChooseWheelNotches(int currentNotches, int actualOffset, int viewportHeight)
         {
-            if (actualOffset <= 0 || viewportHeight < 1) return 1;
-            double requested = Math.Floor((viewportHeight * 0.25) * Math.Max(1, currentNotches) / actualOffset);
-            return Math.Max(1, Math.Min(2, (int)Math.Min(2.0, requested)));
+            int delta = ChooseWheelDelta(Math.Max(1, Math.Min(2, currentNotches)) * 120, actualOffset, viewportHeight);
+            return Math.Max(1, delta / 120);
         }
 
         internal static int ChooseWheelDelta(int currentDelta, int actualOffset, int scrollableHeight)
         {
+            return ChooseWheelDelta(currentDelta, actualOffset, scrollableHeight, 1.0);
+        }
+
+        internal static int ChooseWheelDelta(int currentDelta, int actualOffset, int scrollableHeight, double confidence)
+        {
             if (actualOffset <= 0 || scrollableHeight < 1) return 120;
-            double requested = Math.Floor((scrollableHeight * 0.25) * Math.Max(30, currentDelta) / actualOffset);
-            return Math.Max(30, Math.Min(240, (int)Math.Min(240.0, requested)));
+            // Aim for 40% overlap on clean matches. Keep more shared pixels on
+            // animated or uncertain pages and never send more than two notches.
+            double fraction = confidence >= 0.90 ? 0.60 : 0.25;
+            double target = Math.Min(scrollableHeight * fraction, Math.Max(1, scrollableHeight - 32));
+            double requested = Math.Floor(target * Math.Max(30, currentDelta) / actualOffset);
+            return (int)Math.Max(30, Math.Min(240, requested));
         }
 
         // Recovery requires every source RGB pixel, not the sparse settling or
