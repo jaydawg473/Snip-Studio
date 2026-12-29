@@ -1,0 +1,175 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Text;
+using System.Linq;
+using System.Threading;
+
+namespace SnipStudio;
+
+internal static partial class OcrFontProof
+{
+    // Candidate search only. A descending stem may cross the underline.
+    // Interpolate the single covered row where both neighbors agree,
+    // then require an independent render against the unmodified bitmap.
+    private static Strip? UnderlineBody(Strip run,int rule)
+    {
+        if (rule<4 || rule>=run.H || run.Ink.AsSpan(rule*run.W,run.W).IndexOfAnyExcept(run.Pen)>=0) return null;
+        int left=run.W,right=0,bottom=0;
+        var mask=(byte[])run.Ink.Clone();
+        for (int y=0;y<run.H;y++)
+        for (int x=0;x<run.W;x++)
+        {
+            int i=y*run.W+x;
+            if (y==rule) mask[i]=y+1<run.H && mask[i-run.W]==mask[i+run.W] ? mask[i-run.W] : run.Paper;
+            if (mask[i]==run.Paper) continue;
+            left=Math.Min(left,x);
+            right=Math.Max(right,x+1);
+            bottom=y+1;
+        }
+        if (right-left<8 || bottom<5) return null;
+        var box=new Rectangle(run.Area.X+left,run.Area.Y,right-left,bottom);
+        var ink=new byte[box.Width*box.Height];
+        for(int y=0;y<bottom;y++) Array.Copy(mask,y*run.W+left,ink,y*box.Width,box.Width);
+        return new Strip(run.Row,box,ink,run.Paper,run.Pen);
+    }
+
+    // A single Windows label can have a different background or weight
+    // than every neighboring row. Decode the whole run independently of
+    // provider spelling. Only a full ARGB reconstruction may replace it.
+    internal static void RecoverInterfaceRows(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        if (!result.Available || result.IsCodeLayout || result.DetectedGrid != null ||
+            Math.Abs(result.TextAngle ?? 0) > 1 || result.Lines.Count is < 1 or > 64 ||
+            source.Width is < 80 or > 3000 || source.Height > 2200) return;
+        var budget=new WorkBudget();
+        var buffer=new AtlasBuffer();
+        var faces=new Dictionary<(string,int,byte,byte),Atlas>();
+        using var canvas=new Bitmap(Math.Min(1300,source.Width+64),Cell);
+        using var g=Graphics.FromImage(canvas);
+        g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+        using var fmt=CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
+        using var standard=StringFormat.GenericDefault;
+        int trials=0;
+        var changes=new List<(TextLineRegion Line, Strip Ink, string Text, List<TextWordRegion> Words)>();
+        var frame=new Rectangle(Point.Empty,source.Size);
+        foreach (var line in result.Lines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (budget.Exhausted || trials>=640) break;
+            if (line.Text.Length is < 5 or > 124 || line.Bounds.Width is < 28 or > 1120 ||
+                line.Bounds.Height is < 6 or > 22 || line.Words.Count < 2 ||
+                !line.ExcludedGraphicBounds.IsEmpty || !line.RecognitionClipBounds.IsEmpty ||
+                line.Words.Any(w=>w.Footprint!=null) || line.Text.Any(char.IsControl)) continue;
+            var box=Rectangle.Inflate(Rectangle.Ceiling(line.Bounds),4,4);
+            if (!Isolated(box)) continue;
+            // If the underline reaches the edge of the initial crop the
+            // regular crop must reject it. Find the connected extent first.
+            for (int y=box.Bottom-3; y>=box.Top+box.Height/2; y--)
+            {
+                int c=source.GetPixel(box.Left,y).ToArgb();
+                if (c==source.GetPixel(box.Left,box.Top).ToArgb() ||
+                    c!=source.GetPixel(box.Right-7,y).ToArgb()) continue;
+                int l=box.Left;
+                while (l>0 && box.Left-l<128 && source.GetPixel(l-1,y).ToArgb()==c) l--;
+                if (l<box.Left) box=Rectangle.FromLTRB(l-3,box.Top,box.Right,box.Bottom);
+                break;
+            }
+            if (!Isolated(box) || box.Width>1200 || Crop(source,line,box) is not { } run) continue;
+            var body=run;
+            bool link=false;
+            // A solid underline gives both ends of the text, even when
+            // recognition skipped a word. Separate it for glyph search,
+            // then require it to render exactly with the candidate label.
+            int rule=-1;
+            for (int i=run.H-1;i>=run.H*2/3;i--)
+            {
+                if (run.Ink.AsSpan(i*run.W,run.W).IndexOfAnyExcept(run.Pen)>=0) continue;
+                rule=run.Area.Top+i;
+                break;
+            }
+            if (rule>=0)
+            {
+                int l=run.Area.Left,r=run.Area.Right;
+                int ink=source.GetPixel(l,rule).ToArgb();
+                while(l>0 && run.Area.Left-l<128 && source.GetPixel(l-1,rule).ToArgb()==ink) l--;
+                while(r<source.Width && r-run.Area.Right<128 && source.GetPixel(r,rule).ToArgb()==ink) r++;
+                box=Rectangle.FromLTRB(l-3,box.Top,r+3,box.Bottom);
+                if (box.Width>1200 || !Isolated(box) || Crop(source,line,box) is not { } whole ||
+                    UnderlineBody(whole,rule-whole.Area.Y) is not { } letters) continue;
+                body=letters; run=whole; link=true;
+            }
+            Read();
+
+            bool Isolated(Rectangle b) => frame.Contains(b) && !result.ProtectedGraphics.Any(p=>p.IntersectsWith(b)) &&
+                !result.Lines.Any(other=>other!=line && other.Bounds.IntersectsWith(b));
+
+            void Read()
+            {
+                foreach (int px in Enumerable.Range(10,9).OrderBy(n=>Math.Abs(n-body.H*1.08)))
+                foreach (string family in new[]{"Segoe UI","Segoe UI Semibold"})
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (++trials>640 || budget.Exhausted) return;
+                    using var normal=new Font(family,px,GraphicsUnit.Pixel);
+                    float advance=g.MeasureString(line.Text,normal,2048,fmt).Width;
+                    if (advance>body.W+body.H*2 || advance<body.W-(link?130:body.H*2)) continue;
+                    var key=(family,px,body.Paper,body.Pen);
+                    if (!faces.TryGetValue(key,out var atlas))
+                    {
+                        if (faces.Count>=64) continue;
+                        using var brush=new SolidBrush(Gray(body.Pen));
+                        atlas=MakeAtlas(normal,g.TextRenderingHint,body.Paper,brush,fmt,buffer:buffer);
+                        faces.Add(key,atlas);
+                    }
+                    float accepted=px;
+                    var match=Decode(body,atlas,Prove,budget,token);
+                    if (match==null) continue;
+                    using var fitted=new Font(family,accepted,GraphicsUnit.Pixel);
+                    if (match!=line.Text && Words(body,match,fitted,g,fmt) is { Count: > 0 } words)
+                        changes.Add((line,run,match,words));
+                    return;
+
+                    bool Prove(string value)
+                    {
+                        if (value.Length<2 || value.Length>124 ||
+                            atlas.IdenticalStems && !KeepsIdenticalLetters(value,line.Text)) return false;
+                        // Fractional advances can survive DPI scaling even
+                        // when the actual glyph height was grid-fitted.
+                        var style=link?FontStyle.Underline:FontStyle.Regular;
+                        if (Verify(px)) return true;
+                        float measured=g.MeasureString(value,normal,2048,fmt).Width;
+                        float fit=px*run.W/measured;
+                        if (Math.Abs(fit-px)>.6) return false;
+                        float quarter=MathF.Round(fit*4)/4;
+                        // A whole point can span a fractional number
+                        // of pixels at the Windows logical DPI.
+                        float points=MathF.Round(fit*.75f)*4/3;
+                        return quarter!=px && Verify(quarter) ||
+                            points!=px && points!=quarter && Verify(points);
+
+                        bool Verify(float size)
+                        {
+                            using var font=new Font(family,size,style,GraphicsUnit.Pixel);
+                            if (!VerifyNativeInk(source,run,value,font,canvas,g,box,format:fmt) &&
+                                !VerifyNativeInk(source,run,value,font,canvas,g,box,format:standard)) return false;
+                            accepted=size;
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        if (changes.Count==0) return;
+        foreach(var change in changes)
+        {
+            change.Line.Text=change.Text;
+            change.Line.Bounds=change.Ink.Area;
+            change.Line.Words.Clear();
+            change.Line.Words.AddRange(change.Words);
+        }
+        result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
+    }
+}

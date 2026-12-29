@@ -1168,16 +1168,26 @@ namespace SnipStudio
 
         internal static byte[] ReadPixels(Bitmap bitmap, Rectangle area)
         {
+            var pixels = new byte[checked(area.Width * 4 * area.Height)];
+            CopyPixels(bitmap, area, pixels);
+            return pixels;
+        }
+
+        internal static void CopyPixels(Bitmap bitmap, Rectangle area, byte[] pixels)
+        {
             int rowBytes = checked(area.Width * 4);
-            byte[] pixels = new byte[checked(rowBytes * area.Height)];
+            if (pixels.Length != checked(rowBytes * area.Height))
+                throw new ArgumentException("The buffer must fit the complete pixel rectangle.", nameof(pixels));
             BitmapData data = bitmap.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             try
             {
-                for (int y = 0; y < area.Height; y++)
-                    Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), pixels, y * rowBytes, rowBytes);
+                if (data.Stride == rowBytes)
+                    Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+                else
+                    for (int y = 0; y < area.Height; y++)
+                        Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), pixels, y * rowBytes, rowBytes);
             }
             finally { bitmap.UnlockBits(data); }
-            return pixels;
         }
 
         private static async Task<OcrResult> AwaitRecognition(IAsyncOperation<OcrResult> operation, CancellationToken cancellationToken)

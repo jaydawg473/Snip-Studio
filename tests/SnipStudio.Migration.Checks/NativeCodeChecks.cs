@@ -129,6 +129,50 @@ internal static partial class Program
         Check(marked.ProtectedGraphics.Single() == padding && marked.Lines[2].ExcludedGraphicBounds == padding,
             "A rejected margin change leaves all original protection intact");
 
+        // Rich text can remove leading between consecutive glyph cells.
+        // Deliberately omit quotes and slashes from the provider text.
+        string[] markup = ["<units scale=\"linear\">", "<length unit=\"cm\">37.1</length>",
+            "<speed unit=\"kt\">6</speed>", "<memo lang=\"de\">Wind</memo>", "</units>"];
+        using var compact = new Font("Cascadia Mono", 14, GraphicsUnit.Pixel);
+        TextRecognitionResult RenderCompact()
+        {
+            var result = new TextRecognitionResult { Available = true, Language = "en-US" };
+            using var g = Graphics.FromImage(image);
+            g.Clear(paper);
+            var extent = TextRenderer.MeasureText(g, "M", compact, Size.Empty, flags);
+            const TextFormatFlags clipped = flags | TextFormatFlags.PreserveGraphicsClipping;
+            const int leading = 2;
+            int step = extent.Height - leading;
+            for (int i = 0; i < markup.Length; i++)
+            {
+                string row = markup[i];
+                int y = top + i * step;
+                int split = row.IndexOf(' ') + 1;
+                if (split == 0) split = row.Length;
+                // Limit the opaque background to this line, just as a
+                // compact control does. Repainting its nominal leading
+                // would erase descenders from the previous line.
+                g.SetClip(new Rectangle(0, y + leading, image.Width, step));
+                TextRenderer.DrawText(g, row[..split], compact, new Point(left, y), Color.LightSkyBlue, paper, clipped);
+                if (split < row.Length)
+                    TextRenderer.DrawText(g, row[split..], compact, new Point(left + split * extent.Width, y),
+                        Color.Wheat, paper, clipped);
+                g.ResetClip();
+                var box = new Rectangle(left, y + 4, extent.Width * row.Length, extent.Height - 5);
+                string guess = row.Replace("\"", "").Replace("/", "");
+                result.Lines.Add(InterruptedLine(guess, box, (guess, box)));
+            }
+            result.Text = result.RawText = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+            return result;
+        }
+        var tight = RenderCompact();
+        Check(OcrFontProof.TryReadMonoRows(tight, image, default) &&
+            tight.Lines.Select(l => l.Text).SequenceEqual(markup),
+            "Verify all channel masks for a compact two-color text grid, including quotes and closing tags");
+        var alteredGap = RenderCompact();
+        image.SetPixel(left + 1, (int)tight.Lines[1].Bounds.Bottom, Color.Wheat);
+        Reject(alteredGap, "Reject extra ink in a compact grid even when every glyph still matches");
+
         var editor = Render();
         const int paneTop = 26;
         using var window = new Bitmap(image.Width + 20, image.Height + 54);

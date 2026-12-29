@@ -35,7 +35,9 @@ internal static partial class OcrFontProof
         bool vertical = pixel(1, first + 1) != fill;
         int next = first + 2;
         while (next < height - 1 && pixel(5, next) == fill) next++;
-        int pitch = next - first - (vertical ? 1 : 0);
+        if (next >= height - 1) return null;
+        bool horizontal = !vertical || pixel(5, next) == pixel(1, first + 1);
+        int pitch = next - first - (horizontal ? 0 : 1);
         if (pitch is < 15 or > 56) return null;
         int count = (height - first - 2) / pitch;
         if (count is < 4 or > 39 || (count + 1) * (xs.Count - 1) > 180) return null;
@@ -47,7 +49,7 @@ internal static partial class OcrFontProof
             int top = ys[r] + 1, bottom = ys[r + 1];
             int background = pixel(5, top);
             if ((background >>> 24) != 255 || background == rule ||
-                vertical && background == pixel(5, top - 1)) return null;
+                !horizontal && background == pixel(5, top - 1)) return null;
             // Validate every pixel omitted by Grid.Cell, including the
             // inferred edges along the axis with no visible dividers.
             foreach (int x in xs)
@@ -57,7 +59,7 @@ internal static partial class OcrFontProof
             for (int x = 1; x <= last; x++)
             {
                 bool edge = x == xs[boundary];
-                if (pixel(x, bottom) != (!vertical || edge ? rule : background)) return null;
+                if (pixel(x, bottom) != (horizontal || edge ? rule : background)) return null;
                 if (edge) boundary++;
             }
         }

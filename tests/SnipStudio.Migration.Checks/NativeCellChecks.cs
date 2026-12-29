@@ -137,13 +137,15 @@ internal static partial class Program
             ["A14", "-3.7", "H6", "Valid"],
             ["B34", "38.5", "", "Valid"],
             ["C27", "22.3", "R1", "Wait"],
-            ["D30", "-8.6", "W9", "Check"],
+            ["D30", "850", "W9", "Check"],
             ["E41", "41.0", "", "Valid"]
         ];
         using var font = new Font("Consolas", 14, GraphicsUnit.Pixel);
+        using var bold = new Font("Consolas", 14, FontStyle.Bold, GraphicsUnit.Pixel);
         using var accent = new Font("Segoe UI Semibold", 13, GraphicsUnit.Pixel);
-        foreach (bool vertical in new[] { false, true })
+        foreach (var (vertical, horizontal) in new[] { (false, true), (true, false), (true, true) })
         {
+            bool fullGrid = vertical && horizontal;
             int[] xs = [1, 96, 209, 301, 424];
             const int first = 28, pitch = 26;
             int bottom = first + pitch * (contents.Length - 1);
@@ -171,14 +173,16 @@ internal static partial class Program
                         g.FillRectangle(bg, 1, top, xs[^1], pitch);
                         if (vertical)
                             foreach (int x in xs) g.FillRectangle(Brushes.SlateGray, x, top, 1, pitch);
-                        else g.FillRectangle(Brushes.SlateGray, 1, top + pitch - 1, xs[^1], 1);
+                        if (horizontal) g.FillRectangle(Brushes.SlateGray, 1, top + pitch - 1, xs[^1], 1);
+                        if (fullGrid && r == contents.Length - 1)
+                            g.FillRectangle(Brushes.SlateGray, 1, bottom - 1, xs[^1], 1);
                     }
                     for (int c = 0; c < contents[r].Length; c++)
                     {
                         string text = contents[r][c];
                         if (text.Length == 0) continue;
                         var origin = new Point(xs[c] + 9, top + 4);
-                        var face = c == 3 && r != 0 ? accent : font;
+                        var face = c == 3 && r != 0 ? accent : fullGrid && r == contents.Length - 1 ? bold : font;
                         var ink = r == 0 ? Color.White : c == 3 ? Color.SaddleBrown : Color.Black;
                         TextRenderer.DrawText(g, text, face, origin, ink, ((SolidBrush)bg).Color, flags);
                         if (r == 3 && c == 2) continue;
@@ -197,17 +201,39 @@ internal static partial class Program
                     }
                 }
             }
-            bool Verify(out TextRecognitionResult result)
+            bool Verify(out TextRecognitionResult result, RectangleF mark = default)
             {
                 result = new TextRecognitionResult { Available = true };
                 result.Lines.AddRange(hints.OrderBy(l => l.Bounds.Left));
                 result.Text = result.RawText = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+                if (!mark.IsEmpty) result.ProtectedGraphics.Add(mark);
                 return OcrFontProof.TryReadNativeCells(result, image, TextRecognition.ReadPixels(image), CancellationToken.None);
             }
             Check(Verify(out var recovered) && recovered.Lines.Select(l => l.Text).SequenceEqual(
                     contents.SelectMany(row => row).Where(s => s.Length > 0)) &&
                 recovered.Lines.Single(l => l.Text == "-3.7").Words.Count == 1,
-                $"Single-axis rules recover split decimals, missing codes, colored status text and blanks (vertical {vertical})");
+                $"Grid rules recover split decimals while retaining integers, codes and blanks (vertical {vertical}, horizontal {horizontal})");
+            if (fullGrid)
+            {
+                var amount = recovered.Lines.Single(l => l.Text == "38.5").Bounds;
+                var suffix = new RectangleF(amount.Right - 10, amount.Top, 10, amount.Height);
+                var neighbor = hints.Single(l => l.Text == "Valid" && l.Bounds.Top < amount.Bottom && l.Bounds.Bottom > amount.Top);
+                neighbor.ExcludedGraphicBounds = suffix;
+                Check(Verify(out var corrected, suffix) && corrected.ProtectedGraphics.Count == 0 &&
+                    corrected.Lines.All(l => l.ExcludedGraphicBounds.IsEmpty) &&
+                    corrected.Lines.Any(l => l.Text == "38.5") && corrected.Lines.Any(l => l.Text == "850"),
+                    "A proven decimal suffix can be released from its neighbor without adding punctuation to a genuine integer");
+                var number = hints.Single(l => l.Text == "385");
+                number.Text = "395";
+                Check(!Verify(out var conflict, suffix) && conflict.ProtectedGraphics.Single() == suffix &&
+                    conflict.DetectedGrid == null && conflict.RawText == conflict.Text && neighbor.ExcludedGraphicBounds == suffix,
+                    "A protected suffix survives disagreement on a digit");
+                number.Text = "385";
+                neighbor.ExcludedGraphicBounds = RectangleF.Empty;
+                Check(!Verify(out var graphic, amount) && graphic.ProtectedGraphics.Single() == amount &&
+                    graphic.DetectedGrid == null && graphic.Text == graphic.RawText,
+                    "Whole protected cells remain untouched even when their text looks numeric");
+            }
             image.SetPixel(xs[1], first + pitch, Color.Fuchsia);
             Check(!Verify(out var untouched) && untouched.DetectedGrid == null && untouched.Text == untouched.RawText,
                 "A damaged rule blocks reconstruction without merging any original fragments");

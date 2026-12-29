@@ -198,6 +198,9 @@ internal static partial class Program
         CheckNativeFiles();
         CheckNativePaths();
         CheckTreeLabels();
+        CheckRadioControls();
+        CheckEditFields();
+        CheckInterfaceRows();
         CheckTextPane();
         CheckNumericControls();
         CheckItalicRuns();

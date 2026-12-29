@@ -1,5 +1,6 @@
 using System.Drawing;
 using SnipStudio;
+using SnipStudio.WinUI.Backend;
 
 internal static partial class Program
 {
@@ -31,6 +32,48 @@ internal static partial class Program
         grid.SetPixel(95, 58, Color.White);
         Verify(grid, columnOrder, columnOrder, "A broken divider cannot prove row order");
 
+        using var sparse = new Bitmap(413, 160);
+        using (var g = Graphics.FromImage(sparse))
+        {
+            g.Clear(Color.White);
+            foreach (int x in new[] { 92, 192, 292 }) g.FillRectangle(Brushes.Silver, x, 1, 1, 25);
+        }
+        TextLineRegion[] entries =
+        [
+            Item("Route", 8, 8), Item("Name", 100, 8), Item("Status", 200, 8), Item("Load", 300, 8),
+            Item("North", 8, 38), Item("Kim", 100, 38), Item("Open", 200, 38), Item("Full", 300, 38),
+            Item("North", 8, 68), Item("Kim", 100, 68), Item("Full", 300, 68),
+            Item("West", 8, 98), Item("Lee", 100, 98), Item("Open", 200, 98),
+            Item("West", 8, 128), Item("Lee", 100, 128), Item("Open", 200, 128), Item("Full", 300, 128)
+        ];
+        var byColumn = entries.OrderBy(l => l.Bounds.Left).ToArray();
+        Verify(sparse, byColumn, entries, "Header-only dividers order sparse details without merging repeated entries");
+        using (var session = new EditorSession())
+        {
+            session.OpenImageBytes(CreateImage(sparse.Width, sparse.Height));
+            var baseline = session.GetCaptureBaseline();
+            var read = new TextRecognitionResult { Available = true };
+            read.Lines.AddRange(byColumn);
+            OcrFontProof.OrderNativeControls(read, sparse, CancellationToken.None);
+            var snapshot = new OcrSnapshot(session, baseline.ImageIdentity, baseline.Revision, read);
+            Check(session.PrepareRecognizedTable(snapshot)?.TabSeparatedText ==
+                "Route\tName\tStatus\tLoad\r\nNorth\tKim\tOpen\tFull\r\nNorth\tKim\t\tFull\r\nWest\tLee\tOpen\t\r\nWest\tLee\tOpen\tFull",
+                "Copy as table retains both interior and trailing blanks in a sparse details list");
+        }
+        sparse.SetPixel(192, 12, Color.White);
+        Verify(sparse, byColumn, byColumn, "Incomplete heading rules cannot prove independent columns are a table");
+        sparse.SetPixel(192, 12, Color.Silver);
+        using (var g = Graphics.FromImage(sparse)) g.FillRectangle(Brushes.LightBlue, 5, 62, 395, 18);
+        var highlighted = new TextRecognitionResult { Available = true };
+        highlighted.Lines.AddRange(byColumn);
+        OcrFontProof.OrderNativeControls(highlighted, sparse, CancellationToken.None);
+        Check(highlighted.Lines.SequenceEqual(entries) &&
+            entries[8].RecognitionClipBounds == RectangleF.FromLTRB(0, 63, 92, 79) &&
+            entries[10].RecognitionClipBounds.Left == 293 &&
+            entries[4].RecognitionClipBounds.Bottom == 62 && entries[11].RecognitionClipBounds.Top == 80 &&
+            entries.All(l => l.RecognitionClipBounds.IsEmpty || l.RecognitionClipBounds.Contains(l.Bounds)),
+            "Selection bands limit replacement padding and its color sample without crossing blank fields or clipping ink");
+
         using var panel = new Bitmap(415, 205);
         using (var g = Graphics.FromImage(panel))
         {
@@ -51,6 +94,32 @@ internal static partial class Program
         Verify(panel, unordered, fields, "Tab strip, aligned inputs, protected choices and actions read by row");
         panel.SetPixel(248, 73, Color.WhiteSmoke);
         Verify(panel, unordered, unordered, "A single framed value cannot prove a form");
+
+        using var pairs = new Bitmap(454, 257);
+        using (var g = Graphics.FromImage(pairs))
+        {
+            g.Clear(Color.WhiteSmoke);
+            g.DrawRectangle(Pens.Gray, 87, 34, 355, 22);
+            foreach (int y in new[] { 65, 96 })
+            {
+                g.DrawRectangle(Pens.Gray, 87, y, 137, 22);
+                g.DrawRectangle(Pens.Gray, 313, y, 129, 22);
+            }
+            g.DrawRectangle(Pens.Gray, 87, 127, 355, 69);
+        }
+        TextLineRegion[] editor =
+        [
+            Item("Ticket", 9, 8), Item("Active", 373, 8),
+            Item("Site", 9, 39), Item("North", 92, 39),
+            Item("Floor", 9, 70), Item("First", 92, 70), Item("Room", 235, 70), Item("Lobby", 318, 70),
+            Item("Owner", 9, 101), Item("Pat", 92, 101), Item("Shift", 235, 101), Item("Morning", 318, 101),
+            Item("Notes", 9, 132), Item("Visit", 92, 132), Item("again", 92, 149),
+            Item("Back", 23, 227), Item("Send", 331, 227)
+        ];
+        var splitPanel = editor[..13].OrderBy(l => l.Bounds.Left).Concat(editor[13..]).ToArray();
+        Verify(pairs, splitPanel, editor, "Wide and paired framed inputs read across while multiline notes retain order");
+        (splitPanel[13], splitPanel[14]) = (splitPanel[14], splitPanel[13]);
+        Verify(pairs, splitPanel, splitPanel, "Ambiguous paragraph order stops the form rewrite");
 
         // A selected status icon and its unselected peer can use completely
         // different colors. Require both silhouettes, even with a clipped ID.

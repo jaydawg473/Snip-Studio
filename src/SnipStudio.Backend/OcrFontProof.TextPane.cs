@@ -57,8 +57,32 @@ internal static partial class OcrFontProof
                     int end = frame.Left;
                     while (end < frame.Right && At(end,frame.Top+1) == paper) end++;
                     if (end-frame.Left < 220 || end < frame.Right && frame.Right-end is < 8 or > 36) continue;
-                    var pane = Rectangle.FromLTRB(frame.Left,frame.Top,end,frame.Bottom);
-                    if (TryReadTextPane(result,image,frame,pane,token)) return;
+                    // Native controls with both scrollbars leave a paper
+                    // inset around the tracks. Require matching thickness,
+                    // shade and an uninterrupted rail before cropping it.
+                    int floor = frame.Bottom;
+                    if (end < frame.Right)
+                    {
+                        int track = At(end,frame.Top+1);
+                        int rail = frame.Bottom-(frame.Right-end);
+                        if (At(frame.Left+1,frame.Bottom-2) == track &&
+                            Enumerable.Range(frame.Left+1,frame.Width-2).All(k => At(k,rail) == track) &&
+                            Enumerable.Range(rail,frame.Bottom-rail-1).All(k => At(frame.Left+1,k) == track))
+                        {
+                            floor = rail;
+                            // The square where the rails meet can project
+                            // one pixel above and to the left of the rails.
+                            if (At(end-1,rail-1) == track &&
+                                Enumerable.Range(frame.Left,end-1-frame.Left).All(k => At(k,rail-1) == paper))
+                                floor--;
+                        }
+                    }
+                    var pane = Rectangle.FromLTRB(frame.Left,frame.Top,end,floor);
+                    // The inset scroll control has a one-pixel paper rim
+                    // followed by the native edit area's inner margin.
+                    int clip = end < frame.Right && At(frame.Right-1,frame.Top+1) == paper &&
+                        At(frame.Left,frame.Top+1) == paper ? 2 : 0;
+                    if (TryReadTextPane(result,image,frame,pane,clip,token)) return;
                 }
             }
         }
@@ -69,7 +93,7 @@ internal static partial class OcrFontProof
     }
 
     private static bool TryReadTextPane(TextRecognitionResult result,Bitmap image,Rectangle frame,
-        Rectangle pane,CancellationToken token)
+        Rectangle pane,int clip,CancellationToken token)
     {
         var lines = result.Lines.Where(l => l.Bounds.IntersectsWith(frame)).ToArray();
         if (lines.Length < 4 || lines.Any(l => !pane.Contains(Rectangle.Ceiling(l.Bounds)) ||
@@ -86,7 +110,7 @@ internal static partial class OcrFontProof
             local.Lines.Add(copy);
         }
         using var crop = image.Clone(pane,PixelFormat.Format32bppArgb);
-        if (!TryNativeEditor(local,crop,token)) return false;
+        if (!TryNativeEditor(local,crop,token) && !TryPackedTextPane(local,crop,clip,token)) return false;
         foreach (var line in local.Lines)
         {
             line.Bounds = Offset(line.Bounds,1);
@@ -102,5 +126,24 @@ internal static partial class OcrFontProof
         result.Lines.InsertRange(index,local.Lines);
         result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
         return true;
+    }
+
+    // Descenders in a compact fixed-pitch control can touch the next
+    // baseline without a blank scanline. Use OCR only to propose the row
+    // spacing. The measured font and every glyph still have to match.
+    private static bool TryPackedTextPane(TextRecognitionResult local,Bitmap crop,int clip,CancellationToken token)
+    {
+        var tops = local.Lines.Select(l => l.Bounds.Top).Order().ToArray();
+        if (tops.Length is < 4 or > 64) return false;
+        int step = (int)Math.Round((tops[^1]-tops[0])/(tops.Length-1));
+        if (step is < 8 or > 32 || step*tops.Length > crop.Height ||
+            tops.Where((y,i) => Math.Abs(y-tops[0]-step*i) > 2).Any()) return false;
+        int top = (int)Math.Ceiling(tops[0]);
+        for (int offset = top; offset >= Math.Max(0,top-3); offset--)
+        {
+            token.ThrowIfCancellationRequested();
+            if (TryNativeEditor(local,crop,token,step,offset,clip)) return true;
+        }
+        return false;
     }
 }

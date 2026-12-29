@@ -93,6 +93,7 @@ internal static partial class OcrFontProof
             ProtectStatusIndicators(result, source, token);
             ProtectStatusPills(result, source, token);
             ProtectFormChoices(result, source, token);
+            RecoverRadioControls(result, source, token);
             JoinMailHeader(result, source, token);
             OrderAttachmentHeader(result);
             SeparateCaptionIcon(result, source, token);
@@ -110,6 +111,8 @@ internal static partial class OcrFontProof
             SeparateRepeatedRowIcons(result, source, token);
             RecoverCounts(result, source, token);
             RecoverNumericControls(result, source, token);
+            RecoverEditFields(result, source, token);
+            RecoverInterfaceRows(result, source, token);
             OrderNativeControls(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
@@ -584,10 +587,14 @@ internal static partial class OcrFontProof
         return null;
     }
 
+    // Only the small, copied masks outlive a font trial. Reuse one
+    // scratch raster per invocation, never across requests or threads.
+    private sealed class AtlasBuffer { internal byte[]? Pixels; }
+
     // Draw the printable alphabet once per combination of font and colors.
     // Proportional advances are fractional but the glyphs are grid fitted.
     private static Atlas MakeAtlas(Font font, TextRenderingHint hint, byte bg, SolidBrush brush, StringFormat fmt,
-        bool gdi = false, bool transparent = false, float baselineOffset = 0)
+        bool gdi = false, bool transparent = false, float baselineOffset = 0, AtlasBuffer? buffer = null)
     {
         const string extra = "‘’“”…–—°£€¥";
         int count = 94 + extra.Length;
@@ -603,8 +610,14 @@ internal static partial class OcrFontProof
             else g.DrawString(value, font, brush, i*Cell + Pad, Pad + baselineOffset, fmt);
         }
         g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
-        var p = TextRecognition.ReadPixels(canvas);
-        var glyphs = new List<Glyph>();
+        byte[] p;
+        if (buffer==null) p=TextRecognition.ReadPixels(canvas);
+        else
+        {
+            p=buffer.Pixels ??= new byte[checked(4*canvas.Width*canvas.Height)];
+            TextRecognition.CopyPixels(canvas,new Rectangle(Point.Empty,canvas.Size),p);
+        }
+        var glyphs = new List<Glyph>(count);
         for (int i = 0; i < count; i++)
         {
             int start = i * Cell;
@@ -709,11 +722,12 @@ internal static partial class OcrFontProof
                         // A GDI descender such as j can extend two columns back
                         // across a separator. The whole-line proof checks both.
                         // With small GDI fonts a following crossbar can
-                        // overhang the last column of a two-pixel period.
+                        // overhang the last column of a two-pixel period
+                        // or a narrow lowercase l before an underscore.
                         // The full candidate must still match every pixel.
                         int overlap = kerning != null && glyph.Letter=='f' && box.Width>=6 ? 3 :
                             kerning != null && box.Width >= 4 ? 2 :
-                            box.Width > 2 || kerning != null && box.Width == 2 && glyph.Letter=='.' ? 1 : 0;
+                            box.Width > 2 || kerning != null && box.Width == 2 && glyph.Letter is ('.' or 'l') ? 1 : 0;
                         bool shared = left+col < end || col >= box.Width-overlap;
                         for (int j = 0; j < s.H; j++)
                         {

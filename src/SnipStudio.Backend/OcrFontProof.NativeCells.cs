@@ -17,9 +17,10 @@ internal static partial class OcrFontProof
         CancellationToken token)
     {
         int w = source.Width, h = source.Height;
-        if (result.DetectedGrid != null || result.ProtectedGraphics.Count != 0 ||
+        if (result.DetectedGrid != null || result.ProtectedGraphics.Count > 32 ||
             result.Lines.Count is < 12 or > 160 || w < 240 || h < 90 ||
-            result.Lines.Any(l => l.Words.Count == 0 || !l.ExcludedGraphicBounds.IsEmpty ||
+            result.Lines.Any(l => l.Words.Count == 0 ||
+                !l.ExcludedGraphicBounds.IsEmpty && !result.ProtectedGraphics.Contains(l.ExcludedGraphicBounds) ||
                 !l.RecognitionClipBounds.IsEmpty ||
                 l.Text.Length is 0 or > 80 || l.Bounds.Height is < 5 or > 32)) return false;
         int Pixel(int x, int y) => BitConverter.ToInt32(pixels, 4 * (y * w + x));
@@ -28,6 +29,7 @@ internal static partial class OcrFontProof
                 Pixel(x, 0) != frame || Pixel(x, h - 1) != frame)) return false;
         if (NativeLattice(w, h, Pixel) is { } lattice)
             return ReadNativeGrid(result, source, pixels, lattice, true, true, token);
+        if (result.ProtectedGraphics.Count != 0) return false;
         var rows = new List<List<TextLineRegion>>();
         foreach (var line in result.Lines.OrderBy(l => l.Bounds.Top))
         {
@@ -114,6 +116,12 @@ internal static partial class OcrFontProof
         int first = grid.Y[1], bottom = grid.Y[^1], last = grid.X[^1];
         int Pixel(int x, int y) => BitConverter.ToInt32(pixels, 4 * (y * w + x));
         int margin = Pixel(w - 2, h - 2);
+        // A final divider can consume a scanline of the last row. Treat
+        // that row as a separate font group only after proving both rules.
+        int rule = Pixel(1, bottom);
+        bool footer = lattice && Pixel(5, bottom) == rule && Pixel(5, bottom - 1) == rule;
+        if (footer && Enumerable.Range(1, last).Any(x =>
+                Pixel(x, bottom - 1) != rule || Pixel(x, bottom) != rule)) return false;
         for (int y = 1; y < h - 1; y++)
         {
             token.ThrowIfCancellationRequested();
@@ -128,6 +136,7 @@ internal static partial class OcrFontProof
         {
             var box = grid.Cell(col, row);
             if (ruled && row == 0) box.Inflate(-1, -2);
+            if (footer && box.Bottom == bottom) box.Height--;
             var native = result.Lines.Where(l => l.Bounds.IntersectsWith(box)).OrderBy(l => l.Bounds.Left).ToArray();
             if (native.Length > (lattice ? 6 : 1) || native.Any(l => !((RectangleF)box).Contains(l.Bounds))) return false;
             matched += native.Length;
@@ -157,7 +166,8 @@ internal static partial class OcrFontProof
         using var format = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         var budget = new WorkBudget();
         int changes = 0;
-        var groups = strips.GroupBy(s => (s.Area.Top < first, lattice ? s.Pen : 0)).ToArray();
+        var groups = strips.GroupBy(s => (s.Area.Top < first, footer && s.Area.Top > grid.Y[^2],
+            lattice ? s.Pen : 0)).ToArray();
         if (groups.Length > 8) return false;
         foreach (var group in groups)
         {
@@ -196,12 +206,36 @@ internal static partial class OcrFontProof
             }
         }
         var lines = strips.Select(s => s.Row).ToArray();
-        if (changes == 0 || !CoversOriginal(result, lines)) return false;
+        var numbers = result.ProtectedGraphics.ToHashSet();
+        if (changes == 0 && numbers.Count == 0 ||
+            numbers.Any(mark => !VerifiedNumericSuffix(result, lines, mark)) ||
+            !CoversOriginal(result, lines, numericCells: numbers)) return false;
         token.ThrowIfCancellationRequested();
+        result.ProtectedGraphics.RemoveAll(numbers.Contains);
         result.Lines.Clear();
         result.Lines.AddRange(lines);
         result.DetectedGrid = grid;
         result.Text = string.Join(Environment.NewLine, lines.Select(l => l.Text));
         return true;
+    }
+
+    // The icon detector can claim the tail of a right-aligned amount for
+    // the next cell. Only release it after every cell passed VerifyNativeInk,
+    // and only if the native number independently agrees on all digits.
+    private static bool VerifiedNumericSuffix(TextRecognitionResult result, TextLineRegion[] cells, RectangleF mark)
+    {
+        static bool Decimal(string text) => System.Text.RegularExpressions.Regex.IsMatch(
+            text, @"\A-?[0-9]+[.,][0-9]+\z");
+        var cell = cells.FirstOrDefault(c => c.Bounds.Contains(mark));
+        if (cell == null || !Decimal(cell.Text) || mark.Width <= 0 || mark.Width > .65 * cell.Bounds.Width ||
+            mark.Top != cell.Bounds.Top || mark.Bottom != cell.Bounds.Bottom || mark.Right != cell.Bounds.Right)
+            return false;
+        if (!result.Lines.Any(n => n.Bounds.IntersectsWith(mark) && cell.RecognitionClipBounds.Contains(n.Bounds) &&
+                (n.Text == cell.Text || n.Text == cell.Text.Replace(".", "").Replace(",", "")))) return false;
+        if (result.Lines.Any(n => n.ExcludedGraphicBounds == mark &&
+                (n.Bounds.Left < cell.RecognitionClipBounds.Right || n.Bounds.Top >= mark.Bottom ||
+                 n.Bounds.Bottom <= mark.Top))) return false;
+        return cells.Count(c => c.RecognitionClipBounds.Right == cell.RecognitionClipBounds.Right &&
+            Math.Abs(c.Bounds.Right - cell.Bounds.Right) <= 2 && Decimal(c.Text)) >= 3;
     }
 }

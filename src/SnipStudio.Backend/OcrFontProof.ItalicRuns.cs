@@ -16,6 +16,7 @@ internal static partial class OcrFontProof
     {
         if (!result.Available || result.IsCodeLayout || result.DetectedGrid != null ||
             result.Lines.Count > 200 || Math.Abs(result.TextAngle ?? 0) > 1) return;
+        RecoverSerifRuns(result, source, token);
         var frame = new Rectangle(Point.Empty, source.Size);
         int remaining = 6;
         foreach (var line in result.Lines)

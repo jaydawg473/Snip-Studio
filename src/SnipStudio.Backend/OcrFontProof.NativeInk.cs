@@ -12,7 +12,8 @@ internal static partial class OcrFontProof
     // saturated ink. Before changing text, verify the full row including
     // ClearType edges, all spaces and the original left and right margins.
     private static bool VerifyNativeInk(Bitmap source, Strip s, string text, Font font,
-        Bitmap canvas, Graphics g, RectangleF limits, Color? pen = null, bool header = false)
+        Bitmap canvas, Graphics g, RectangleF limits, Color? pen = null, bool header = false,
+        StringFormat? format = null)
     {
         var box = Rectangle.Round(limits);
         if (box != limits || !new Rectangle(Point.Empty,source.Size).Contains(box) ||
@@ -31,6 +32,12 @@ internal static partial class OcrFontProof
         }
         var color = pen ?? Color.FromArgb(red,s.Pen,blue);
         g.Clear(bg);
+        if (format!=null)
+        {
+            using var brush=new SolidBrush(color);
+            g.DrawString(text,font,brush,Pad,Pad,format);
+            return MatchesRow();
+        }
         DrawCell(g,text,font,Pad,color,bg);
         if (MatchesRow()) return true;
         // Windows list headers can constrain the first glyph to the text
@@ -46,6 +53,21 @@ internal static partial class OcrFontProof
             int width = Math.Min(canvas.Width,s.W+2*Pad+8);
             var rendered = TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
             var ink = Bounds(rendered,width,0,width,s.Paper);
+            // Windows can draw one extra solid pen pixel at the end
+            // of a continuous underline. Only remove that terminal
+            // pixel, never a glyph, and still compare the whole crop.
+            if (format!=null && font.Underline && ink.Width==s.W+1 && ink.Height==s.H)
+            {
+                for (int y=s.H-1;y>=s.H*2/3;y--)
+                {
+                    if (s.Ink.AsSpan(y*s.W,s.W).IndexOfAnyExcept(s.Pen)>=0) continue;
+                    int end=4*((ink.Top+y)*width+ink.Right-1);
+                    if (BitConverter.ToInt32(rendered,end)!=color.ToArgb()) return false;
+                    BitConverter.TryWriteBytes(rendered.AsSpan(end,4),paper);
+                    ink=Bounds(rendered,width,0,width,s.Paper);
+                    break;
+                }
+            }
             if (ink.Size != s.Area.Size) return false;
             int dx = ink.Left - (s.Area.Left-box.Left), dy = ink.Top - (s.Area.Top-box.Top);
             for (int y=0; y<box.Height; y++)
