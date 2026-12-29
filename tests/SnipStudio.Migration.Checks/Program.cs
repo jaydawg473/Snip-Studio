@@ -23,7 +23,9 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         if (args is ["--scroll-review-smoke"]) return CheckScrollReviewWindow();
-        if (args is ["--scroll-desktop-fixture"]) return RunScrollDesktopFixture();
+        if (args is ["--scroll-edge-fixture"]) return RunScrollDesktopFixture(0);
+        if (args is ["--scroll-edge-check"]) return CheckScrollDesktop(edge: true);
+        if (args is ["--scroll-desktop-fixture"]) return RunScrollDesktopFixture(12);
         if (args is ["--scroll-desktop-check"]) return CheckScrollDesktop();
         if (args.Length == 3 && args[0] == "--ocr-worker-checks" && args[1] == "--output")
         {

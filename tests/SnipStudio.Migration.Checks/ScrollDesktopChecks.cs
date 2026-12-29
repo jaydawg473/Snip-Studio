@@ -12,7 +12,7 @@ internal static partial class Program
 
     // Interactive only. Bind to a freshly launched copy of this test executable.
     // No image data is persisted and no global input or clipboard is used.
-    private static int CheckScrollDesktop()
+    private static int CheckScrollDesktop(bool edge = false)
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         int exit = 1;
@@ -21,9 +21,9 @@ internal static partial class Program
             Application.Idle -= Start;
             try
             {
-                await CheckScrollDesktopAsync(true);
-                await CheckScrollDesktopAsync(false);
-                exit = 0;
+                bool withOutline = await CheckScrollDesktopAsync(true, edge);
+                bool withoutOutline = await CheckScrollDesktopAsync(false, edge);
+                if (withOutline && withoutOutline) exit = 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); }
             finally { Application.ExitThread(); }
@@ -33,12 +33,12 @@ internal static partial class Program
         return exit;
     }
 
-    private static async Task CheckScrollDesktopAsync(bool show)
+    private static async Task<bool> CheckScrollDesktopAsync(bool show, bool edge)
     {
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var token = cancellation.Token;
         using var expected = CreateScrollDesktopPage();
-        using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--scroll-desktop-fixture")
+        using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, edge ? "--scroll-edge-fixture" : "--scroll-desktop-fixture")
         {
             UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
         }) ?? throw new InvalidOperationException("Could not open the synthetic test page.");
@@ -90,9 +90,23 @@ internal static partial class Program
             Console.WriteLine($"Outline={show}, size={result.Image.Size}, views={result.FrameCount}, flashes={flashes}, " +
                 $"RGB match={same}, focus={focused}, end={result.EndReason}, elapsed={clock.ElapsedMilliseconds}ms");
             hud.FinishAndClose();
-            if (!focused || !same || result.FrameCount < 2 || result.EndReason != ScrollingCaptureEndReason.UserStopped ||
-                flashes != (show ? result.FrameCount - 1 : 0))
-                throw new InvalidOperationException("Scrolling desktop mismatch: " + result.Detail);
+            if (!same && expected.Size == result.Image.Size)
+            {
+                int count = 0, corners = 0, firstY = expected.Height, lastY = -1;
+                var joins = new HashSet<int>(result.JoinRows.Append(expected.Height));
+                for (int yPos = 0; yPos < expected.Height; yPos++)
+                for (int xPos = 0; xPos < expected.Width; xPos++)
+                {
+                    if (((expected.GetPixel(xPos, yPos).ToArgb() ^ result.Image.GetPixel(xPos, yPos).ToArgb()) & 0xffffff) == 0) continue;
+                    count++;
+                    firstY = Math.Min(firstY, yPos);
+                    lastY = yPos;
+                    if ((xPos < 12 || xPos >= expected.Width - 12) && joins.Any(row => row > yPos && row - yPos <= 12)) corners++;
+                }
+                Console.WriteLine($"Different pixels={count}, lower corners={corners}, rows={firstY}..{lastY}, joins={string.Join(",", joins)}");
+            }
+            return focused && same && result.FrameCount > 1 && result.EndReason == ScrollingCaptureEndReason.UserStopped &&
+                flashes == (show ? result.FrameCount - 1 : 0);
         }
         finally
         {

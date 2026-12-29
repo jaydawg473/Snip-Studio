@@ -43,23 +43,23 @@ internal static partial class Program
         return page;
     }
 
-    private static int RunScrollDesktopFixture()
+    private static int RunScrollDesktopFixture(int margin)
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         using var page = CreateScrollDesktopPage();
-        using var form = new ScrollDesktopForm(page);
+        using var form = new ScrollDesktopForm(page, margin);
         using var timeout = new System.Windows.Forms.Timer { Interval = 75_000 };
         timeout.Tick += (_, _) => form.Close();
         form.Shown += (_, _) =>
         {
             // Set physical dimensions again after non-client DPI adjustments.
-            form.ClientSize = new Size(page.Width, 794);
+            form.ClientSize = new Size(page.Width + 2 * margin, 794 + 2 * margin);
             Rectangle area = Screen.PrimaryScreen!.WorkingArea;
             form.Location = new Point(area.Left + (area.Width - form.Width) / 2,
                                       area.Top + (area.Height - form.Height) / 2);
             form.Refresh();
             timeout.Start();
-            Point origin = form.PointToScreen(Point.Empty);
+            Point origin = form.PointToScreen(new Point(margin, margin));
             Console.WriteLine($"READY {form.Handle} {origin.X} {origin.Y}");
             Console.Out.Flush();
         };
@@ -71,22 +71,27 @@ internal static partial class Program
     {
         private readonly Bitmap page;
         private int offset;
+        private readonly int margin;
 
-        internal ScrollDesktopForm(Bitmap page)
+        internal ScrollDesktopForm(Bitmap page, int margin)
         {
             this.page = page;
+            this.margin = margin;
             Text = "Snip Studio synthetic scrolling page";
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.Manual;
             Location = Screen.PrimaryScreen!.WorkingArea.Location;
-            ClientSize = new Size(page.Width, 794);
+            ClientSize = new Size(page.Width + 2 * margin, 794 + 2 * margin);
             DoubleBuffered = true;
         }
 
-        protected override void OnPaint(PaintEventArgs e) =>
-            e.Graphics.DrawImageUnscaled(page, 0, -offset);
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SetClip(new Rectangle(margin, margin, page.Width, 794));
+            e.Graphics.DrawImageUnscaled(page, margin, margin - offset);
+        }
 
         protected override void WndProc(ref Message m)
         {
@@ -94,7 +99,7 @@ internal static partial class Program
             if (m.Msg == WM_MOUSEWHEEL)
             {
                 int delta = unchecked((short)(m.WParam.ToInt64() >> 16));
-                offset = Math.Clamp(offset - delta, 0, page.Height - ClientSize.Height);
+                offset = Math.Clamp(offset - delta, 0, page.Height - 794);
                 Invalidate();
                 Update();
                 m.Result = 0;
