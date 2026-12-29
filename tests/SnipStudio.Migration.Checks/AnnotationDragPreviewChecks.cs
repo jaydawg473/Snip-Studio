@@ -4,9 +4,40 @@ using SnipStudio.WinUI.Backend;
 
 internal static partial class Program
 {
+    private static void CheckPlacedShapeOutlineColor()
+    {
+        using var session = new EditorSession();
+        const uint newColor = 0xFF0078D4;
+        foreach (AnnotationShape kind in Enum.GetValues<AnnotationShape>())
+        {
+            session.OpenImageBytes(CreateImage(200, 130));
+            uint? fill = kind is AnnotationShape.Rectangle or AnnotationShape.Ellipse ? 0xFF008000 : null;
+            Check(session.AddShape(kind, new(12, 14), new(40, 26), 0xFF883030, 3, fill,
+                    SnipStudio.ShapeOutlinePattern.Dotted, outlineOpacity: 65) && session.RotateAnnotation(0, 37),
+                $"Create a styled and rotated {kind} for recoloring");
+            AnnotationSnapshot original = session.GetAnnotation(0)!;
+            ShapeAnnotationSnapshot before = original.Shape!;
+            Check(session.UpdateShapeOutlineColor(original, newColor), $"Recolor the placed {kind}");
+            AnnotationSnapshot changed = session.GetAnnotation(0)!;
+            ShapeAnnotationSnapshot after = changed.Shape!;
+            Check(after == (before with { OutlineArgb = newColor, Endpoints = after.Endpoints }) &&
+                before.Endpoints.SequenceEqual(after.Endpoints),
+                $"Recoloring preserves {kind} geometry, rotation, width, fill, opacity and pattern");
+            Expect<InvalidOperationException>(() => session.UpdateShapeOutlineColor(original, 0xFF000000),
+                $"Reject a stale {kind} outline color edit");
+            Check(!session.UpdateShapeOutlineColor(changed, newColor) && session.Revision == changed.Revision,
+                $"Reapplying the same {kind} color leaves history unchanged");
+            session.Undo();
+            Check(session.GetAnnotation(0)!.Shape!.OutlineArgb == before.OutlineArgb, $"Undo restores the {kind} color");
+            session.Redo();
+            Check(session.GetAnnotation(0)!.Shape!.OutlineArgb == newColor, $"Redo restores the edited {kind} color");
+        }
+    }
+
     private static async Task CheckAnnotationDragPreviewAsync()
     {
         using var session = new EditorSession();
+        CheckPlacedShapeOutlineColor();
         byte[] source = CreateImage(200, 130);
         session.OpenImageBytes(source);
         const uint green = 0xFF00AB00, red = 0xFFB00000, blue = 0xFF0000C0;

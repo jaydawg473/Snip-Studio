@@ -22,6 +22,7 @@ public sealed partial class EditorViewport
     private readonly Dictionary<InputSystemCursorShape, InputSystemCursor> objectCursors = [];
     private InputSystemCursorShape? objectCursor;
     private ObjectDrag? objectDrag;
+    internal bool IsDraggingObject => objectDrag is not null;
     private ObjectDrag? pendingObjectTransform;
 
     internal Func<ImagePoint, float, AnnotationSnapshot?>? ProbeAnnotation { get; set; }
@@ -199,6 +200,7 @@ public sealed partial class EditorViewport
         CancelGesture();
         UpdateObjectCursor(pointer);
         if (result is not null) SelectionTransformCommitted?.Invoke(this, result);
+        else if (selectedObject?.Shape is not null) AnnotationSelectionChanged?.Invoke(this, selectedObject);
     }
 
     internal void ClearObjectTransformPreview()

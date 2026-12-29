@@ -10,6 +10,64 @@ public sealed partial class MainWindow
 {
     private ShapeOutlinePattern drawingLinePattern = ShapeOutlinePattern.Solid;
     private PreviewTool lastShapeTool = PreviewTool.Rectangle;
+    private AnnotationSnapshot? colorSelection;
+    private uint initialOutlineColor;
+
+    private void ShowSelectionColor(uint? color)
+    {
+        SelectionColorChip.Background = new SolidColorBrush(InkFromArgb(color ?? 0));
+        string label = color is uint value ? $"Outline color #{value & 0xFFFFFF:X6}" : "Add outline color";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SelectionColorButton, label);
+        SetWorkspaceToolTip(SelectionColorButton, label);
+    }
+
+    private void OnSelectionColorOpening(object sender, object args)
+    {
+        colorSelection = session.GetAnnotation(selectedAnnotationIndex);
+        if (colorSelection?.Shape is not { } shape) return;
+        initialOutlineColor = shape.OutlineArgb ?? penColor;
+        SelectionColorPicker.Color = InkFromArgb(initialOutlineColor);
+        ShapeColorScroll.MaxHeight = TryGetWindowSizingWorkArea(out var work)
+            ? Math.Clamp(work.Height / WindowSizingRasterScale() - 80, 100, 660) : 660;
+        ShapeColorScroll.ChangeView(null, 0, null, true);
+        if (ShapeSwatches.Children.Count != 0) return;
+        foreach (var (name, color) in new[] { ("Red", 0xFFE02020u), ("Orange", 0xFFFF8C00u),
+            ("Yellow", 0xFFFFD700u), ("Green", 0xFF008040u), ("Blue", 0xFF0078D4u),
+            ("Purple", 0xFF8040C0u), ("Black", 0xFF000000u), ("White", 0xFFFFFFFFu) })
+        {
+            var swatch = new Button { Width = 28, Height = 28, MinWidth = 0, MinHeight = 0,
+                Background = new SolidColorBrush(InkFromArgb(color)), Padding = new Thickness(0) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(swatch, name);
+            ToolTipService.SetToolTip(swatch, name);
+            swatch.Click += (_, _) =>
+            {
+                SelectionColorPicker.Color = InkFromArgb(color);
+                initialOutlineColor = 0;
+                SelectionColorButton.Flyout.Hide();
+            };
+            ShapeSwatches.Children.Add(swatch);
+        }
+    }
+
+    private void OnSelectionColorClosed(object sender, object args)
+    {
+        var selection = colorSelection;
+        colorSelection = null;
+        if (closed || busy || selection?.Shape is null) return;
+        var color = SelectionColorPicker.Color;
+        uint argb = 0xFF000000u | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
+        if (argb == initialOutlineColor || argb == selection.Shape.OutlineArgb) return;
+        DispatcherQueue.TryEnqueue(async () => await RunActionAsync("Changing outline color…", async () =>
+        {
+            if (selectedAnnotationIndex != selection.Index || !session.IsAnnotationCurrent(selection) ||
+                !session.UpdateShapeOutlineColor(selection, argb)) return false;
+            await RefreshPreviewAsync(resetView: false);
+            UpdateSelection();
+            SetStatus($"Outline color changed to #{argb & 0xFFFFFF:X6}. Ctrl+Z to undo.");
+            return true;
+        }));
+    }
+
     private AnnotationSnapshot? widthSelection;
     private float? pendingSelectionWidth;
 

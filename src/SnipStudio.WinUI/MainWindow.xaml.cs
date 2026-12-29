@@ -589,27 +589,31 @@ public sealed partial class MainWindow : Window
         bool eraser = selectedTool == PreviewTool.Eraser;
         bool move = selectedTool == PreviewTool.Select && !text;
         bool drawShape = selectedTool.IsShapeTool() && !text;
-        AnnotationSnapshot? selection = move || drawShape ? session.GetAnnotation(selectedAnnotationIndex) : null;
+        AnnotationSnapshot? selection = move || ink ? session.GetAnnotation(selectedAnnotationIndex) : null;
+        bool editingShape = selection?.Shape is not null;
+        if (!move && !drawShape && !editingShape) selection = null;
+        ink &= !editingShape;
         bool objectControls = move || selection is { Shape: not null } or { Emoji: not null };
         bool crop = selectedTool == PreviewTool.Crop && !text;
         ContextBar.Visibility = text ? Visibility.Visible : Visibility.Collapsed;
         OcrContextBar.Visibility = textActions ? Visibility.Visible : Visibility.Collapsed;
-        ObjectContextBar.Visibility = objectControls ? Visibility.Visible : Visibility.Collapsed;
+        ObjectOptions.Visibility = ObjectContextBar.Visibility = objectControls ? Visibility.Visible : Visibility.Collapsed;
         CropContextBar.Visibility = crop ? Visibility.Visible : Visibility.Collapsed;
-        InkContextBar.Visibility = ink || eraser ? Visibility.Visible : Visibility.Collapsed;
+        InkContextBar.Visibility = drawShape || ink || eraser ? Visibility.Visible : Visibility.Collapsed;
         InkColorContainer.Visibility = StrokeEyedropperButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         StrokeWidthContainer.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         RectangleButton.Visibility = EllipseButton.Visibility = LineButton.Visibility = ArrowButton.Visibility =
-            DrawLinePatternContainer.Visibility = drawShape ? Visibility.Visible : Visibility.Collapsed;
+                drawShape ? Visibility.Visible : Visibility.Collapsed;
+        DrawLinePatternContainer.Visibility = drawShape && !editingShape ? Visibility.Visible : Visibility.Collapsed;
         ShowLinePattern(DrawLinePatternButton, drawingLinePattern);
-        SnapHighlighterContainer.Visibility = selectedTool == PreviewTool.Highlighter ? Visibility.Visible : Visibility.Collapsed;
-        InlineStrokePreviewContainer.Visibility = selectedTool is PreviewTool.Pen or PreviewTool.Highlighter ? Visibility.Visible : Visibility.Collapsed;
+        SnapHighlighterContainer.Visibility = ink && selectedTool == PreviewTool.Highlighter ? Visibility.Visible : Visibility.Collapsed;
+        InlineStrokePreviewContainer.Visibility = ink && selectedTool is (PreviewTool.Pen or PreviewTool.Highlighter) ? Visibility.Visible : Visibility.Collapsed;
         EraseAllContainer.Visibility = eraser ? Visibility.Visible : Visibility.Collapsed;
         ContextRow.Visibility = session.HasImage && !contextDismissed && (ink || text || eraser || textActions || objectControls || crop) ? Visibility.Visible : Visibility.Collapsed;
         string closeLabel = textActions ? "Close text actions" : crop ? "Cancel crop" : "Close tool options";
         AutomationProperties.SetName(ContextCloseButton, closeLabel);
         SetWorkspaceToolTip(ContextCloseButton, closeLabel);
-        UpdateObjectCommands(selection, move);
+        UpdateObjectCommands(selection, move || editingShape);
         UpdateCropCommands();
         UpdateOcrCommands();
     }

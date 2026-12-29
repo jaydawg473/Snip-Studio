@@ -59,10 +59,13 @@ public sealed partial class MainWindow
         UpdateWindowMinimums();
     }
 
+    // Fit the shape choices, color, properties, width, style and both rotate actions.
+    private const int EditorMinimumWidth = 880;
+
     private SizeInt32 MainWindowMinimumSize()
     {
         double raster = WindowSizingRasterScale();
-        int width = (int)Math.Ceiling(520 * raster);
+        int width = (int)Math.Ceiling((session.HasImage ? EditorMinimumWidth : 520) * raster);
         int height = (int)Math.Ceiling((session.HasImage ? 320 : 260) * raster);
         if (TryGetWindowSizingWorkArea(out RectInt32 work))
         {
@@ -163,10 +166,8 @@ public sealed partial class MainWindow
                 chromeHeight += (int)Math.Ceiling((optionsHeight + ContextRow.Padding.Top + ContextRow.Padding.Bottom) * raster);
             }
             // Prefer native image pixels with the current viewport's DPI-scaled
-            // fit padding (48 physical pixels at 100% DPI). The legacy 780 Ui
-            // width floor is a preferred 780-DIP toolbar shell here.
-            // The preferred shell is not a native minimum tracking constraint.
-            int minimumWidth = Math.Min(work.Width, (int)Math.Ceiling(780 * raster));
+            // fit padding and the same minimum used for manual resizing.
+            int minimumWidth = MainWindowMinimumSize().Width;
             int fitPadding = (int)Math.Ceiling(Math.Max(SnipImagePaddingPixels, ViewportState.Margin * 2 * raster));
             double scale = Math.Min(1d, Math.Min(
                 Math.Max(1, work.Width - chromeWidth - fitPadding) / (double)request.ImageWidth,

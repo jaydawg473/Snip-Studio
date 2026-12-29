@@ -133,6 +133,15 @@ namespace SnipStudio.WinUI.Backend
                 outlinePattern ?? document.GetShapeAnnotationStyle(index)?.OutlinePattern ?? global::SnipStudio.ShapeOutlinePattern.Solid));
         }
 
+        public bool UpdateShapeOutlineColor(AnnotationSnapshot selection, uint argb)
+        {
+            RequireCurrentSelection(selection);
+            if (selection.Shape is not { } shape)
+                throw new ArgumentException("Select a shape to change its outline color.", nameof(selection));
+            return UpdateShapeStyle(selection.Index, shape.FillArgb, argb, shape.OutlineWidth,
+                shape.FillOpacity, shape.OutlineOpacity, shape.OutlinePattern);
+        }
+
         public bool UpdateShapeOutlineWidth(AnnotationSnapshot selection, float width)
         {
             RequireCurrentSelection(selection);

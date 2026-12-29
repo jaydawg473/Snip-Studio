@@ -108,6 +108,7 @@ public sealed partial class MainWindow
     {
         if (busy || closed) return;
         selectedAnnotationIndex = selection?.Index ?? -1;
+        if (selection?.Shape is not null && !Viewport.IsDraggingObject) contextDismissed = false;
         UpdateCommands();
     }
 
@@ -118,6 +119,10 @@ public sealed partial class MainWindow
         RotateLeftButton.IsEnabled = RotateRightButton.IsEnabled =
             enabled && (selection is { Shape: not null } or { Emoji: not null });
         MovePropertiesButton.IsEnabled = enabled && selection is not null && selection.Kind != AnnotationKind.Ink;
+        SelectionColorButton.Visibility = hasShape ? Visibility.Visible : Visibility.Collapsed;
+        SelectionColorButton.IsEnabled = enabled && hasShape;
+        if (selection?.Shape is { } selectedShape)
+            ShowSelectionColor(selectedShape.OutlineArgb);
         SelectionWidthButton.IsEnabled = enabled && hasShape;
         SelectionWidthButton.Visibility = hasShape ? Visibility.Visible : Visibility.Collapsed;
         if (selection?.Shape is { } shape) SelectionWidthButton.Label = $"Width {shape.OutlineWidth:0.##} px";
@@ -151,6 +156,11 @@ public sealed partial class MainWindow
         {
             SetTool(selectedTool);
             return;
+        }
+        if (next != PreviewTool.Select && session.GetAnnotation(selectedAnnotationIndex)?.Shape is not null)
+        {
+            selectedAnnotationIndex = -1;
+            Viewport.SetSelectedAnnotation(null);
         }
         SetTool(next);
         if (next == PreviewTool.Highlighter) await PrepareHighlighterRecognitionAsync();
