@@ -68,6 +68,7 @@ internal readonly record struct DirectCapture(bool Recording, int Seconds)
         UseHdrColorCorrection = preferences.UseHdrColorCorrection,
         HideTaskbars = preferences.HideTaskbars,
         KeepPrimaryTaskbarVisible = preferences.KeepPrimaryTaskbarVisible,
+        ShowScrollStripOutline = preferences.ShowScrollStripOutline,
         ScreenshotBorderArgb = preferences.AddScreenshotBorder ? preferences.ScreenshotBorderArgb : null,
         ScreenshotBorderWidth = preferences.ScreenshotBorderWidth
     };

@@ -168,6 +168,21 @@ internal static partial class Program
         Check(reopened.Load().Theme == "Dark" && reopened.LoadWarning is null &&
             File.ReadAllBytes(path).SequenceEqual(migratedBytes), "An existing stable profile prevents repeated XML import");
 
+        string outlinePath = Path.Combine(folder, "scroll-outline.json");
+        var outlineStore = new DesktopPreferencesStore(outlinePath, Path.Combine(folder, "no-legacy.xml"));
+        var outlinePreferences = outlineStore.Load();
+        Check(outlinePreferences.ShowScrollStripOutline && JsonSerializer.Deserialize<DesktopPreferences>("{}")!.ShowScrollStripOutline,
+            "The strip outline defaults on in new and existing profiles without the key");
+        foreach (bool enabled in new[] { false, true })
+        {
+            outlinePreferences.ShowScrollStripOutline = enabled;
+            outlineStore.Save(outlinePreferences);
+            var saved = new DesktopPreferencesStore(outlinePath, Path.Combine(folder, "no-legacy.xml")).Load();
+            Check(saved.ShowScrollStripOutline == enabled &&
+                DirectCapture.CreateRequest(saved, CaptureKind.Rectangle, 0).ShowScrollStripOutline == enabled,
+                "The outline preference survives reopening and reaches the capture request");
+        }
+
         string backupPath = Path.Combine(folder, "backup-only.json");
         File.Copy(path, backupPath + ".bak", overwrite: false);
         var backupOnly = new DesktopPreferencesStore(backupPath, legacy);

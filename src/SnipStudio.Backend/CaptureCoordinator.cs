@@ -91,7 +91,7 @@ public static partial class CaptureCoordinator
             if (chosen is not { } region) return null;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
             using var controller = new CaptureSessionHud(region, linked);
-            using var outline = new CaptureStripOutline();
+            using var outline = request.ShowScrollStripOutline ? new CaptureStripOutline() : null;
             bool outlineWasShown = false;
             controller.Show();
             using var taskbars = request.HideTaskbars
@@ -116,7 +116,7 @@ public static partial class CaptureCoordinator
                 finally { if (hideHud && !controller.IsDisposed) controller.Show(); }
             }, controller.Handle)
             {
-                ShowStripAsync = (strip, cancellation) =>
+                ShowStripAsync = outline is null ? null : (strip, cancellation) =>
                 {
                     strip.Offset(region.Location);
                     outlineWasShown = true;

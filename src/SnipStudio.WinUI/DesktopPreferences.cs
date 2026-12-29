@@ -49,6 +49,7 @@ public sealed class DesktopPreferences
     public bool UseHdrColorCorrection { get; set; }
     public bool HideTaskbars { get; set; } = true;
     public bool KeepPrimaryTaskbarVisible { get; set; } = true;
+    public bool ShowScrollStripOutline { get; set; } = true;
     public bool RequireCtrlForWheelZoom { get; set; } = true;
     public bool ResizeToSnip { get; set; } = true;
     public bool StartCompact { get; set; } = true;

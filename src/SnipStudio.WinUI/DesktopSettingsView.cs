@@ -188,6 +188,8 @@ internal sealed class DesktopSettingsView : Window
         var keepPrimary = AddToggle(page, "Keep the primary taskbar visible", draft.KeepPrimaryTaskbarVisible, value => draft.KeepPrimaryTaskbarVisible = value);
         keepPrimary.IsEnabled = hideTaskbars.IsOn;
         hideTaskbars.Toggled += (_, _) => keepPrimary.IsEnabled = hideTaskbars.IsOn;
+        AddHeading(page, "Scrolling capture");
+        AddToggle(page, "Show new strip outline", draft.ShowScrollStripOutline, value => draft.ShowScrollStripOutline = value);
         AddHeading(page, "Screenshot border");
         var border = AddToggle(page, "Add a border to screenshots", draft.AddScreenshotBorder, value => draft.AddScreenshotBorder = value);
         var picker = new ColorPicker

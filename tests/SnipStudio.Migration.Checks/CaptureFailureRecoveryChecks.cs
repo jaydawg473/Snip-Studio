@@ -276,21 +276,22 @@ internal static partial class Program
                 graphics.FillRectangle(Brushes.SlateBlue, random.Next(320, 700), y + 3, random.Next(20, 120), 12);
             }
         }
-        foreach (string mode in new[] { "Previous 25% step", "Two-notch cap", "Adaptive", "Whole wheel notches", "Adaptive with overshoot", "Small step after idle" })
+        foreach (string mode in new[] { "Previous 25% step", "Two-notch cap", "Adaptive", "Outline off", "Whole wheel notches", "Adaptive with overshoot", "Small step after idle" })
         {
             int y = 0, wheels = 0, reversals = 0, residual = 0;
             long clock = 0;
             bool finish = false;
             bool previous = mode == "Previous 25% step";
+            bool showOutline = !previous && mode != "Outline off";
             bool smallStep = mode == "Small step after idle";
             bool overshoot = mode == "Adaptive with overshoot" || smallStep;
             var strips = new List<Rectangle>();
             var driver = new ScrollingCaptureDriver
             {
-                ShowStripAsync = previous ? null! : (strip, token) =>
+                ShowStripAsync = !showOutline ? null! : (strip, token) =>
                 {
                     strips.Add(strip);
-                    clock += ScrollingCaptureService.StripFeedbackMilliseconds;
+                    clock += mode == "Two-notch cap" ? 120 : ScrollingCaptureService.StripFeedbackMilliseconds;
                     return Task.CompletedTask;
                 },
                 ReadFrame = () => page.Clone(new Rectangle(0, y, width, viewport), PixelFormat.Format32bppArgb),
@@ -331,7 +332,8 @@ internal static partial class Program
                 Viewport = viewport, Views = result.FrameCount, Wheels = wheels, VirtualMilliseconds = clock, Reversals = reversals });
             Check(result.EndReason == ScrollingCaptureEndReason.UserStopped &&
                 ScrollingCaptureService.FramesIdentical(page, result.Image), mode + " preserves every source pixel");
-            if (!previous)
+            if (!showOutline) Check(strips.Count == 0, mode + " never flashes a strip");
+            else
                 Check(strips.Count == result.FrameCount - 1 && strips.All(strip =>
                     strip.X == 0 && strip.Width == width && strip.Top >= 0 && strip.Bottom <= viewport && strip.Height > 0)
                     && strips.Sum(strip => strip.Height) == height - viewport,
@@ -339,7 +341,7 @@ internal static partial class Program
             Check(previous ? result.FrameCount == 19 : overshoot ? reversals == 1 && result.FrameCount < 19 :
                 mode == "Whole wheel notches" ? result.FrameCount == 10 && reversals == 0 :
                 mode == "Two-notch cap" ? result.FrameCount == 10 && clock == 3240 :
-                result.FrameCount == 8 && clock == 2520, mode + " has the expected step and recovery count");
+                result.FrameCount == 8 && clock == (showOutline ? 4480 : 1680), mode + " has the expected step and recovery count");
         }
     }
 
@@ -388,7 +390,7 @@ internal static partial class Program
                 Thread.Sleep(5);
             }
             Console.WriteLine($"Strip cancel={cancel} placed={placed} hidden={!outline.IsShowing} completed={flash.Status}");
-            if (!placed || activated || !painted || outline.IsShowing || !(cancel ? flash.IsCanceled : flash.IsCompletedSuccessfully)) return 1;
+            if ((!cancel && clock.ElapsedMilliseconds < 380) || !placed || activated || !painted || outline.IsShowing || !(cancel ? flash.IsCanceled : flash.IsCompletedSuccessfully)) return 1;
         }
         foreach (var screen in Screen.AllScreens)
         {

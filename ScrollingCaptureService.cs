@@ -89,7 +89,7 @@ namespace SnipStudio
 
     public sealed class ScrollingCaptureService
     {
-        internal const int StripFeedbackMilliseconds = 120;
+        internal const int StripFeedbackMilliseconds = 400;
         internal Func<Rectangle, CancellationToken, Task> ShowStripAsync { get; set; }
         internal const int MinimumWidth = 80;
         internal const int MinimumHeight = 100;

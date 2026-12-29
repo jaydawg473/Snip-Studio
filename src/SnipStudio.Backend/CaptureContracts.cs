@@ -20,6 +20,7 @@ public sealed class CaptureRequest
     public bool UseHdrColorCorrection { get; init; }
     public bool HideTaskbars { get; init; }
     public bool KeepPrimaryTaskbarVisible { get; init; } = true;
+    public bool ShowScrollStripOutline { get; init; } = true;
     public uint? ScreenshotBorderArgb { get; init; }
     public int ScreenshotBorderWidth { get; init; } = 2;
 }
