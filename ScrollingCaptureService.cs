@@ -237,7 +237,14 @@ namespace SnipStudio
                                     unchangedCount = unchangedWheel = 0;
                                     // Don't repeat a jump that already required backing up on this page.
                                     if (recoveryAttempts > 0) wheelCeiling = Math.Min(wheelCeiling, Math.Abs(wheelDelta));
-                                    pixelsPerUnit = (double)appended.Offset / Math.Abs(wheelDelta);
+                                    // Some controls save fractional notches for the next command.
+                                    // Don't amplify an apparent short step and then spend that
+                                    // remainder on top of an already larger jump.
+                                    int magnitude = Math.Abs(wheelDelta);
+                                    if (magnitude > 120 && magnitude % 120 != 0 &&
+                                        appended.Offset + 1 < session.PredictedOffset)
+                                        wheelCeiling = Math.Min(wheelCeiling, magnitude / 120 * 120);
+                                    pixelsPerUnit = (double)appended.Offset / magnitude;
                                     int nextDelta = ChooseWheelDelta(Math.Abs(wheelDelta), appended.Offset,
                                         session.ScrollableHeight, appended.Confidence, region.Height);
                                     wheelDelta = -Math.Min(wheelCeiling, nextDelta);

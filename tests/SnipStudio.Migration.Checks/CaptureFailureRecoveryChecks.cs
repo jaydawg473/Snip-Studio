@@ -233,6 +233,22 @@ internal static partial class Program
         using var ambiguous = new ScrollingStitchSession(repeated) { PredictedOffset = 77 };
         Check(ambiguous.Append(shifted).Status == ScrollingAppendStatus.NoReliableOverlap && ambiguous.FrameCount == 1,
             "Even a correct prediction cannot authorize a seam between identical repeated rows");
+
+        using var pattern = new Bitmap(855, 490, page.PixelFormat);
+        using (var g = Graphics.FromImage(pattern))
+        {
+            g.Clear(Color.White);
+            foreach (int y in new[] { 0, 44, 89, 135, 212, 221 })
+                for (int row = y; row < pattern.Height; row += 260)
+                    g.FillRectangle(Brushes.Black, 50, row, 200, 9);
+        }
+        using var before = pattern.Clone(new Rectangle(0, 0, 855, 450), pattern.PixelFormat);
+        using var after = pattern.Clone(new Rectangle(0, 40, 855, 450), pattern.PixelFormat);
+        using (var g = Graphics.FromImage(before)) g.FillRectangle(Brushes.Black, 50, 102, 640, 1);
+        using var disrupted = new ScrollingStitchSession(before) { PredictedOffset = 300 };
+        var outcome = disrupted.Append(after);
+        Check(outcome.Status == ScrollingAppendStatus.NoReliableOverlap || outcome.Offset == 40,
+            "One temporary line cannot turn a 40 pixel step into a 300 pixel jump");
     }
 
     private static async Task CheckLongScrollStepsAsync()
@@ -260,9 +276,9 @@ internal static partial class Program
                 graphics.FillRectangle(Brushes.SlateBlue, random.Next(320, 700), y + 3, random.Next(20, 120), 12);
             }
         }
-        foreach (string mode in new[] { "Previous 25% step", "Two-notch cap", "Adaptive", "Adaptive with overshoot", "Small step after idle" })
+        foreach (string mode in new[] { "Previous 25% step", "Two-notch cap", "Adaptive", "Whole wheel notches", "Adaptive with overshoot", "Small step after idle" })
         {
-            int y = 0, wheels = 0, reversals = 0;
+            int y = 0, wheels = 0, reversals = 0, residual = 0;
             long clock = 0;
             bool finish = false;
             bool previous = mode == "Previous 25% step";
@@ -287,6 +303,12 @@ internal static partial class Program
                     if (delta > 0) reversals++;
                     wheels++;
                     int motion = overshoot && Math.Abs(delta) > 120 ? delta * 2 : delta;
+                    if (mode == "Whole wheel notches")
+                    {
+                        residual += delta;
+                        motion = residual / 120 * 120;
+                        residual -= motion;
+                    }
                     if (smallStep)
                     {
                         // First jump overshoots. Once restored, even an idle
@@ -315,6 +337,7 @@ internal static partial class Program
                     && strips.Sum(strip => strip.Height) == height - viewport,
                     mode + " flashes once per accepted join and only for newly captured rows");
             Check(previous ? result.FrameCount == 19 : overshoot ? reversals == 1 && result.FrameCount < 19 :
+                mode == "Whole wheel notches" ? result.FrameCount == 10 && reversals == 0 :
                 mode == "Two-notch cap" ? result.FrameCount == 10 && clock == 3240 :
                 result.FrameCount == 8 && clock == 2520, mode + " has the expected step and recovery count");
         }

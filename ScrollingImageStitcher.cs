@@ -88,8 +88,9 @@ namespace SnipStudio
 
                 int top = StableEdge(previous, next, true);
                 int bottom = StableEdge(previous, next, false);
-                Match best = MeasureDisplacement(previous, next, top, bottom, PredictedOffset)
-                    ?? FindMatch(previous, next, top, bottom);
+                Match measured = MeasureDisplacement(previous, next, top, bottom, PredictedOffset);
+                Match best = FindMatch(previous, next, top, bottom, false, measured);
+                if (best == null && measured == null) best = FindMatch(previous, next, top, bottom, true, null);
                 if (best == null)
                     return Result(ScrollingAppendStatus.NoReliableOverlap, 0, 0, 0, "A unique overlap could not be confirmed. The accepted image has been kept.");
 
@@ -301,13 +302,7 @@ namespace SnipStudio
             return new Match(best, error) { Confidence = Math.Min(1.0, peak - error / 4.0) };
         }
 
-        private static Match FindMatch(SampleFrame a, SampleFrame b, int top, int bottom)
-        {
-            Match strict = FindMatch(a, b, top, bottom, false);
-            return strict ?? FindMatch(a, b, top, bottom, true);
-        }
-
-        private static Match FindMatch(SampleFrame a, SampleFrame b, int top, int bottom, bool tolerateLocalizedAnimation)
+        private static Match FindMatch(SampleFrame a, SampleFrame b, int top, int bottom, bool tolerateLocalizedAnimation, Match measured)
         {
             int bodyHeight = a.Height - top - bottom;
             if (bodyHeight < Math.Max(64, a.Height / 5)) return null;
@@ -316,6 +311,13 @@ namespace SnipStudio
             List<Match> candidates = new List<Match>();
             for (int offset = 1; offset <= maximumOffset; offset++)
             {
+                // A measured peak can supply a candidate missed by the 72-row
+                // probe. It must still beat every competing alignment.
+                if (measured != null && offset == measured.Offset)
+                {
+                    candidates.Add(measured);
+                    continue;
+                }
                 double score = Score(a, b, offset, top, bottom, false, tolerateLocalizedAnimation);
                 if (!double.IsPositiveInfinity(score)) candidates.Add(new Match(offset, score));
             }
@@ -343,7 +345,7 @@ namespace SnipStudio
             if (double.IsPositiveInfinity(best.Score) || best.Score > 2.0) return null;
             double second = verified.Count > 1 ? verified[1].Score : double.PositiveInfinity;
             if (second < best.Score + Math.Max(0.65, best.Score * 0.65)) return null;
-            best.Confidence = Math.Min(1.0, Math.Max(0.0, 1.0 - best.Score / 4.0));
+            best.Confidence = Math.Min(best == measured ? measured.Confidence : 1.0, Math.Max(0.0, 1.0 - best.Score / 4.0));
             if (tolerateLocalizedAnimation) best.Confidence = Math.Min(0.85, best.Confidence);
             return best;
         }
