@@ -1,0 +1,671 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "EF6BA1211C503A2431A0D0138B46DB3302438AF7798BE481292EA017C86CC6DE",
+    "ExpectedLines": [
+      "Batch",
+      "Output",
+      "Target (mm)",
+      "Actual (mm)",
+      "Delta",
+      "Result",
+      "091-B",
+      "0001",
+      "38.100",
+      "38.096",
+      "-0.004",
+      "OK",
+      "091-B",
+      "0002",
+      "38.100",
+      "38.118",
+      "+0.018",
+      "Recheck",
+      "091-B",
+      "0003",
+      "38.100",
+      "38.100",
+      "0.000",
+      "OK",
+      "091-B",
+      "0004",
+      "38.100",
+      "Pending",
+      "091-C",
+      "0010",
+      "52.450",
+      "52.455",
+      "+0.005",
+      "OK",
+      "091-C",
+      "0011",
+      "52.450",
+      "52.382",
+      "-0.068",
+      "Reject",
+      "091-C",
+      "0012",
+      "52.450",
+      "52.450",
+      "0.000",
+      "OK",
+      "091-D",
+      "0100",
+      "81.005",
+      "81.017",
+      "+0.012",
+      "Recheck",
+      "091-D",
+      "0101",
+      "81.005",
+      "On hold"
+    ],
+    "Table": [
+      [
+        "Batch",
+        "Output",
+        "Target (mm)",
+        "Actual (mm)",
+        "Delta",
+        "Result"
+      ],
+      [
+        "091-B",
+        "0001",
+        "38.100",
+        "38.096",
+        "-0.004",
+        "OK"
+      ],
+      [
+        "091-B",
+        "0002",
+        "38.100",
+        "38.118",
+        "+0.018",
+        "Recheck"
+      ],
+      [
+        "091-B",
+        "0003",
+        "38.100",
+        "38.100",
+        "0.000",
+        "OK"
+      ],
+      [
+        "091-B",
+        "0004",
+        "38.100",
+        "",
+        "",
+        "Pending"
+      ],
+      [
+        "091-C",
+        "0010",
+        "52.450",
+        "52.455",
+        "+0.005",
+        "OK"
+      ],
+      [
+        "091-C",
+        "0011",
+        "52.450",
+        "52.382",
+        "-0.068",
+        "Reject"
+      ],
+      [
+        "091-C",
+        "0012",
+        "52.450",
+        "52.450",
+        "0.000",
+        "OK"
+      ],
+      [
+        "091-D",
+        "0100",
+        "81.005",
+        "81.017",
+        "+0.012",
+        "Recheck"
+      ],
+      [
+        "091-D",
+        "0101",
+        "81.005",
+        "",
+        "",
+        "On hold"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "FDD36259F58AB59383D94A3C96EFBE5C47188C124976A6F29B0EDB5D8B0F4AA1",
+    "ExpectedLines": [
+      "Archive entry",
+      "Original",
+      "Packed",
+      "Method",
+      "CRC32",
+      "drivers\\io_host.sys",
+      "845 KB",
+      "318 KB",
+      "Deflate",
+      "7AC04398",
+      "drivers\\libbridge.dll",
+      "953 KB",
+      "413 KB",
+      "Deflate",
+      "1D7085BF",
+      "drivers\\libbridge.dll.config",
+      "2 KB",
+      "1 KB",
+      "Deflate",
+      "AA0025EF",
+      "Locale\\ja-JP\\Strings.resx",
+      "15 KB",
+      "3 KB",
+      "Deflate",
+      "30824B1D",
+      "Locale\\sv-SE\\Strings.resx",
+      "14 KB",
+      "4 KB",
+      "Deflate",
+      "815FC127",
+      "Data\\index.db",
+      "1,311 KB",
+      "278 KB",
+      "Deflate",
+      "42B9D85E",
+      "Data\\index.db-shm",
+      "32 KB",
+      "7 KB",
+      "Deflate",
+      "37CAE81F",
+      "Assets\\Pump #2 (L).png",
+      "93 KB",
+      "93 KB",
+      "Store",
+      "5291A481",
+      "NOTES.md",
+      "1 KB",
+      "1 KB",
+      "Store",
+      "C84F0FA9",
+      "start.cmd",
+      "1 KB",
+      "1 KB",
+      "Store",
+      "05331F39"
+    ],
+    "Table": [
+      [
+        "Archive entry",
+        "Original",
+        "Packed",
+        "Method",
+        "CRC32"
+      ],
+      [
+        "drivers\\io_host.sys",
+        "845 KB",
+        "318 KB",
+        "Deflate",
+        "7AC04398"
+      ],
+      [
+        "drivers\\libbridge.dll",
+        "953 KB",
+        "413 KB",
+        "Deflate",
+        "1D7085BF"
+      ],
+      [
+        "drivers\\libbridge.dll.config",
+        "2 KB",
+        "1 KB",
+        "Deflate",
+        "AA0025EF"
+      ],
+      [
+        "Locale\\ja-JP\\Strings.resx",
+        "15 KB",
+        "3 KB",
+        "Deflate",
+        "30824B1D"
+      ],
+      [
+        "Locale\\sv-SE\\Strings.resx",
+        "14 KB",
+        "4 KB",
+        "Deflate",
+        "815FC127"
+      ],
+      [
+        "Data\\index.db",
+        "1,311 KB",
+        "278 KB",
+        "Deflate",
+        "42B9D85E"
+      ],
+      [
+        "Data\\index.db-shm",
+        "32 KB",
+        "7 KB",
+        "Deflate",
+        "37CAE81F"
+      ],
+      [
+        "Assets\\Pump #2 (L).png",
+        "93 KB",
+        "93 KB",
+        "Store",
+        "5291A481"
+      ],
+      [
+        "NOTES.md",
+        "1 KB",
+        "1 KB",
+        "Store",
+        "C84F0FA9"
+      ],
+      [
+        "start.cmd",
+        "1 KB",
+        "1 KB",
+        "Store",
+        "05331F39"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "65ECA6855985DB0E15784103250C4E6D341925252DC4863FD206F18F951801CD",
+    "ExpectedLines": [
+      "Order",
+      "Due date",
+      "Dock",
+      "Carrier",
+      "Pallets",
+      "SO-00218",
+      "01/03/2027",
+      "East door 3",
+      "Road Freight",
+      "12",
+      "SO-00221",
+      "01/03/2027",
+      "East door 1",
+      "North Local",
+      "3",
+      "SO-00222",
+      "01/03/2027",
+      "East door 1",
+      "North Local",
+      "3",
+      "SO-00242",
+      "Unassigned",
+      "0",
+      "SO-00251",
+      "01/04/2027",
+      "South ramp",
+      "3rd Party",
+      "18",
+      "SO-00251",
+      "01/04/2027",
+      "South ramp",
+      "3rd Party",
+      "18",
+      "SO-00258",
+      "01/05/2027",
+      "Gate 8",
+      "In-house",
+      "5",
+      "SO-00261",
+      "01/05/2027",
+      "Gate 8",
+      "In-house",
+      "2"
+    ],
+    "Table": [
+      [
+        "Order",
+        "Due date",
+        "Dock",
+        "Carrier",
+        "Pallets"
+      ],
+      [
+        "SO-00218",
+        "01/03/2027",
+        "East door 3",
+        "Road Freight",
+        "12"
+      ],
+      [
+        "SO-00221",
+        "01/03/2027",
+        "East door 1",
+        "North Local",
+        "3"
+      ],
+      [
+        "SO-00222",
+        "01/03/2027",
+        "East door 1",
+        "North Local",
+        "3"
+      ],
+      [
+        "SO-00242",
+        "",
+        "Unassigned",
+        "",
+        "0"
+      ],
+      [
+        "SO-00251",
+        "01/04/2027",
+        "South ramp",
+        "3rd Party",
+        "18"
+      ],
+      [
+        "SO-00251",
+        "01/04/2027",
+        "South ramp",
+        "3rd Party",
+        "18"
+      ],
+      [
+        "SO-00258",
+        "01/05/2027",
+        "Gate 8",
+        "In-house",
+        "5"
+      ],
+      [
+        "SO-00261",
+        "01/05/2027",
+        "Gate 8",
+        "In-house",
+        "2"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "22140D1485682B1E6FF784965D2D8C0C53F6D39DBB1D9A18499B37BEA3DD32CE",
+    "ExpectedLines": [
+      "Sensor",
+      "Reading",
+      "Range",
+      "Alarm",
+      "Checked",
+      "Description",
+      "PT-01",
+      "33.5 psi",
+      "0-50",
+      "07:11:13",
+      "Discharge",
+      "PT-02",
+      "6.8 psi",
+      "0-25",
+      "LO",
+      "07:11:14",
+      "Intake",
+      "TT-11",
+      "29.8 C",
+      "0-90",
+      "07:11:15",
+      "Tank return",
+      "TT-12",
+      "28.9 C",
+      "0-90",
+      "07:11:16",
+      "Tank inlet",
+      "FT-05",
+      "0-180",
+      "Timeout",
+      "07:10:18",
+      "Main line",
+      "FT-06",
+      "102 L/min",
+      "0-180",
+      "07:11:19",
+      "Line 2",
+      "HT-07",
+      "53 %",
+      "0-100",
+      "07:11:20",
+      "Office",
+      "HT-08",
+      "91 %",
+      "0-100",
+      "HI",
+      "07:11:21",
+      "Paint room"
+    ],
+    "Table": [
+      [
+        "Sensor",
+        "Reading",
+        "Range",
+        "Alarm",
+        "Checked",
+        "Description"
+      ],
+      [
+        "PT-01",
+        "33.5 psi",
+        "0-50",
+        "",
+        "07:11:13",
+        "Discharge"
+      ],
+      [
+        "PT-02",
+        "6.8 psi",
+        "0-25",
+        "LO",
+        "07:11:14",
+        "Intake"
+      ],
+      [
+        "TT-11",
+        "29.8 C",
+        "0-90",
+        "",
+        "07:11:15",
+        "Tank return"
+      ],
+      [
+        "TT-12",
+        "28.9 C",
+        "0-90",
+        "",
+        "07:11:16",
+        "Tank inlet"
+      ],
+      [
+        "FT-05",
+        "",
+        "0-180",
+        "Timeout",
+        "07:10:18",
+        "Main line"
+      ],
+      [
+        "FT-06",
+        "102 L/min",
+        "0-180",
+        "",
+        "07:11:19",
+        "Line 2"
+      ],
+      [
+        "HT-07",
+        "53 %",
+        "0-100",
+        "",
+        "07:11:20",
+        "Office"
+      ],
+      [
+        "HT-08",
+        "91 %",
+        "0-100",
+        "HI",
+        "07:11:21",
+        "Paint room"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "EA3D18236103AAE44FF1E1964776268509BA52C5BBE5D8109E91FDCAEC00ED91",
+    "ExpectedLines": [
+      "merge_parts.py",
+      "from pathlib import Path",
+      "def archive(root: Path, items):",
+      "    seen = set()",
+      "    for part_id, rev in items:",
+      "        key = f\"{part_id:07d}-{rev}\"",
+      "        if key in seen or rev == \"\":",
+      "            continue",
+      "        seen.add(key)",
+      "        yield root / (key + \".step\")",
+      "print(list(archive(Path(\"./in\"), [(86, \"B\")])))"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "06",
+    "SHA256": "542D267400C89AAB87805430C52CABC7772258772CE774456985101CEE35F9A5",
+    "ExpectedLines": [
+      "2027-01-03 05:53:02 [notice] sync v2.13.4 (x64)",
+      "2027-01-03 05:53:02 [debug] SRC=\"E:\\Daily Jobs\\raw\\temp_018.txt\"",
+      "2027-01-03 05:53:05 [debug] 00.8% complete | 14 / 1,750",
+      "2027-01-03 05:53:06 [warn] Bad row #87: invalid token <CA_9>",
+      "2027-01-03 05:53:06 [warn] Bad row #88: invalid token <CA_9>",
+      "2027-01-03 05:53:12 [info] 96.5% complete | 1,689 / 1,750",
+      "2027-01-03 05:53:13 [info] 1,748 accepted, 2 skipped",
+      "2027-01-03 05:53:14 [info] Checkpoint 0000107 persisted",
+      "2027-01-03 05:53:14 [info] Elapsed: 12.006 s",
+      "Process finished with exit code 1."
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "A13198DC9A4AE7548E520E5570203013C20137FFF9D93E3E2EF85C39B44DF80C",
+    "ExpectedLines": [
+      "Shift handoff",
+      "Inspection",
+      "4:55 PM",
+      "Lot #08B has 7 parts left at station 4.",
+      "Use the new label, not 008.",
+      "Receiving",
+      "5:02 PM",
+      "Did we receive crate 17-404A?",
+      "The paperwork shows 17-4048.",
+      "Inspection",
+      "5:04 PM",
+      "Confirmed. It was 17-404A.",
+      "I updated the notes in Qty_by_Lot.xlsx.",
+      "Write a message"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "F8C451B74A11E6B411976C1A39187421EF1A87DE988A3FD81A2406F9CBC9367F",
+    "ExpectedLines": [
+      "Restore prior versions",
+      "One or more files are newer than this backup.",
+      "Restore point from 11/24/2026 at 8:32 PM",
+      "Destination folder",
+      "D:\\Fabrication\\Cut Sheets\\Units 8-11\\Archive",
+      "Replace only missing items",
+      "Keep both copies when names conflict",
+      "Open destination folder when complete",
+      "Restore",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "230DDF9A8C14D61F776131E892A3B3D725F5CF5859A7D510FA1CCF7DA7AD4F42",
+    "ExpectedLines": [
+      "Review before publishing",
+      "Rule changes for release 4.8.1",
+      "1. Block a second request if the first one is still pending.",
+      "2. Keep the \"Approved\" column locked during import.",
+      "3. Permit quantities between 0.005 and 3,500.00.",
+      "4. Preserve the zeros in identifiers like 0011-A and 00B-1.",
+      "5. Export as UTF-8 with CRLF line endings.",
+      "6. Log failures to the job history before retrying.",
+      "Reviewed by Build Services",
+      "Page 2 of 4"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "62FFF0EBD79C8F1953EEEB212869A93EAF42424F78FE19A5874BF4F08059311C",
+    "ExpectedLines": [
+      "Pinned locations",
+      "Q4 budget (reviewed).xlsx",
+      "IO-Controller_Rev-B.02.dwg",
+      "Spare Parts - Warehouse 025.xls",
+      "[draft] Relief Valve 1-1_2.pdf",
+      "Build_00107.ndjson",
+      "QC.Limits.v3.4.9.zip",
+      "Line 4 temperature.csv",
+      "Backup_2026-12-31_23-59-59.7z",
+      "Pump Assy #815-A.sldasm"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "935462535AC068750D11D48859D317E7FB776B437E76584B450A626A9754ACDE",
+    "ExpectedLines": [
+      "Database migration",
+      "Task 3 of 7",
+      "57.8% complete",
+      "Migrating purchase history (read only)",
+      "Current record: PO-000827 / item 03",
+      "Throughput: 1,238 records/min",
+      "Skipped: 0",
+      "Estimated time left: 00:04:12",
+      "View details",
+      "Pause",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "CCB484DFE2EB846F3566660EE6B450C192DD6EBA6AD45445B319767984973CD1",
+    "ExpectedLines": [
+      "Failed to generate a shipping label",
+      "The printer could not be reached.",
+      "Error 0x00000709 (1801)",
+      "Printer: LABEL-ROOM-02",
+      "Queue: \\\\print.example.org\\LBL_B",
+      "Job number: 00004658",
+      "Last response at 03:47:18 UTC",
+      "Check the connection and retry the job.",
+      "Copy details",
+      "Retry",
+      "Close"
+    ],
+    "Table": []
+  }
+]

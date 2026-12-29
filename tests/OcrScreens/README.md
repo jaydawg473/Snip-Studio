@@ -32,9 +32,10 @@ Sets B–Q contain 182 synthetic Windows screenshots labeled independently befor
 
 * Q (12) adds status icons, mixed-duration media, a dark log, tabs, forms and a threaded conversation. First run on 121132a passed 0 of 12 complete screens.
 
-* R (12) adds synthetic desktop screens with mixed text, filenames, dark backgrounds, icons and sparse tables. Its labels and image hashes were frozen on 2026-12-29 before testing.
+* R (12) adds synthetic desktop screens with mixed text, filenames, dark backgrounds, icons and sparse tables. First run on c6a4d91 passed 4 of 12 complete screens.
+* S (12) is a separate synthetic holdout created after the first R run. Its 289 reference text entries and 214 table cells were frozen on 2026-12-29. Count the first result separately from subsequent regression runs.
 
-Run all seventeen sets separately with different output folders. Set `$set` to B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q or R. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
+Run all eighteen sets separately with different output folders. Set `$set` to B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R or S. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
 
 Use PowerShell 7 and the signed migration checks with the release OCR bundle. Choose a new output directory outside the installation.
 
@@ -46,7 +47,7 @@ New-Item -ItemType Directory -Path $output
 $report = Join-Path $output 'results/ocr-fixture-checks.json'
 $score = ./tests/OcrScreens/Compare-Screens.ps1 -Set $set -Report $report
 $score | Format-Table
-if ($score.Count -ne @{B=12;C=8;D=6;E=12;F=12;G=12;H=12;I=12;J=12;K=12;L=12;M=12;N=12;O=12;P=12;Q=12}[$set] -or ($score | Where-Object { !$_.Exact -or !$_.CopyAll -or !$_.Workflow })) {
+if ($score.Count -ne @{B=12;C=8;D=6;E=12;F=12;G=12;H=12;I=12;J=12;K=12;L=12;M=12;N=12;O=12;P=12;Q=12;R=12;S=12}[$set] -or ($score | Where-Object { !$_.Exact -or !$_.CopyAll -or !$_.Workflow })) {
     throw 'Screenshot acceptance incomplete'
 }
 ```

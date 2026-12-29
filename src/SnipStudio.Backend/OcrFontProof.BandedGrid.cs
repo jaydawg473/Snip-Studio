@@ -739,14 +739,14 @@ internal static partial class OcrFontProof
         foreach(var hint in new[]{TextRenderingHint.ClearTypeGridFit,TextRenderingHint.AntiAliasGridFit})
         {
             g.TextRenderingHint=hint;
-            if(MatchGridTypeface(group,samples,canvas,g,format,budget,token)) return true;
-            if(budget.Exhausted) break;
             // At fractional desktop scale both row heights and em sizes
-            // can fall between the usual increments. Probe the intervening
-            // eighths only after the standard grid search failed. Keep the
-            // same verification and shared search budget.
+            // can fall between the usual increments. Probe intervening
+            // eighths before spending the budget on fixed-baseline cells.
             if(scaledGrid && hint==TextRenderingHint.AntiAliasGridFit &&
                 MatchGridTypeface(group,samples,canvas,g,format,budget,token,interleaved:true)) return true;
+            if(budget.Exhausted) break;
+            if(MatchGridTypeface(group,samples,canvas,g,format,budget,token)) return true;
+            if(budget.Exhausted) break;
         }
         return false;
     }
@@ -863,7 +863,7 @@ internal static partial class OcrFontProof
                             // The slash and colon in a bare volume root can
                             // share a pixel column. Verify the entire short
                             // label when segmentation fails, rejecting ties.
-                            if(value==null && s.Row.Text.Length<=3 && s.W>=s.H && s.W<=s.H*2 &&
+                            if(value==null && !interleaved && s.Row.Text.Length<=3 && s.W>=s.H && s.W<=s.H*2 &&
                                 g.TextRenderingHint==TextRenderingHint.AntiAliasGridFit)
                             {
                                 for(char drive='A';drive<='Z';drive++)
@@ -876,6 +876,23 @@ internal static partial class OcrFontProof
                                 }
                             }
                             string hint=s.Row.Text;
+                            // A narrow decimal point in a grouped currency
+                            // value can merge into a digit's bearing. Never
+                            // assume a price scale. Try every digit boundary
+                            // and require a unique full-cell raster match.
+                            if(value==null && hint.Length is >=3 and <=24 &&
+                                "$£€¥".Contains(hint[0]) && hint[1..].All(c=>char.IsAsciiDigit(c) || c==','))
+                            {
+                                for(int at=2;at<hint.Length;at++)
+                                {
+                                    if(!char.IsAsciiDigit(hint[at-1]) || !char.IsAsciiDigit(hint[at])) continue;
+                                    if(--budget.Renders<=0) return false;
+                                    string candidate=hint.Insert(at,".");
+                                    if(!Matches(s,candidate,font,checkSeparator:true)) continue;
+                                    if(value!=null) { value=null;break; }
+                                    value=candidate;
+                                }
+                            }
                             // A sloping separator touching two capitals may
                             // have no clean glyph boundary. Compare the entire
                             // cell against both slash directions and a bar.

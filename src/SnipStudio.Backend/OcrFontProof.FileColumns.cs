@@ -351,7 +351,7 @@ internal static partial class OcrFontProof
     private static void ReviewListRows(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         var lines = result.Lines;
-        if (lines.Count < 18 || lines.Count(l => StorageSize.IsMatch(l.Text)) < 4 ||
+        if (source.Width > 4096 || lines.Count < 18 || lines.Count(l => StorageSize.IsMatch(l.Text)) < 4 ||
             lines.Any(l => l.Words.Count == 0 || l.Words.Any(w => w.Footprint != null))) return;
         float Middle(TextLineRegion l) => l.Bounds.Top + l.Bounds.Height/2;
         var rows = new List<List<TextLineRegion>>();
@@ -467,7 +467,6 @@ internal static partial class OcrFontProof
         if (paths.Length == 0)
         {
             ReviewFileExtensions(result,source,token);
-            ReviewListRows(result,source,token);
             return;
         }
         int start = (int)paths.Select(l => l.Bounds.Left).Order().ElementAt(paths.Length / 2);

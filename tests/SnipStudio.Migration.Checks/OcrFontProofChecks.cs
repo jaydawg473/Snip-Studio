@@ -8,6 +8,7 @@ internal static partial class Program
     {
         CheckFontProofMissingCell();
         CheckRepeatedGridInitial();
+        CheckScaledDialogIcon();
         foreach (var (face, hint, dark) in new[]
         {
             ("Arial", TextRenderingHint.AntiAliasGridFit, false),
@@ -71,6 +72,33 @@ internal static partial class Program
                     $"{face} editable rows and selection agree, including repeated reads and protected text");
             }
         }
+    }
+
+    private static void CheckScaledDialogIcon()
+    {
+        using var bitmap = new Bitmap(440, 510);
+        Rectangle symbol = new(35, 360, 34, 34);
+        Rectangle label = new(92, 367, 124, 19);
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(Color.White);
+            graphics.DrawIcon(SystemIcons.Information, symbol);
+        }
+        TextRecognitionResult Read()
+        {
+            var result = new TextRecognitionResult { Available = true, Text = "O\r\nDetails" };
+            result.Lines.Add(InterruptedLine("O", symbol, ("O", symbol)));
+            result.Lines.Add(InterruptedLine("Details", label, ("Details", label)));
+            OcrFontProof.FinishWindow(result, bitmap, CancellationToken.None);
+            return result;
+        }
+        var confirmed = Read();
+        Check(confirmed.Lines.Count == 1 && confirmed.Text == "Details" && confirmed.ProtectedGraphics.Contains(symbol),
+            "A standalone scaled information icon stays protected and out of copied text");
+        bitmap.SetPixel(symbol.Left + 10, symbol.Top + 10, Color.Magenta);
+        var different = Read();
+        Check(different.Lines.Count == 2 && different.Lines[0].Text == "O" && !different.ProtectedGraphics.Contains(symbol),
+            "A square mark differing by one pixel is not suppressed as an exact system icon");
     }
 
     private static void CheckRepeatedGridInitial()

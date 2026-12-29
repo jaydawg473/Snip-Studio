@@ -230,7 +230,11 @@ internal static partial class OcrFontProof
             using var format = StringFormat.GenericTypographic;
             format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
             RecoverInternalGaps(result, source, strips, format, token);
-            if (Identify(strips, format, token) is not { } face) return;
+            if (Identify(strips, format, token) is not { } face)
+            {
+                ReviewListRows(result, source, token);
+                return;
+            }
             AddMissingSizes(result, source, strips, face.Size, token);
             var alphabets = new Dictionary<(byte, byte, FontStyle), Atlas>();
             var changes = new List<(Strip strip, string value, List<TextWordRegion> words)>();
@@ -255,6 +259,9 @@ internal static partial class OcrFontProof
             }
             if (changes.Count != 0)
                 result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+            // A recovered size suffix may establish the numeric column
+            // that was still missing units in the native OCR result.
+            ReviewListRows(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or ExternalException)
         {

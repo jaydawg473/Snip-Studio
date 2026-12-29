@@ -857,17 +857,25 @@ internal static partial class OcrFontProof
         var source = TextRecognition.ReadPixels(image,area);
         if (source[3] != 255) return false;
         var paper = Color.FromArgb(source[2],source[1],source[0]);
-        using var sample = new Bitmap(area.Width,area.Height);
-        using var g = Graphics.FromImage(sample);
-        foreach (var icon in new[] { SystemIcons.Error, SystemIcons.Warning, SystemIcons.Information,
-            SystemIcons.Question, SystemIcons.Application, SystemIcons.Shield })
+        // GDI+ rounds scaled icon samples differently at larger target Y
+        // coordinates. Keep the compact check for cropped images and also
+        // test the original vertical position, without relaxing RGB equality.
+        bool MatchAt(int top)
         {
-            g.Clear(paper);
-            g.DrawIcon(icon,new Rectangle(1,1,box.Width,box.Height));
-            g.Flush();
-            if (source.AsSpan().SequenceEqual(TextRecognition.ReadPixels(sample))) return true;
+            using var sample = new Bitmap(area.Width, top + box.Height + 1);
+            using var g = Graphics.FromImage(sample);
+            var clip = new Rectangle(0, top - 1, area.Width, area.Height);
+            foreach (var icon in new[] { SystemIcons.Error, SystemIcons.Warning, SystemIcons.Information,
+                SystemIcons.Question, SystemIcons.Application, SystemIcons.Shield })
+            {
+                g.Clear(paper);
+                g.DrawIcon(icon,new Rectangle(1,top,box.Width,box.Height));
+                g.Flush();
+                if (source.AsSpan().SequenceEqual(TextRecognition.ReadPixels(sample, clip))) return true;
+            }
+            return false;
         }
-        return false;
+        return MatchAt(1) || box.Top is > 1 and <= 2048 && MatchAt(box.Top);
     }
 
     // Keep a warning icon separate from its heading only when the mark
