@@ -88,9 +88,11 @@ internal static partial class OcrFontProof
             RecoverAlignedClocks(result,source,token);
             RecoverFieldLabels(result, source, token);
             RecoverPathList(result, source, token);
+            RecoverNativePaths(result, source, token);
             ProtectStatusIndicators(result, source, token);
             ProtectStatusPills(result, source, token);
             ProtectFormChoices(result, source, token);
+            JoinMailHeader(result, source, token);
             OrderAttachmentHeader(result);
             SeparateCaptionIcon(result, source, token);
             RecoverTaggedLabels(result, source, token);
@@ -105,6 +107,7 @@ internal static partial class OcrFontProof
             RecoverWordSpacing(result, source, token);
             SeparateRepeatedRowIcons(result, source, token);
             RecoverCounts(result, source, token);
+            OrderNativeControls(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
         {
@@ -642,7 +645,9 @@ internal static partial class OcrFontProof
         bool ambiguous = false;
         var chars = new char[128];
         Search(0, 0, 0, 0);
-        return ambiguous || steps > 1200 || proofs > 80 ? null : found;
+        // A search stopped by the shared budget may still have an equally
+        // good alternative. Only a completed search can prove uniqueness.
+        return budget.Exhausted || ambiguous || steps > 1200 || proofs > 80 ? null : found;
 
         void Search(int count, int vertical, float next, int end)
         {

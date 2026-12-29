@@ -26,31 +26,56 @@ internal static partial class OcrFontProof
     {
         int width=image.Width,height=image.Height;
         if (width<220 || height<100 || result.Lines.Count<4) return false;
-        // A distinct title bar ends at the same right rail as the editor.
-        // Never remove a content column to get a matching text viewport.
+        // A native editor may fill the crop with no title or scrollbar.
+        // In that case require an uninterrupted paper border and code
+        // punctuation on multiple rows before trying the shared grid.
         int title=image.GetPixel(0,0).ToArgb(),right=width;
         while (right>width-48 && image.GetPixel(right-1,0).ToArgb()!=title) right--;
-        if (width-right is <8 or >=48 || result.Lines.Any(l=>l.Bounds.Right>right)) return false;
-        int top=1;
-        while (top<Math.Min(120,height/3) && image.GetPixel(0,top).ToArgb()==title) top++;
-        if (top<16 || top>=Math.Min(120,height/3)) return false;
-        var headers=result.Lines.Where(l=>l.Bounds.Bottom<=top).OrderBy(l=>l.Bounds.Left).ToArray();
-        if (headers.Length is <1 or >4 || result.Lines.Any(l=>l.Bounds.Top<top && l.Bounds.Bottom>top) ||
-            headers.Any(l=>string.IsNullOrWhiteSpace(l.Text) || l.Words.Any(w=>w.Bounds.Bottom>top))) return false;
+        bool borderless=right==width;
+        int top=0;
+        TextLineRegion[] headers=[];
+        if (borderless)
+        {
+            if (result.ProtectedGraphics.Count!=0 || result.Lines.Any(l=>!l.ExcludedGraphicBounds.IsEmpty ||
+                    !l.RecognitionClipBounds.IsEmpty) || result.Lines.Count(HasCodePunctuation)<2 ||
+                image.GetPixel(0,height-1).ToArgb()!=title || image.GetPixel(width-1,height-1).ToArgb()!=title)
+                return false;
+        }
+        else
+        {
+            // A distinct title bar ends at the same right rail as the editor.
+            // Never remove a content column to get a matching text viewport.
+            if (width-right is <8 or >=48 || result.Lines.Any(l=>l.Bounds.Right>right)) return false;
+            top=1;
+            while (top<Math.Min(120,height/3) && image.GetPixel(0,top).ToArgb()==title) top++;
+            if (top<16 || top>=Math.Min(120,height/3)) return false;
+            headers=result.Lines.Where(l=>l.Bounds.Bottom<=top).OrderBy(l=>l.Bounds.Left).ToArray();
+            if (headers.Length is <1 or >4 || result.Lines.Any(l=>l.Bounds.Top<top && l.Bounds.Bottom>top) ||
+                headers.Any(l=>string.IsNullOrWhiteSpace(l.Text) || l.Words.Any(w=>w.Bounds.Bottom>top))) return false;
+        }
         var p=TextRecognition.ReadPixels(image);
+        // The native glyph masks assume an opaque capture. Check the
+        // whole viewport, including paper, title and scrollbar, before
+        // discarding alpha or treating an RGB match as blank space.
+        for (int y=0;y<height;y++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (int i=4*y*width+3;i<4*(y+1)*width;i+=4)
+                if (p[i]!=255) return false;
+        }
         int Rgb(int x,int y)
         {
             int i=4*(width*y+x);
             return p[i]|p[i+1]<<8|p[i+2]<<16;
         }
-        int paper=Rgb(0,top),rail=Rgb(width-1,0),edge=Rgb(right,0);
+        int paper=Rgb(0,top),rail=Rgb(width-1,0),edge=borderless ? 0 : Rgb(right,0);
         var masks=new byte[width*height];
         var bands=new List<Rectangle>();
         int start=-1,last=-1,left=right,end=0;
         for (int y=0;y<height;y++)
         {
             token.ThrowIfCancellationRequested();
-            if (Rgb(right,y)!=edge || Rgb(width-1,y)!=rail || Rgb(right+1,y)!=rail) return false;
+            if (!borderless && (Rgb(right,y)!=edge || Rgb(width-1,y)!=rail || Rgb(right+1,y)!=rail)) return false;
             if (y<top)
             {
                 for (int x=0;x<right;x++)
@@ -62,6 +87,7 @@ internal static partial class OcrFontProof
             for (int x=1;x<right-1;x++)
             {
                 if (Rgb(x,y)==paper) continue;
+                if (borderless && (y==0 || y==height-1)) return false;
                 int index=y*width+x;
                 masks[index]=EditorCoverage(p,index*4,paper);
                 if (masks[index]==0) return false;
@@ -188,6 +214,7 @@ internal static partial class OcrFontProof
                     lines.Add(line);
                 }
                 if (lines.Count!=bands.Count || lines.Count(l=>l.Text[0]!=' ')<2 ||
+                    borderless && lines.Count(HasCodePunctuation)<2 ||
                     lines.Count(l=>l.Text.IndexOfAny([';', '(', '{', '=', ':', '[', '$', '"', '_'])>=0)<2 ||
                     !CoversOriginal(native,lines)) continue;
                 token.ThrowIfCancellationRequested();
@@ -200,5 +227,8 @@ internal static partial class OcrFontProof
             }
         }
         return false;
+
+        static bool HasCodePunctuation(TextLineRegion line) =>
+            line.Text.IndexOfAny([';', '(', ')', '{', '}', '[', ']', '='])>=0;
     }
 }

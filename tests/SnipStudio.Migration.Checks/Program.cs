@@ -192,6 +192,12 @@ internal static partial class Program
         CheckOcrVerticalReadingOrder();
         CheckOcrProgressReadingOrder();
         CheckNativeAlternates();
+        CheckNativeCode();
+        CheckNativeOrder();
+        CheckNativeCells();
+        CheckNativeFiles();
+        CheckNativePaths();
+        CheckMailHeader();
         CheckTaggedLabels();
         CheckOcrFieldLabels();
         CheckOcrInlineIntervals();

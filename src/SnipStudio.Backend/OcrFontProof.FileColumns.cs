@@ -297,6 +297,7 @@ internal static partial class OcrFontProof
         var files = names.Where(l => Regex.IsMatch(l.Text, @"\.[A-Za-z0-9]{1,10}\z")).ToArray();
         if (files.Length < 3) return;
         ProtectFileIcons(result, source, files, token);
+        ReviewNativeFiles(result, source, files, sizes, token);
         RecoverMediaColumns(result,source,sizes,files,token);
         RecoverFileDetails(result, source, sizes, files, token);
         if (alternate.Length is 0 or > 65536) return;

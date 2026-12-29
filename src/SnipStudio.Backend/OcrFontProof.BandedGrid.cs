@@ -36,6 +36,7 @@ internal static partial class OcrFontProof
             result.IsCodeLayout || Math.Abs(result.TextAngle ?? 0)>1 ||
             result.Lines.Any(l=>l.Words.Any(w=>w.Footprint!=null))) return false;
         var pixels=TextRecognition.ReadPixels(source);
+        if (!requireUnique && TryReadNativeCells(result, source, pixels, token)) return true;
         if(TryReadAlignedRows(result,source,pixels,token)) return true;
         if(TryReadRuledGrid(result,source,pixels,token,requireUnique)) return true;
         byte Shade(int x,int y) => pixels[(y*width+x)*4+1];

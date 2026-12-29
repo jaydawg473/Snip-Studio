@@ -24,6 +24,7 @@ internal static partial class Program
         Verify("Addin.Al.dll", "Addin.Al.dll", "Addin.Al.dll");
         Verify(upper, upper, upper);
         Verify("Tool.U1.exe", lower, lower);
+        CheckBinarySharedEdges();
 
         // The fractional advance preceding the ambiguous letter can move the
         // extension by one pixel, so independently compare both complete draws.
@@ -193,6 +194,63 @@ internal static partial class Program
             }
             if (dark) ink.Offset(.5f, .5f);
             return page;
+        }
+    }
+
+    private static void CheckBinarySharedEdges()
+    {
+        // Deterministic paired masks, independent of the GDI+ state that
+        // produced a 0x94/0xA3 transition on the leading A of Addin.Al.dll.
+        const int width = 60, height = 15, paper = -1;
+        int pen = Color.Black.ToArgb();
+        int edge = Color.FromArgb(0x94, 0x94, 0x94).ToArgb();
+        int shifted = Color.FromArgb(0xa3, 0xa3, 0xa3).ToArgb();
+        var lower = Enumerable.Repeat(paper, width * height).ToArray();
+        for (int y = 1; y < height - 1; y++)
+        {
+            foreach (int left in new[] { 2, 12, 22, 40, 50 })
+                Array.Fill(lower, pen, y * width + left, 4);
+            lower[y * width + 6] = lower[y * width + 16] = lower[y * width + 26] = edge;
+            lower[y * width + 31] = lower[y * width + 32] = pen;
+        }
+        var upper = (int[])lower.Clone();
+        foreach (int y in new[] { 1, 2, 12, 13 }) Array.Fill(upper, pen, y * width + 28, 8);
+        var captured = (int[])lower.Clone();
+        foreach (int y in new[] { 6, 7 }) captured[y * width + 6] = captured[y * width + 16] = shifted;
+
+        Check(OcrBinaryGlyphs.CompareSharedEdges(captured, upper, lower, width, paper, pen) == (false, true) &&
+            OcrBinaryGlyphs.CompareSharedEdges(captured, lower, upper, width, paper, pen) == (true, false),
+            "Four adjacent grayscale edge changes outside the disputed stem leave its unique reading intact in both directions");
+        Check(OcrBinaryGlyphs.CompareSharedEdges(captured, lower, lower, width, paper, pen) == (false, false),
+            "An identical pair cannot promote a spelling by antialias evidence");
+        var weak = (int[])lower.Clone();
+        weak[width + 28] = pen;
+        Check(OcrBinaryGlyphs.CompareSharedEdges(captured, weak, lower, width, paper, pen) == (false, false),
+            "One decisive pixel is inadequate evidence for changing an identifier");
+        var displaced = (int[])upper.Clone();
+        displaced[width + 50] = paper;
+        Check(OcrBinaryGlyphs.CompareSharedEdges(captured, displaced, lower, width, paper, pen) == (false, false),
+            "A shifted suffix cannot supply additional evidence for a different stem");
+
+        Reject(6, 6, shifted ^ 0x10000, "a one-channel discrepancy on an otherwise valid edge");
+        Reject(6, 6, paper, "missing ink on a shared antialias edge");
+        Reject(6, 6, Color.FromArgb(127, 127, 127).ToArgb(), "an excessive grayscale change");
+        Reject(6, 8, shifted, "a fifth changed edge pixel");
+        Reject(8, 8, shifted, "a speck on unchanged paper");
+        Reject(28, 1, edge, "damage to a pixel that distinguishes the two readings");
+        Reject(28, 1, pen, "a mix of original and alternative strokes");
+        var guarded = (int[])captured.Clone();
+        guarded[6 * width + 6] = edge;
+        guarded[6 * width + 26] = shifted;
+        Check(OcrBinaryGlyphs.CompareSharedEdges(guarded, upper, lower, width, paper, pen) == (false, false),
+            "The two-column safety margin stays exact even on a shared stroke");
+
+        void Reject(int x, int y, int value, string reason)
+        {
+            var damaged = (int[])captured.Clone();
+            damaged[y * width + x] = value;
+            Check(OcrBinaryGlyphs.CompareSharedEdges(damaged, upper, lower, width, paper, pen) == (false, false),
+                $"Binary filename comparison rejects {reason}");
         }
     }
 }

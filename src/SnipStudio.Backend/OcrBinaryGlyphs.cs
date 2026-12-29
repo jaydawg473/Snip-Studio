@@ -139,6 +139,8 @@ internal static class OcrBinaryGlyphs
         using var brush = new SolidBrush(Color.FromArgb(pen));
         using var format = OcrFontProof.CreateProofFormat();
         bool first = false, second = false;
+        bool edgeOriginal = false, edgeAlternate = false;
+        int[]? observed = null;
         foreach (string family in new[] { "Segoe UI", "Tahoma", "Arial", "Calibri", "Consolas" })
         for (int size = Math.Max(9, ink.Height - 1); size <= Math.Min(32, ink.Height * 2); size++)
         {
@@ -149,26 +151,110 @@ internal static class OcrBinaryGlyphs
                 draw.TextRenderingHint = mode;
                 if (Math.Abs(draw.MeasureString(original, font, 2048, format).Width - ink.Width) > 12 &&
                     Math.Abs(draw.MeasureString(alternate, font, 2048, format).Width - ink.Width) > 12) continue;
-                first |= Matches(original, font);
-                second |= Matches(alternate, font);
+                var a = Render(original, font);
+                var b = Render(alternate, font);
+                first |= a.Exact;
+                second |= b.Exact;
                 if (first && second) return (true, true);
+                if (first || second || mode != TextRenderingHint.AntiAliasGridFit ||
+                    a.Area.Size != ink.Size || a.Area != b.Area || !Gray(paper) || !Gray(pen) ||
+                    Math.Abs(draw.MeasureString(original, font, 2048, format).Width -
+                        draw.MeasureString(alternate, font, 2048, format).Width) > .01f) continue;
+                observed ??= CopyInk(pixels, crop.Width, ink);
+                var edge = CompareSharedEdges(observed, CopyInk(a.Pixels, model.Width, a.Area),
+                    CopyInk(b.Pixels, model.Width, b.Area), ink.Width, paper, pen);
+                edgeOriginal |= edge.Original;
+                edgeAlternate |= edge.Alternate;
             }
         }
-        return (first, second);
+        // Only exact full-color matches participate in contextual tie handling.
+        // Conflicting edge evidence retains the provider's reading.
+        return (first, second || !first && edgeAlternate && !edgeOriginal);
 
-        bool Matches(string text, Font font)
+        (bool Exact, byte[] Pixels, Rectangle Area) Render(string text, Font font)
         {
             draw.Clear(Color.FromArgb(paper));
             draw.DrawString(text, font, brush, 6, 4, format);
             draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             byte[] rendered = TextRecognition.ReadPixels(model);
             var area = Ink(rendered, model.Width, paper, out _);
-            if (area.Size != ink.Size) return false;
+            if (area.Size != ink.Size) return (false, rendered, area);
             for (int y = 0; y < ink.Height; y++)
                 if (!pixels.AsSpan(4 * ((ink.Top + y) * crop.Width + ink.Left), ink.Width * 4).SequenceEqual(
-                    rendered.AsSpan(4 * ((area.Top + y) * model.Width + area.Left), ink.Width * 4))) return false;
-            return true;
+                    rendered.AsSpan(4 * ((area.Top + y) * model.Width + area.Left), ink.Width * 4)))
+                    return (false, rendered, area);
+            return (true, rendered, area);
         }
+    }
+
+    private static int[] CopyInk(byte[] pixels, int width, Rectangle area)
+    {
+        var source = MemoryMarshal.Cast<byte, int>(pixels.AsSpan());
+        var copy = new int[area.Width * area.Height];
+        for (int y = 0; y < area.Height; y++)
+            source.Slice((area.Top + y) * width + area.Left, area.Width).CopyTo(copy.AsSpan(y * area.Width));
+        return copy;
+    }
+
+    private static bool Gray(int argb) => argb >> 24 == -1 && (argb & 0xffffff) == (argb & 255) * 0x010101;
+
+    // The same GDI+ diagonal can move one antialiasing level between draws.
+    // Only allow that on shared, already-inked edges. The entire differing
+    // letter and two columns on either side must match the winner exactly.
+    internal static (bool Original, bool Alternate) CompareSharedEdges(ReadOnlySpan<int> source,
+        ReadOnlySpan<int> a, ReadOnlySpan<int> b, int width, int paper, int pen)
+    {
+        if (width <= 0 || source.Length % width != 0 || source.Length != a.Length || a.Length != b.Length ||
+            !Gray(paper) || !Gray(pen) || Math.Abs((paper & 255) - (pen & 255)) < 160) return default;
+        int height = source.Length / width;
+        int left = width, right = -1, votes = 0, rows = 0, lastRow = -1, support = 0, count = 0;
+        bool original = true, alternate = true;
+        Span<int> edges = stackalloc int[4];
+        for (int i = 0; i < source.Length; i++)
+        {
+            int pixel = source[i], first = a[i], second = b[i];
+            if (!Gray(pixel) || !Gray(first) || !Gray(second)) return default;
+            if (first != second)
+            {
+                original &= pixel == first;
+                alternate &= pixel == second;
+                if (!original && !alternate) return default;
+                left = Math.Min(left, i % width);
+                right = Math.Max(right, i % width);
+                if (Math.Abs((first & 255) - (second & 255)) < 80) continue;
+                votes++;
+                if (lastRow != i / width) { lastRow = i / width; rows++; }
+                continue;
+            }
+            if (pixel == first)
+            {
+                if (pixel != paper) support++;
+                continue;
+            }
+            if (count == edges.Length || pixel == paper || first == paper || pixel == pen || first == pen ||
+                Math.Abs((pixel & 255) - (first & 255)) is < 8 or > 20) return default;
+            edges[count++] = i;
+        }
+        if (count < 2 || support < count * 60 || votes < 8 || rows < 3 ||
+            right - left + 1 > height || left < 2 || right >= width - 2) return default;
+        foreach (int i in edges[..count])
+        {
+            int x = i % width, y = i / width;
+            if (x >= left - 2 && x <= right + 2) return default;
+            // Both levels must lie on the same stroke transition. Reject
+            // isolated speckles or modified flat fills, including the paper.
+            bool darker = false, lighter = false;
+            for (int v = Math.Max(0, y - 1); v <= Math.Min(y + 1, height - 1); v++)
+            for (int u = Math.Max(0, x - 1); u <= Math.Min(x + 1, width - 1); u++)
+            {
+                int j = v * width + u;
+                if (source[j] != a[j] || a[j] != b[j]) continue;
+                darker |= source[j] < Math.Min(source[i], a[i]);
+                lighter |= source[j] > Math.Max(source[i], a[i]);
+            }
+            if (!darker || !lighter) return default;
+        }
+        return (original, alternate);
     }
 
     // A uniform opaque border is required on every side of each candidate.
