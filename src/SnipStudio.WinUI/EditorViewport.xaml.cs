@@ -214,6 +214,10 @@ public sealed partial class EditorViewport : UserControl
     {
         if (textDraft is null || initialTextDraft is null) return null;
         string plain = ReadInlineText();
+        // Disabling RichEdit during a row switch can reserialize its RTF. A draft
+        // still showing the original pixels has no edit to commit on focus loss.
+        if (showOriginalSourceText && textDraft == initialTextDraft && plain == initialNativeText &&
+            !TextCanUndo) return initialTextDraft;
         InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out string rtf);
         if (MatchesInitialText(plain, rtf)) return initialTextDraft with
         {

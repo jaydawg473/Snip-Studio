@@ -73,7 +73,8 @@ public sealed partial class EditorViewport
         // The native editor retains focus, IME, undo and keyboard selection.
         // Its reconstructed glyphs and border stay hidden until the draft changes.
         TextEditorFrame.Opacity = value ? 0 : 1;
-        TextEditorFrame.IsHitTestVisible = !value || sourceCarets.Length == 0;
+        // Intercept pointer input above the editor without removing its keyboard focus.
+        SourcePointerLayer.Visibility = value && sourceCarets.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (changed) PositionTextWidthGrip();
         UpdateSourceTextVisual();
     }
