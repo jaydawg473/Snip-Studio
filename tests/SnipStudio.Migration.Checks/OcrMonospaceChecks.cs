@@ -9,6 +9,7 @@ internal static partial class Program
 {
     private static void CheckOcrMonospace()
     {
+        CheckScaledEditorRows();
         using (var tile = new Bitmap(16, 16, PixelFormat.Format32bppArgb))
         {
             var key = EditorSession.StyleSampleKey(tile, "Line", Color.White, Color.Black);
@@ -160,6 +161,85 @@ internal static partial class Program
             }
             Check(OcrMonospace.TryRead(native, bitmap, default) == null,
                 "Code-looking OCR metadata cannot turn graphical shapes into code");
+        }
+    }
+
+    private static void CheckScaledEditorRows()
+    {
+        using var format = StringFormat.GenericTypographic;
+        format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        using var title = new Font("Segoe UI", 14, GraphicsUnit.Pixel);
+        foreach (bool terminal in new[] { false, true })
+        {
+            string[] rows = terminal
+                ? ["16:07:12.430 [RUN] Starting session", "16:07:12.537 [RUN] Load 91 / 124",
+                   "16:07:13.441 [RUN] Job ID: D-008", "16:07:14.337 [RUN] Done (12.5%)"]
+                : ["    notify(\"12A\");", "export function logItem(qty: number) {", "    if (qty >= 12) {",
+                   "        send(\"XY-03\", qty);", "    }", "    return qty + 1;", "}"];
+            string heading = terminal ? "Output" : "items.ts";
+            const int top = 42;
+            float left = terminal ? 16 : 18.75f;
+            float step = terminal ? 26 : 31.75f;
+            using var image = new Bitmap(560, (int)(top + step * rows.Length + 12), PixelFormat.Format32bppArgb);
+            using var face = terminal ? new Font("Cascadia Mono", 14, GraphicsUnit.Pixel) :
+                new Font("Consolas", 18.75f, GraphicsUnit.Pixel);
+            Color paper = Color.FromArgb(25, 29, 36);
+            using (var g = Graphics.FromImage(image))
+            {
+                g.Clear(paper);
+                g.FillRectangle(Brushes.DimGray, 0, 0, image.Width, 34);
+                g.TextRenderingHint = terminal ? TextRenderingHint.ClearTypeGridFit : TextRenderingHint.AntiAlias;
+                g.DrawString(heading, title, Brushes.WhiteSmoke, 12, 6, format);
+                for (int i = 0; i < rows.Length; i++)
+                    g.DrawString(rows[i], face, Brushes.WhiteSmoke, left, top + i * step, format);
+            }
+            var bands = new List<Rectangle>();
+            for (int i = 0; i < rows.Length; i++)
+            {
+                int y0 = (int)(top + i * step), x0 = image.Width, right = 0, first = image.Height, last = 0;
+                for (int y = y0; y < y0 + (int)step; y++)
+                for (int x = 0; x < image.Width; x++)
+                {
+                    if (image.GetPixel(x, y).G == paper.G) continue;
+                    x0 = Math.Min(x0, x);
+                    right = Math.Max(right, x + 1);
+                    first = Math.Min(first, y);
+                    last = Math.Max(last, y + 1);
+                }
+                bands.Add(Rectangle.FromLTRB(x0, first, right, last));
+            }
+            Recognition Native(int markedWidth)
+            {
+                var native = new Recognition { Available = true, Language = "en-US" };
+                native.Lines.Add(new LineRegion { Text = heading, Bounds = new Rectangle(11, 6, 94, 22) });
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    if (!terminal && rows[i].Trim() == "}") continue;
+                    var guess = rows[i].TrimStart().Replace(">=", ">").Replace("\"", "").Replace("16:", "16.");
+                    var line = new LineRegion { Text = guess, Bounds = bands[i] };
+                    if (terminal && i == 1)
+                    {
+                        line.ExcludedGraphicBounds = new Rectangle(16, bands[i].Top, markedWidth, 10);
+                        native.ProtectedGraphics.Add(line.ExcludedGraphicBounds);
+                    }
+                    native.Lines.Add(line);
+                }
+                native.Text = native.RawText = string.Join(Environment.NewLine, native.Lines.Select(l => l.Text));
+                return native;
+            }
+            var read = Native(16);
+            var raw = read.RawText;
+            Check(SnipStudio.OcrFontProof.TryReadMonoRows(read, image, default) &&
+                read.Lines.Skip(1).Select(l => l.Text).SequenceEqual(rows) &&
+                read.Lines[0].Text == heading && read.RawText == raw && read.ProtectedGraphics.Count == 0 &&
+                read.Lines.Skip(1).Select((l, i) => l.Bounds == bands[i] && l.Words.Count > 0).All(ok => ok),
+                terminal ? "Recover independently recognized timestamp digits mistaken for graphics" :
+                    "Recover changing baseline phases, indentation, operators and missing braces at fractional scale");
+            if (!terminal) continue;
+            var conflict = Native(28);
+            Check(!SnipStudio.OcrFontProof.TryReadMonoRows(conflict, image, default) &&
+                conflict.Text == raw && conflict.ProtectedGraphics.Count == 1,
+                "A wider graphic is not reclaimed on the strength of adjacent repeated digits");
         }
     }
 }

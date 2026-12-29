@@ -27,11 +27,12 @@ internal static partial class Program
         if (args.Length == 2 && args[0] == "--scroll-overlay-replay") return CheckOverlayReplay(args[1]);
         if (args.Length == 2 && args[0] == "--chat-card-replay") return CheckChatCardReplay(args[1]);
         if (args.Length == 2 && args[0] == "--long-list-replay") return CheckLongListReplay(args[1]);
+        if (args is ["--scroll-speed"]) return CheckScrollSpeed();
         if (args is ["--scroll-motion-check"])
         {
             int failures = 0;
             foreach (Func<Task> check in new Func<Task>[] { CheckSparseChatJoinAsync, CheckChatFadeAsync,
-                CheckChatMotionAsync, CheckFloatingFooterAsync })
+                CheckChatMotionAsync, CheckFloatingFooterAsync, CheckScrollReliabilityAsync })
             {
                 try
                 {
@@ -63,6 +64,26 @@ internal static partial class Program
         if (args.Length == 3 && args[0] == "--replace-baseline" && args[1] == "--output") return RunReplaceBaseline(args[2]);
         if (args.Length == 3 && args[0] == "--settings-recovery" && args[1] == "--output") return RunSettingsRecoveryChecks(args[2]);
         if (args.Length == 4 && args[0] == "--translation-smoke" && args[2] == "--output") return RunTranslationSmoke(args[1], args[3]);
+        if (args.Length == 3 && args[0] == "--recording-media" && args[1] == "--output") return RunRecordingMediaChecks(args[2]);
+        if (args is ["--explorer-line-edit", "--output", var folder])
+        {
+            string path = Path.GetFullPath(folder);
+            if (Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any()) return 2;
+            Directory.CreateDirectory(path);
+            using StaContext sta = new();
+            SynchronizationContext.SetSynchronizationContext(sta);
+            try
+            {
+                sta.Run(CheckExplorerLineEditAsync(path));
+                Console.WriteLine($"Explorer filename edit passed {assertions} assertions.");
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+                return 1;
+            }
+        }
         if (args.Length == 4 && args[0] == "--video-smoke" && args[2] == "--output") return RunVideoSmoke(args[1], args[3]);
         if (args.Length == 4 && args[0] == "--ocr-fixtures" && args[2] == "--output") return RunOcrFixtures(args[1], args[3]);
         if ((args.Length == 4 || (args.Length == 6 && args[4] == "--replay")) &&
@@ -164,6 +185,8 @@ internal static partial class Program
         completedGroups.Add("Line and arrow endpoints plus styling commit as one undoable edit");
         CheckOcrDtoOwnership();
         CheckOcrVerticalReadingOrder();
+        CheckOcrProgressReadingOrder();
+        CheckNativeAlternates();
         CheckOcrFieldLayout();
         CheckOcrChatGraphics();
         completedGroups.Add("Public OCR line and word ownership and exact strings");
@@ -262,6 +285,7 @@ internal static partial class Program
         await CheckMultipleViewTailAsync();
         await CheckBackgroundReferenceAsync();
         await CheckSparseChatJoinAsync();
+        await CheckScrollReliabilityAsync();
         await CheckFullPaneCaptureAsync();
         await CheckFloatingFooterAsync();
         await CheckChatMotionAsync();
@@ -278,6 +302,8 @@ internal static partial class Program
         await CheckCaptureFailureRecoveryAsync();
         CheckRecordingAdjustmentRepaint();
         completedGroups.Add("Recording area moves and resizes repaint the same desktop pixels as a clean render");
+        await CheckRecordingReliabilityAsync(output);
+        completedGroups.Add("Recorder startup cancellation, retry and signed stereo PCM mixing");
         await CheckVideoCopyAsync(output);
         completedGroups.Add("Video-copy file transaction, exact bytes, cancellation and failure preservation (non-video fixture)");
         await CheckPreferencesAsync(output);

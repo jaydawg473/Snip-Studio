@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace SnipStudio
 {
@@ -140,12 +141,19 @@ namespace SnipStudio
                 if (Cache.TryGetValue(cacheKey, out cached)) return cached;
             }
 
-            Match best = null;
-            List<Match> matches = new List<Match>();
-            double runnerUp = Double.NegativeInfinity;
-            foreach (string familyName in Families)
+            // Each worker owns its own GDI+ objects and writes a distinct slot.
+            // Rank in the original order even on a tie. Keep the native editor
+            // on its STA and bound the number of live raster buffers.
+            ParallelOptions workers = new ParallelOptions {
+                CancellationToken = cancellationToken,
+                MaxDegreeOfParallelism = Math.Min(4, Math.Max(1, Environment.ProcessorCount / 2))
+            };
+            List<Match>[] byFamily = new List<Match>[Families.Length];
+            Parallel.For(0, Families.Length, workers, familyIndex =>
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                string familyName = Families[familyIndex];
+                List<Match> group = byFamily[familyIndex] = new List<Match>(Styles.Length);
                 FontFamily family = null;
                 try
                 {
@@ -153,25 +161,32 @@ namespace SnipStudio
                     // family or fails. Do not mistake Font's silent fallback for
                     // evidence that an unavailable family matched the source.
                     family = new FontFamily(familyName);
-                    if (!String.Equals(family.Name, familyName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!String.Equals(family.Name, familyName, StringComparison.OrdinalIgnoreCase)) return;
                     foreach (FontStyle style in Styles)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         if (!family.IsStyleAvailable(style)) continue;
                         Match candidate = Compare(family, style, text, original, observed, normalizedWidth, normalizedHeight, cancellationToken);
-                        if (candidate == null) continue;
-                        matches.Add(candidate);
-                        if (best == null || candidate.Score > best.Score)
-                        {
-                            if (best != null) runnerUp = Math.Max(runnerUp, best.Score);
-                            best = candidate;
-                        }
-                        else runnerUp = Math.Max(runnerUp, candidate.Score);
+                        if (candidate != null) group.Add(candidate);
                     }
                 }
                 catch (ArgumentException) { /* A common family is not installed. */ }
                 catch (ExternalException) { /* A font could not render this sample. */ }
                 finally { if (family != null) family.Dispose(); }
+            });
+            Match best = null;
+            List<Match> matches = new List<Match>();
+            double runnerUp = Double.NegativeInfinity;
+            foreach (List<Match> group in byFamily)
+            foreach (Match candidate in group)
+            {
+                matches.Add(candidate);
+                if (best == null || candidate.Score > best.Score)
+                {
+                    if (best != null) runnerUp = Math.Max(runnerUp, best.Score);
+                    best = candidate;
+                }
+                else runnerUp = Math.Max(runnerUp, candidate.Score);
             }
             cancellationToken.ThrowIfCancellationRequested();
             if (best == null || best.Score < .35) return fallback;
@@ -180,11 +195,15 @@ namespace SnipStudio
             // model at three nearby actual pixel sizes before the native
             // shortlist is formed. This remains background-only GDI work:
             // at most 52 templates plus 156 actual-size comparisons.
+            // Prime the only lazy source descriptor used by this pass, so
+            // physical-size comparisons share strictly read-only source data.
+            SlantState(original, cancellationToken);
+            Parallel.For(0, matches.Count, workers, i =>
+                CompareActualSizes(matches[i], text, original, foreground, background, cancellationToken));
             Match physicalBest = null;
             foreach (Match candidate in matches)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                CompareActualSizes(candidate, text, original, foreground, background, cancellationToken);
                 if (Double.IsNegativeInfinity(candidate.ActualScore)) continue;
                 if (BetterActualFit(candidate, physicalBest)) physicalBest = candidate;
             }
@@ -369,10 +388,11 @@ namespace SnipStudio
                 using (Bitmap bitmap = new Bitmap(bitmapWidth, bitmapHeight, PixelFormat.Format24bppRgb))
                 {
                     using (Graphics graphics = Graphics.FromImage(bitmap))
+                    using (SolidBrush black = new SolidBrush(Color.Black))
                     {
                         graphics.Clear(Color.White);
                         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                        graphics.DrawString(text, font, Brushes.Black, new PointF(8, 6), format);
+                        graphics.DrawString(text, font, black, new PointF(8, 6), format);
                     }
                     template = ReadCoverage(bitmap, Color.Black, Color.White, token);
                 }
@@ -490,17 +510,13 @@ namespace SnipStudio
                         // appearances plus sixty verified leading glyphs are
                         // rendered; cancellation stays active.
                         if (size < 8 || size > 160) continue;
-                    string rtf = RichTextLayout.CreatePlainRtf(text, candidate.Family, size, candidate.Style, foreground);
+                    string rtf = RichTextLayout.CreateStyleTrialRtf(text, candidate.Family, size, candidate.Style, foreground);
                     // Center is tested first and is nearest the coarse size.
                     // Canonically identical neighboring sizes add no evidence.
                     if (!renderedRtf.Add(rtf)) continue;
-                    RichTextMetrics metrics = RichTextLayout.Measure(rtf, renderWidth);
-                    int height = (int)Math.Ceiling(metrics.Size.Height);
-                    if (height < 1 || height > 512) continue;
-                    using (Bitmap rendered = new Bitmap(renderWidth, height, PixelFormat.Format24bppRgb))
+                    using (Bitmap rendered = RichTextLayout.RenderStyleTrial(rtf, renderWidth, background))
                     {
-                        using (Graphics graphics = Graphics.FromImage(rendered))
-                        { graphics.Clear(background); RichTextLayout.Draw(graphics, rtf, renderWidth, PointF.Empty); }
+                        if (rendered == null) continue;
                         Coverage predicted = ReadCoverage(rendered, foreground, background, token);
                         if (predicted.Ink.Width < 2 || predicted.Ink.Height < 2) continue;
                         NativeMatch measured = PhysicalFit(original, predicted, size, token);
@@ -519,21 +535,13 @@ namespace SnipStudio
                                 // when the source glyph identities are clear.
                                 // Abstain from full-run correspondence, then test
                                 // the same verified first character independently.
-                                string glyphRtf = RichTextLayout.CreatePlainRtf(leadingText, candidate.Family, size, candidate.Style, foreground);
+                                string glyphRtf = RichTextLayout.CreateStyleTrialRtf(leadingText, candidate.Family, size, candidate.Style, foreground);
                                 Coverage leading;
                                 if (!leadingCache.TryGetValue(glyphRtf, out leading))
                                 {
                                     token.ThrowIfCancellationRequested();
-                                    RichTextMetrics glyphMetrics = RichTextLayout.Measure(glyphRtf, 256);
-                                    int glyphHeight = (int)Math.Ceiling(glyphMetrics.Size.Height);
-                                    leading = null;
-                                    if (glyphHeight >= 1 && glyphHeight <= 512)
-                                        using (Bitmap glyphBitmap = new Bitmap(256, glyphHeight, PixelFormat.Format24bppRgb))
-                                        {
-                                            using (Graphics graphics = Graphics.FromImage(glyphBitmap))
-                                            { graphics.Clear(background); RichTextLayout.Draw(graphics, glyphRtf, 256, PointF.Empty); }
-                                            leading = ReadCoverage(glyphBitmap, foreground, background, token);
-                                        }
+                                    using (Bitmap glyphBitmap = RichTextLayout.RenderStyleTrial(glyphRtf, 256, background))
+                                        leading = glyphBitmap == null ? null : ReadCoverage(glyphBitmap, foreground, background, token);
                                     leadingCache[glyphRtf] = leading;
                                 }
                                 if (leading != null && !leading.Ink.IsEmpty)
@@ -672,18 +680,18 @@ namespace SnipStudio
         {
             double sourceMass = PrefixInkMass(original, Math.Min(128, original.Ink.Width));
             double massRatio = PrefixInkMass(predicted, Math.Min(128, original.Ink.Width)) / Math.Max(1, sourceMass);
-            int sourceSlant = SlantState(original, token), predictedSlant = SlantState(predicted, token);
+            int sourceSlant = SlantState(original, token);
+            int predictedSlant = sourceSlant < 0 ? -1 : SlantState(predicted, token);
             NativeMatch result = new NativeMatch
             {
                 Size = size, Width = predicted.Ink.Width, Height = predicted.Ink.Height,
-                Score = PrefixAgreement(original, predicted, Int32.MaxValue),
-                Prefix32 = PrefixAgreement(original, predicted, 32), Prefix64 = PrefixAgreement(original, predicted, 64),
                 MassError = Math.Abs(Math.Log(Math.Max(.001, massRatio))),
                 // Allow one pixel of ordinary antialiasing height variation.
                 Geometry = Math.Abs(Math.Log(predicted.Ink.Width / (double)original.Ink.Width)) +
                     Math.Max(0, Math.Abs(predicted.Ink.Height - original.Ink.Height) - 1) / (double)original.Ink.Height,
                 Grows = predicted.Ink.Width > original.Ink.Width * 1.10 + 2 || predicted.Ink.Height > original.Ink.Height + 1
             };
+            MeasureAgreement(original, predicted, result);
             result.SlantMismatch = sourceSlant >= 0 && predictedSlant >= 0 && sourceSlant != predictedSlant;
             if (validateStroke) MeasureStrokeFit(original, predicted, result, token);
             result.PhysicalScore = .40 * result.Score + .35 * result.Prefix32 + .25 * result.Prefix64 -
@@ -891,6 +899,9 @@ namespace SnipStudio
             int agreed = -1;
             int[] lags = { Math.Max(2, height / 3), Math.Max(2, height / 2) };
             int maximumShift = Math.Min(8, Math.Max(3, height / 6));
+            // Reuse each lower edge across all shifts. A zero-padded row
+            // contributes exactly zero for out-of-range comparisons.
+            int[] lowerEdges = new int[width - 1 + maximumShift * 2];
             foreach (int lag in lags)
             {
                 token.ThrowIfCancellationRequested();
@@ -904,16 +915,16 @@ namespace SnipStudio
                     int lower = (coverage.Ink.Top + y + lag) * coverage.Width + coverage.Ink.Left;
                     for (int x = 0; x < width - 1; x++)
                     {
-                        int a = coverage.Values[upper + x + 1] - coverage.Values[upper + x];
                         int b = coverage.Values[lower + x + 1] - coverage.Values[lower + x];
-                        upperEnergy += a * a; lowerEnergy += b * b;
-                        for (int shift = -maximumShift; shift <= maximumShift; shift++)
-                        {
-                            int shifted = x + shift;
-                            if (shifted < 0 || shifted >= width - 1) continue;
-                            int other = coverage.Values[lower + shifted + 1] - coverage.Values[lower + shifted];
-                            products[shift + maximumShift] += a * other;
-                        }
+                        lowerEdges[x + maximumShift] = b;
+                        lowerEnergy += b * b;
+                    }
+                    for (int x = 0; x < width - 1; x++)
+                    {
+                        int a = coverage.Values[upper + x + 1] - coverage.Values[upper + x];
+                        if (a == 0) continue;
+                        upperEnergy += a * a;
+                        for (int i = 0; i < products.Length; i++) products[i] += a * lowerEdges[x + i];
                     }
                 }
                 double denominator = Math.Sqrt(upperEnergy * lowerEnergy);
@@ -941,20 +952,40 @@ namespace SnipStudio
             return mass;
         }
 
-        private static double PrefixAgreement(Coverage original, Coverage predicted, int maximumWidth)
+        // The full run and its two prefixes use the same integer pixel sums.
+        // Visit each pair once. Outside the shared rectangle only union grows.
+        private static void MeasureAgreement(Coverage original, Coverage predicted, NativeMatch result)
         {
-            int width = Math.Min(maximumWidth, Math.Max(original.Ink.Width, predicted.Ink.Width));
+            int width = Math.Max(original.Ink.Width, predicted.Ink.Width);
             int height = Math.Max(original.Ink.Height, predicted.Ink.Height);
-            double intersection = 0, union = 0;
-            for (int y = 0; y < height; y++)
-                for (int x = 0; x < width; x++)
+            long intersection = 0, union = 0;
+            int start = 0;
+            for (int segment = 0; segment < 3; segment++)
+            {
+                int end = segment == 2 ? width : Math.Min(width, segment == 0 ? 32 : 64);
+                for (int y = 0; start < end && y < height; y++)
                 {
-                    int observed = y < original.Ink.Height && x < original.Ink.Width ? original.Values[(original.Ink.Top + y) * original.Width + original.Ink.Left + x] : 0;
-                    int candidate = y < predicted.Ink.Height && x < predicted.Ink.Width ?
-                        predicted.Values[(predicted.Ink.Top + y) * predicted.Width + predicted.Ink.Left + x] : 0;
-                    intersection += Math.Min(observed, candidate); union += Math.Max(observed, candidate);
+                    int a = (original.Ink.Top + y) * original.Width + original.Ink.Left;
+                    int b = (predicted.Ink.Top + y) * predicted.Width + predicted.Ink.Left;
+                    int aEnd = y < original.Ink.Height ? Math.Min(end, original.Ink.Width) : 0;
+                    int bEnd = y < predicted.Ink.Height ? Math.Min(end, predicted.Ink.Width) : 0;
+                    int common = Math.Min(aEnd, bEnd);
+                    int x = start;
+                    for (; x < common; x++)
+                    {
+                        int observed = original.Values[a + x], candidate = predicted.Values[b + x];
+                        intersection += Math.Min(observed, candidate);
+                        union += Math.Max(observed, candidate);
+                    }
+                    for (; x < aEnd; x++) union += original.Values[a + x];
+                    for (; x < bEnd; x++) union += predicted.Values[b + x];
                 }
-            return intersection / Math.Max(1, union);
+                double score = intersection / (double)Math.Max(1L, union);
+                if (segment == 0) result.Prefix32 = score;
+                else if (segment == 1) result.Prefix64 = score;
+                else result.Score = score;
+                start = end;
+            }
         }
 
         private static Coverage ReadCoverage(Bitmap bitmap, Color foreground, Color background, CancellationToken token)
@@ -964,7 +995,8 @@ namespace SnipStudio
             byte[] row = new byte[checked(width * 3)];
             int left = width, top = height, right = -1, bottom = -1;
             double energy = 0;
-            double red = foreground.R - background.R, green = foreground.G - background.G, blue = foreground.B - background.B;
+            int bgRed = background.R, bgGreen = background.G, bgBlue = background.B;
+            double red = foreground.R - bgRed, green = foreground.G - bgGreen, blue = foreground.B - bgBlue;
             double denominator = Math.Max(1, red * red + green * green + blue * blue);
             BitmapData data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
             try
@@ -977,7 +1009,11 @@ namespace SnipStudio
                     for (int x = 0; x < width; x++)
                     {
                         int position = x * 3;
-                        double ink = ((row[position + 2] - background.R) * red + (row[position + 1] - background.G) * green + (row[position] - background.B) * blue) / denominator;
+                        int r = row[position + 2] - bgRed, g = row[position + 1] - bgGreen, b = row[position] - bgBlue;
+                        // Most trial pixels are unpainted margins. The
+                        // destination is already zero-initialized.
+                        if ((r | g | b) == 0) continue;
+                        double ink = (r * red + g * green + b * blue) / denominator;
                         byte coverage = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(ink * 255)));
                         values[destination + x] = coverage;
                         energy += coverage / 255.0;

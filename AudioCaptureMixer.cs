@@ -176,28 +176,31 @@ namespace SnipStudio
             {
                 byte[] first = microphone == null ? null : microphone.Read(readPosition, frameCount);
                 byte[] second = systemAudio == null ? null : systemAudio.Read(readPosition, frameCount);
-                byte[] result = MixPcm16(first, second, checked(frameCount * BytesPerFrame));
+                byte[] result = MixOwnedPcm16(first, second, checked(frameCount * BytesPerFrame));
                 readPosition += frameCount;
                 return result;
             }
         }
 
-        internal static byte[] MixPcm16(byte[] first, byte[] second, int length)
+        // Both buffers are fresh copies from CaptureSource.Read, never the
+        // device ring. Transfer one to the encoder instead of copying it again.
+        internal static byte[] MixOwnedPcm16(byte[] first, byte[] second, int length)
         {
             if (length < 0 || (length & 1) != 0) throw new ArgumentOutOfRangeException("length");
             if ((first != null && first.Length != length) || (second != null && second.Length != length))
                 throw new ArgumentException("Audio buffers must contain the requested number of samples.");
-            byte[] result = new byte[length];
+            if (first == null) return second ?? new byte[length];
+            if (second == null) return first;
             for (int i = 0; i < length; i += 2)
             {
-                int a = first == null ? 0 : (short)(first[i] | (first[i + 1] << 8));
-                int b = second == null ? 0 : (short)(second[i] | (second[i + 1] << 8));
-                int mixed = first != null && second != null ? (a + b) / 2 : a + b;
-                mixed = Math.Max(Int16.MinValue, Math.Min(Int16.MaxValue, mixed));
-                result[i] = (byte)mixed;
-                result[i + 1] = (byte)(mixed >> 8);
+                int a = (short)(first[i] | (first[i + 1] << 8));
+                int b = (short)(second[i] | (second[i + 1] << 8));
+                // Averaging in 32 bits always stays within the signed PCM16 range.
+                int mixed = (a + b) / 2;
+                first[i] = (byte)mixed;
+                first[i + 1] = (byte)(mixed >> 8);
             }
-            return result;
+            return first;
         }
 
         public void Stop()
@@ -349,13 +352,14 @@ namespace SnipStudio
                     Check(client.GetService(ref captureId, out service), SourceName + " capture service is unavailable");
                     capture = (IAudioCaptureClient)service;
                     ready.Set();
-                    if (WaitHandle.WaitAny(new WaitHandle[] { startGate, stop }) != 0) return;
+                    if (WaitHandle.WaitAny(new WaitHandle[] { stop, startGate }) == 0) return;
                     origin = getOrigin();
                     Check(client.Start(), SourceName + " could not start");
                     running = true;
                     runningReady.Set();
                     long fallbackBase = Int64.MinValue;
                     ulong fallbackDevice = 0;
+                    short[] block = null;
                     while (true)
                     {
                         bool stopping = stop.WaitOne(5);
@@ -384,12 +388,15 @@ namespace SnipStudio
                                         firstFrame = fallbackBase + (long)(devicePosition - fallbackDevice);
                                     }
                                     if (frameCount > SampleRate) throw new InvalidOperationException(SourceName + " returned an unexpectedly large audio packet.");
-                                    short[] block = new short[checked((int)frameCount * Channels)];
-                                    bool silent = (bufferFlags & 2) != 0;
-                                    if (!silent)
+                                    // Store copies into the timestamp ring synchronously.
+                                    // Reuse this device's scratch space across packets.
+                                    int sampleCount = checked((int)frameCount * Channels);
+                                    if (block == null || sampleCount > block.Length) block = new short[sampleCount];
+                                    if ((bufferFlags & 2) != 0) Array.Clear(block, 0, sampleCount);
+                                    else
                                     {
                                         if (data == IntPtr.Zero) throw new InvalidOperationException(SourceName + " returned no data for a non-silent packet.");
-                                        Marshal.Copy(data, block, 0, block.Length);
+                                        Marshal.Copy(data, block, 0, sampleCount);
                                     }
                                     Store(firstFrame, frameCount, block);
                                 }

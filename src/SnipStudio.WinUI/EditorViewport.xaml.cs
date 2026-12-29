@@ -190,6 +190,10 @@ public sealed partial class EditorViewport : UserControl
         loadingText = true;
         try
         {
+            // A replacement for one raster line must not wrap across adjacent rows.
+            // Its width expands to verified blank space, then scrolls horizontally.
+            InlineEditor.TextWrapping = sourceLine is { ExistingAnnotationIndex: < 0 } &&
+                !draft.Text.Contains('\n') ? TextWrapping.NoWrap : TextWrapping.Wrap;
             InlineEditor.FontFamily = new FontFamily(draft.FontFamily);
             InlineEditor.FontSize = draft.FontSize;
             textPresentation.LoadDraft(draft);

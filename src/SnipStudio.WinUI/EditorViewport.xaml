@@ -92,7 +92,7 @@
             <Border x:Name="TextEditorFrame" BorderBrush="Transparent" BorderThickness="1" Padding="0"
                     SizeChanged="OnTextEditorFrameSizeChanged">
                 <Grid>
-                    <RichEditBox x:Name="InlineEditor" AcceptsReturn="True" TextWrapping="Wrap" Padding="0" BorderBrush="Transparent" BorderThickness="0" MinWidth="0" MinHeight="0" KeyDown="OnInlineKeyDown" TextChanged="OnInlineTextChanged" SelectionChanged="OnInlineSelectionChanged" GotFocus="OnInlineSelectionChanged" LostFocus="OnInlineSelectionChanged" CopyingToClipboard="OnInlineCopyingToClipboard" CuttingToClipboard="OnInlineCuttingToClipboard">
+                    <RichEditBox x:Name="InlineEditor" AcceptsReturn="True" IsTextScaleFactorEnabled="False" TextWrapping="Wrap" Padding="0" BorderBrush="Transparent" BorderThickness="0" MinWidth="0" MinHeight="0" KeyDown="OnInlineKeyDown" TextChanged="OnInlineTextChanged" SelectionChanged="OnInlineSelectionChanged" GotFocus="OnInlineSelectionChanged" LostFocus="OnInlineSelectionChanged" CopyingToClipboard="OnInlineCopyingToClipboard" CuttingToClipboard="OnInlineCuttingToClipboard">
                         <RichEditBox.Resources>
                             <!-- Keep the template's 32 DIP minimum from covering adjacent OCR rows. -->
                             <x:Double x:Key="TextControlThemeMinHeight">0</x:Double>

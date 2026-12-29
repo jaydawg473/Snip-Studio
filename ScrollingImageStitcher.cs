@@ -129,8 +129,13 @@ namespace SnipStudio
                 (long)lastFrame.Width * lastFrame.Height > 16000000) return failure;
             int offset, top, bottom;
             bool redrawn = false;
-            if (!TryTextOverlap(lastFrame, nextFrame, lastFrame.Height, out offset, out top, out bottom))
+            bool sparse = failure.Status == ScrollingAppendStatus.Unchanged;
+            if (!TryTextOverlap(lastFrame, nextFrame, lastFrame.Height, out offset, out top, out bottom, sparse))
             {
+                // A sampled "unchanged" view may simply contain a blinking
+                // caret. Do not use any redraw or floating-control allowance
+                // unless the ordinary motion detector also saw a change.
+                if (sparse) return failure;
                 var next = SampleFrame.Read(nextFrame);
                 if (!TryAboveFooter(lastFrame, nextFrame, next, out offset, out top, out bottom))
                 {
@@ -178,8 +183,13 @@ namespace SnipStudio
             Bitmap retainedTail = null;
             try
             {
-                normalized = Normalize(nextFrame);
-                SampleFrame next = SampleFrame.Read(normalized);
+                // Native captures are already opaque RGB. Sample those in
+                // place and copy only the strip we commit, never the entire
+                // viewport on a retry, stall or rejected join.
+                if (nextFrame.PixelFormat != PixelFormat.Format32bppRgb)
+                    normalized = Normalize(nextFrame);
+                Bitmap source = normalized ?? nextFrame;
+                SampleFrame next = SampleFrame.Read(source);
                 if (verifiedOffset == 0 && IsUnchanged(previous, next))
                     return Result(ScrollingAppendStatus.Unchanged, 0, 0, 1, "No further movement was detected.");
 
@@ -227,8 +237,9 @@ namespace SnipStudio
                 int start = next.Height - bottom - best.Offset;
                 // Move the seam above rounded window corners only when the
                 // same rows are unobstructed inside the following frame.
-                int repair = CornerOverlap(strips[strips.Count - 1].Image, normalized, start, bottom, best.Offset);
-                addition = normalized.Clone(new Rectangle(0, start - repair, Width, bottom + best.Offset + repair), PixelFormat.Format32bppArgb);
+                int repair = CornerOverlap(strips[strips.Count - 1].Image, source, start, bottom, best.Offset);
+                addition = normalized == null ? Normalize(source, start - repair) :
+                    normalized.Clone(new Rectangle(0, start - repair, Width, bottom + best.Offset + repair), PixelFormat.Format32bppArgb);
                 List<Strip> replacement = new List<Strip>(strips.Count + 1);
                 int remaining = Height - bottom - repair;
                 int retainedWholeStrips = 0;
@@ -333,15 +344,15 @@ namespace SnipStudio
                 throw new ArgumentException("The selected image exceeds the scrolling capture size limit.");
         }
 
-        private static Bitmap Normalize(Bitmap source)
+        private static Bitmap Normalize(Bitmap source, int start = 0)
         {
-            Bitmap result = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppArgb);
+            Bitmap result = new Bitmap(source.Width, source.Height - start, PixelFormat.Format32bppArgb);
             try
             {
                 using (Graphics graphics = Graphics.FromImage(result))
                 {
                     graphics.CompositingMode = CompositingMode.SourceCopy;
-                    graphics.DrawImageUnscaled(source, 0, 0);
+                    graphics.DrawImageUnscaled(source, 0, -start);
                 }
                 return result;
             }
@@ -650,7 +661,8 @@ namespace SnipStudio
         // feature span. Look for its ink at native resolution before backing up.
         // The thresholded rows only propose motion. Check actual RGB values
         // across the entire overlap before using the proposed displacement.
-        private static bool TryTextOverlap(Bitmap first, Bitmap second, int height, out int offset, out int top, out int bottom)
+        private static bool TryTextOverlap(Bitmap first, Bitmap second, int height, out int offset, out int top, out int bottom,
+            bool exact = false)
         {
             offset = top = bottom = 0;
             Rectangle bounds = new Rectangle(0, 0, first.Width, height);
@@ -660,7 +672,7 @@ namespace SnipStudio
                 a = first.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 b = second.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 // Leave the narrow right-hand scroll thumb out of alignment.
-                int width = first.Width - Math.Min(3, first.Width / 300);
+                int width = exact ? first.Width : first.Width - Math.Min(3, first.Width / 300);
                 int[] left = new int[width], right = new int[width];
                 var oldRows = UniqueInkRows(a, left);
                 var newRows = UniqueInkRows(b, right);
@@ -681,7 +693,7 @@ namespace SnipStudio
                 for (int y = 0; y < length; y++)
                 {
                     if (RowsAgree(a, y + offset, b, y, left, right,
-                        anchors >= 32 && lastAnchor - firstAnchor >= 64)) continue;
+                        anchors >= 32 && lastAnchor - firstAnchor >= 64, exact)) continue;
                     if (y < firstAnchor) top = y + 1;
                     else if (y > lastAnchor) { bottom = length - y; break; }
                     else return false;
@@ -691,9 +703,9 @@ namespace SnipStudio
                 if (top > height * 45 / 100 || bottom > height * 45 / 100 ||
                     offset > MaximumOffset(height, height - top - bottom)) return false;
                 for (int y = 0; y < top; y++)
-                    if (!RowsAgree(a, y, b, y, left, right)) return false;
+                    if (!RowsAgree(a, y, b, y, left, right, false, exact)) return false;
                 for (int y = height - bottom; y < height; y++)
-                    if (!RowsAgree(a, y, b, y, left, right)) return false;
+                    if (!RowsAgree(a, y, b, y, left, right, false, exact)) return false;
                 return true;
             }
             finally
@@ -728,7 +740,7 @@ namespace SnipStudio
         }
 
         private static bool RowsAgree(BitmapData a, int ay, BitmapData b, int by, int[] left, int[] right,
-            bool multipleLines = false)
+            bool multipleLines = false, bool exact = false)
         {
             Marshal.Copy(IntPtr.Add(a.Scan0, ay * a.Stride), left, 0, left.Length);
             Marshal.Copy(IntPtr.Add(b.Scan0, by * b.Stride), right, 0, right.Length);
@@ -737,6 +749,7 @@ namespace SnipStudio
             {
                 int p = left[x], q = right[x];
                 if (p == q) continue;
+                if (exact && ((p ^ q) & 0x00ffffff) != 0) return false;
                 int delta = Math.Max(Math.Abs((p & 255) - (q & 255)),
                     Math.Max(Math.Abs(((p >> 8) & 255) - ((q >> 8) & 255)),
                         Math.Abs(((p >> 16) & 255) - ((q >> 16) & 255))));
@@ -814,6 +827,9 @@ namespace SnipStudio
             int maximumOffset = MaximumOffset(a.Height, bodyHeight);
             if (maximumOffset < 1) return null;
             List<Match> candidates = new List<Match>();
+            // Process one offset at a time. Each score overwrites the used
+            // prefix, so a single workspace covers every probe and full pass.
+            double[] errors = tolerateLocalizedAnimation ? null : new double[bodyHeight];
             for (int offset = 1; offset <= maximumOffset; offset++)
             {
                 // A measured peak can supply a candidate missed by the 72-row
@@ -823,7 +839,7 @@ namespace SnipStudio
                     candidates.Add(measured);
                     continue;
                 }
-                double score = Score(a, b, offset, top, bottom, false, tolerateLocalizedAnimation);
+                double score = Score(a, b, offset, top, bottom, false, tolerateLocalizedAnimation, errors);
                 if (!double.IsPositiveInfinity(score)) candidates.Add(new Match(offset, score));
             }
             candidates.Sort(delegate(Match x, Match y) { return x.Score.CompareTo(y.Score); });
@@ -838,7 +854,7 @@ namespace SnipStudio
                 foreach (Match existing in verified)
                     if (Math.Abs(existing.Offset - candidate.Offset) <= 2) { close = true; break; }
                 if (close) continue;
-                candidate.Score = Score(a, b, candidate.Offset, top, bottom, true, tolerateLocalizedAnimation);
+                candidate.Score = Score(a, b, candidate.Offset, top, bottom, true, tolerateLocalizedAnimation, errors);
                 if (!double.IsPositiveInfinity(candidate.Score) &&
                     !OverlapBoundariesMatch(a, b, candidate.Offset, top, bottom))
                     candidate.Score = double.PositiveInfinity;
@@ -878,13 +894,14 @@ namespace SnipStudio
 #if NET8_0_OR_GREATER
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
 #endif
-        private static double Score(SampleFrame a, SampleFrame b, int offset, int top, int bottom, bool full, bool tolerateLocalizedAnimation)
+        private static double Score(SampleFrame a, SampleFrame b, int offset, int top, int bottom, bool full,
+            bool tolerateLocalizedAnimation, double[] workspace = null)
         {
             if (tolerateLocalizedAnimation) return ScoreStableAnchors(a, b, offset, top, bottom, full);
             int length = a.Height - bottom - top - offset;
             int rows = full ? length : Math.Min(72, length);
             int stride = full ? 1 : 4;
-            double[] errors = new double[rows];
+            double[] errors = workspace ?? new double[rows];
             int features = 0, firstFeature = -1, lastFeature = -1, badRows = 0;
             long badPixels = 0;
             double total = 0;
@@ -895,6 +912,8 @@ namespace SnipStudio
                 double error = RowError(a, y + offset, b, y, stride, out changed);
                 total += error; badPixels += changed;
                 if (error > 5) badRows++;
+                if (full && (badRows > Math.Max(2, rows / 25) || badPixels > (long)rows * a.Columns / 40))
+                    return double.PositiveInfinity;
                 if (Math.Max(a.Energy[y + offset], b.Energy[y]) >= 0.6)
                 {
                     errors[features++] = error;
@@ -904,13 +923,12 @@ namespace SnipStudio
             }
             if (features < Math.Min(8, Math.Max(4, rows / 4)) || lastFeature - firstFeature < Math.Min(48, length / 3))
                 return double.PositiveInfinity;
+            if (total == 0) return 0;
             Array.Sort(errors, 0, features);
             int keep = Math.Max(1, features - (full ? features / 50 : features / 10));
             double featureError = 0;
             for (int i = 0; i < keep; i++) featureError += errors[i];
             featureError /= keep;
-            if (full && (badRows > Math.Max(2, rows / 25) || badPixels > (long)rows * a.Columns / 40))
-                return double.PositiveInfinity;
             return Math.Max(featureError, total / rows);
         }
 
@@ -978,6 +996,10 @@ namespace SnipStudio
         {
             int startA = rowA * a.Columns * 3, startB = rowB * b.Columns * 3;
             long sum = 0; int count = 0; changed = 0;
+#if NET8_0_OR_GREATER
+            if (stride == 1 && a.Pixels.AsSpan(startA, a.Columns * 3).SequenceEqual(b.Pixels.AsSpan(startB, b.Columns * 3)))
+                return 0;
+#endif
             for (int x = 0; x < a.Columns; x += stride)
             {
                 int p = startA + x * 3, q = startB + x * 3;
@@ -1033,7 +1055,9 @@ namespace SnipStudio
                 result.Pixels = new byte[bitmap.Height * columns * 3];
                 result.Energy = new double[bitmap.Height];
                 byte[] row = new byte[bitmap.Width * 4];
-                BitmapData data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                PixelFormat format = bitmap.PixelFormat == PixelFormat.Format32bppRgb ?
+                    PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb;
+                BitmapData data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, format);
                 try
                 {
                     for (int y = 0; y < bitmap.Height; y++)

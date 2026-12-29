@@ -35,11 +35,18 @@ public sealed class RecordingController : IDisposable
 {
     private static readonly SemaphoreSlim startupSlots = new(2, 2);
     private readonly object gate = new();
+    private readonly Func<global::SnipStudio.ScreenRecorder> createRecorder;
     private global::SnipStudio.ScreenRecorder? recorder;
     private string? lastAudioWarning;
     private string? lastTaskbarWarning;
     private bool disposed;
     private bool starting;
+
+    public RecordingController() : this(static () => new global::SnipStudio.ScreenRecorder()) { }
+
+    internal RecordingController(Func<global::SnipStudio.ScreenRecorder> createRecorder) =>
+        this.createRecorder = createRecorder ?? throw new ArgumentNullException(nameof(createRecorder));
+
     public event EventHandler<RecordingProgress>? StatusChanged;
 
     public bool IsActive { get { lock (gate) return starting || recorder != null; } }
@@ -107,7 +114,7 @@ public sealed class RecordingController : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (recorder != null || starting) throw new InvalidOperationException("The previous recording is still active or finishing.");
-            current = new global::SnipStudio.ScreenRecorder();
+            current = createRecorder();
             recorder = current;
             lastAudioWarning = null;
             lastTaskbarWarning = null;

@@ -267,8 +267,10 @@ internal static partial class OcrFontProof
         // budget to check every column of long log lines at high DPI.
         char hint=original.Lines.Where(l=>l.Bounds.IntersectsWith(first.Area))
             .OrderBy(l=>l.Bounds.Left).SelectMany(l=>l.Text.TrimStart()).FirstOrDefault();
-        var quickSizes=sizes.Concat(new[]{(float)center-.25f,(float)center+.25f,
-            (float)center-.75f,(float)center+.75f,(float)center-3f})
+        // At 125% and 175% scaling an integer em size can be a quarter
+        // pixel even when the glyph extents round to the next whole row.
+        var quickSizes=sizes.Concat(Enumerable.Range(-10,21).Select(i=>(float)center+i*.25f))
+            .Append((float)center-3f)
             .Distinct().Where(n=>n>=12 && n<=28).OrderBy(n=>Math.Abs(n-center));
         foreach (bool quick in new[]{true,false})
         foreach (float size in quick ? quickSizes : sizes)
@@ -306,11 +308,30 @@ internal static partial class OcrFontProof
                 foreach (int margin in margins)
                 {
                     var lines=new List<TextLineRegion>();
-                    foreach (var run in body)
+                    // The row spacing can be fractional too. Learn the
+                    // vertical advance from the second line's pixel proof.
+                    // Use it only to order the remaining phase probes. Every
+                    // row must still match with the same horizontal origin.
+                    int originPhase=phase, advance=0;
+                    for (int i=0;i<body.Length;i++)
                     {
+                        var run=body[i];
                         using var brush=new SolidBrush(Gray(run.Pen));
-                        string? value=FractionalRow(run,atlas,font,fmt,canvas,g,brush,[],raster,token,
-                            margin-run.Area.Left,dy,dx);
+                        string? value=null;
+                        // The leftmost glyph that proved the margin may
+                        // occur later when the crop starts inside a block.
+                        bool anchor=run==first;
+                        for (int step=0;step<(anchor ? 1 : 4);step++)
+                        {
+                            int rowPhase=anchor ? phase : (originPhase+i*advance-step)&3;
+                            value=FractionalRow(run,atlas,font,fmt,canvas,g,brush,[],raster,token,
+                                margin-run.Area.Left,rowPhase*.25f,dx);
+                            if (raster.Exhausted) return false;
+                            if (value==null) continue;
+                            if (i==0) originPhase=rowPhase;
+                            if (i==1) advance=(rowPhase-originPhase)&3;
+                            break;
+                        }
                         if (value==null || Words(run,value.TrimStart(' '),font,g,fmt) is not { Count:>0 } words) break;
                         var line=new TextLineRegion { Text=value,Bounds=run.Area };
                         line.Words.AddRange(words);

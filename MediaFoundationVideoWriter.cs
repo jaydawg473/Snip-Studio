@@ -12,7 +12,7 @@ namespace SnipStudio
         private int videoStream, audioStream = -1;
         private readonly int width, height;
         private bool started, completed, comInitialized;
-        private byte[] pixels;
+        private readonly int frameBytes;
         public int VideoSampleCount { get; private set; }
 
         public MediaFoundationVideoWriter(string path, int width, int height, int fps, bool includeAudio)
@@ -28,6 +28,7 @@ namespace SnipStudio
             if (videoBitrate < 100000 || videoBitrate > 30000000) throw new ArgumentOutOfRangeException("videoBitrate");
             if (includeAudio && audioBitrate != 96000 && audioBitrate != 128000 && audioBitrate != 160000 && audioBitrate != 192000)
                 throw new ArgumentOutOfRangeException("audioBitrate", "Choose a supported AAC audio rate.");
+            frameBytes = checked(width * height * 4);
             this.width = width; this.height = height;
             try
             {
@@ -62,7 +63,6 @@ namespace SnipStudio
                 finally { Release(ref output); Release(ref input); }
                 if (includeAudio) AddAudioStream(audioBitrate);
                 Check(Call<NoArgumentCall>(writer, 5)(writer), "Begin MP4 recording");
-                pixels = new byte[checked(width * height * 4)];
             }
             catch { Dispose(); throw; }
         }
@@ -97,13 +97,7 @@ namespace SnipStudio
         {
             if (writer == IntPtr.Zero || completed) throw new InvalidOperationException("The recorder is not accepting frames.");
             if (bitmap == null || bitmap.Width != width || bitmap.Height != height) throw new ArgumentException("The frame size does not match the recording.");
-            BitmapData data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-            try
-            {
-                for (int y = 0; y < height; y++) Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), pixels, y * width * 4, width * 4);
-            }
-            finally { bitmap.UnlockBits(data); }
-            WriteSample(videoStream, pixels, timestamp, duration);
+            WriteSample(videoStream, bitmap, null, timestamp, duration);
             VideoSampleCount++;
         }
 
@@ -111,22 +105,45 @@ namespace SnipStudio
         {
             if (audioStream < 0) throw new InvalidOperationException("Audio was not enabled for this recording.");
             if (pcm == null || pcm.Length == 0 || pcm.Length % 4 != 0) throw new ArgumentException("Audio must be stereo PCM16 frames.");
-            WriteSample(audioStream, pcm, timestamp, duration);
+            WriteSample(audioStream, null, pcm, timestamp, duration);
         }
 
-        private void WriteSample(int stream, byte[] bytes, long timestamp, long duration)
+        private void CopyFrame(Bitmap bitmap, IntPtr destination)
+        {
+            // Copy directly into the encoder's packed RGB32 buffer. The input
+            // may have padding or a negative row stride. Release both locks
+            // before WriteSample, which can block while the encoder catches up.
+            int rowBytes = width * 4;
+            BitmapData data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                if (data.Scan0 == IntPtr.Zero || Math.Abs((long)data.Stride) < rowBytes)
+                    throw new InvalidOperationException("The captured frame has an invalid row stride.");
+                Check(MFCopyImage(destination, rowBytes, data.Scan0, data.Stride, (uint)rowBytes, (uint)height), "Copy the recorded frame");
+            }
+            finally { bitmap.UnlockBits(data); }
+        }
+
+        private void WriteSample(int stream, Bitmap frame, byte[] pcm, long timestamp, long duration)
         {
             if (writer == IntPtr.Zero || completed) throw new InvalidOperationException("The recorder is not accepting samples.");
             if (timestamp < 0 || duration <= 0) throw new ArgumentOutOfRangeException("timestamp", "Media samples need a nonnegative time and positive duration.");
+            int length = frame == null ? pcm.Length : frameBytes;
             IntPtr sample = IntPtr.Zero, buffer = IntPtr.Zero;
             try
             {
-                Check(MFCreateMemoryBuffer(bytes.Length, out buffer), "Allocate a recording buffer");
+                Check(MFCreateMemoryBuffer(length, out buffer), "Allocate a recording buffer");
                 IntPtr destination; int maximum, current;
                 Check(Call<LockBufferCall>(buffer, 3)(buffer, out destination, out maximum, out current), "Lock a recording buffer");
-                try { Marshal.Copy(bytes, 0, destination, bytes.Length); }
+                try
+                {
+                    if (destination == IntPtr.Zero || maximum < length)
+                        throw new InvalidOperationException("The recording buffer cannot hold the complete sample.");
+                    if (frame != null) CopyFrame(frame, destination);
+                    else Marshal.Copy(pcm, 0, destination, length);
+                }
                 finally { Check(Call<NoArgumentCall>(buffer, 4)(buffer), "Unlock a recording buffer"); }
-                Check(Call<SetLengthCall>(buffer, 6)(buffer, bytes.Length), "Set media buffer length");
+                Check(Call<SetLengthCall>(buffer, 6)(buffer, length), "Set media buffer length");
                 Check(MFCreateSample(out sample), "Create a media sample");
                 Check(Call<AddBufferCall>(sample, 42)(sample, buffer), "Attach media buffer");
                 Check(Call<SetTimeCall>(sample, 36)(sample, timestamp), "Timestamp media sample");
@@ -149,7 +166,6 @@ namespace SnipStudio
             Release(ref writer);
             if (started) { started = false; MFShutdown(); }
             if (comInitialized) { comInitialized = false; CoUninitialize(); }
-            pixels = null;
         }
 
         private static ulong Pack(int first, int second) { return ((ulong)(uint)first << 32) | (uint)second; }
@@ -185,6 +201,7 @@ namespace SnipStudio
         [DllImport("mfreadwrite.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern int MFCreateSinkWriterFromURL(string path, IntPtr stream, IntPtr attributes, out IntPtr writer);
         [DllImport("mfplat.dll", ExactSpelling = true)] private static extern int MFCreateMediaType(out IntPtr type);
         [DllImport("mfplat.dll", ExactSpelling = true)] private static extern int MFCreateMemoryBuffer(int length, out IntPtr buffer);
+        [DllImport("mfplat.dll", ExactSpelling = true)] private static extern int MFCopyImage(IntPtr destination, int destStride, IntPtr source, int sourceStride, uint rowBytes, uint rows);
         [DllImport("mfplat.dll", ExactSpelling = true)] private static extern int MFCreateSample(out IntPtr sample);
 
         private static readonly Guid MajorType = new Guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");

@@ -128,7 +128,7 @@ namespace SnipStudio
             snapshot.HideTaskbars = options.HideTaskbars;
             snapshot.KeepPrimaryTaskbarVisible = options.KeepPrimaryTaskbarVisible;
             bool replaceExisting = publishCompleted == null && File.Exists(path);
-            TaskCompletionSource<bool> ready = new TaskCompletionSource<bool>();
+            TaskCompletionSource<bool> ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (gate)
             {
                 if (disposed) throw new ObjectDisposedException("ScreenRecorder");
@@ -145,7 +145,7 @@ namespace SnipStudio
                 RecoveryPath = null;
                 AudioWarning = null;
                 TaskbarWarning = null;
-                finished = new TaskCompletionSource<bool>();
+                finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 try
                 {
                     worker = new Thread(new ThreadStart(delegate { Record(region, path, snapshot, ready, publishCompleted, replaceExisting); }));
@@ -176,10 +176,16 @@ namespace SnipStudio
                 if (finished == null) return Task.FromResult(true);
                 if (disposed) return finished.Task;
                 if (finished.Task.IsCompleted) return finished.Task;
-                if (stoppedAt < 0 && clock.IsRunning) stoppedAt = activeAudio == null ? clock.Elapsed.Ticks : activeAudio.Duration.Ticks;
-                stop.Set();
+                SignalStop();
                 return finished.Task;
             }
+        }
+
+        // Called under gate. A slow frame may still be encoding when the user stops.
+        private void SignalStop()
+        {
+            if (stoppedAt < 0 && clock.IsRunning) stoppedAt = ElapsedTicks(activeAudio);
+            stop.Set();
         }
 
         public static Size CalculateOutputSize(Size source)
@@ -200,18 +206,30 @@ namespace SnipStudio
             Exception failure = null;
             try
             {
+                // A timeout or close during codec/device setup must not create a
+                // one-frame movie or replace a previously approved destination.
+                if (stop.WaitOne(0)) return;
                 bool withAudio = options.RecordMicrophone || options.RecordSystemAudio;
                 using (MediaFoundationVideoWriter encoder = new MediaFoundationVideoWriter(temporary, outputSize.Width, outputSize.Height, fps, withAudio))
                 using (Bitmap frame = new Bitmap(outputSize.Width, outputSize.Height, PixelFormat.Format32bppRgb))
                 {
+                    if (stop.WaitOne(0)) return;
                     if (withAudio)
                     {
                         audio = createAudio(options);
                         audio.Start();
+                        if (stop.WaitOne(0)) return;
                     }
                     if (options.HideTaskbars)
                         taskbars = TaskbarVisibilityScope.Hide(options.KeepPrimaryTaskbarVisible);
-                    lock (gate) { activeAudio = audio; clock.Start(); recording = true; starting = false; }
+                    lock (gate)
+                    {
+                        if (stop.WaitOne(0)) return;
+                        activeAudio = audio;
+                        clock.Start();
+                        recording = true;
+                        starting = false;
+                    }
                     ready.TrySetResult(true);
                     Notify(true, withAudio ? audio.Status : "Recording screen without audio", null);
                     long nextVideo = 0, lastStatus = 0, audioFrames = 0;
@@ -219,7 +237,6 @@ namespace SnipStudio
                     bool firstFrame = true;
                     while (firstFrame || !stop.WaitOne(0))
                     {
-                        firstFrame = false;
                         long now = ElapsedTicks(audio);
                         if (now >= nextVideo)
                         {
@@ -231,15 +248,21 @@ namespace SnipStudio
                                 // desktop compositor. Timestamp the actual frame.
                                 now = ElapsedTicks(audio);
                             }
+                            if (!firstFrame && stop.WaitOne(0)) break;
                             captureFrame(frame, region, options.IncludeCursor);
                             encoder.WriteVideo(frame, now, frameDuration);
+                            firstFrame = false;
                             // No unbounded queue: slow capture/encoding drops a frame and keeps real timestamps.
                             nextVideo = Math.Max(nextVideo + frameDuration, ElapsedTicks(audio));
                         }
+                        // Snapshot time before checking the stop signal. Never
+                        // drain packets past Stop if the last encode stalled.
+                        long capturedThrough = ElapsedTicks(audio);
+                        if (stop.WaitOne(0)) break;
                         if (audio != null)
                         {
                             CheckAudioInterruption(audio);
-                            long availableTicks = Math.Max(0, ElapsedTicks(audio) - TimeSpan.TicksPerMillisecond * 100);
+                            long availableTicks = Math.Max(0, capturedThrough - TimeSpan.TicksPerMillisecond * 100);
                             WriteAudioUntil(encoder, audio, availableTicks * 48000 / TimeSpan.TicksPerSecond, ref audioFrames);
                         }
                         if (now - lastStatus >= TimeSpan.TicksPerSecond / 2)
@@ -303,11 +326,29 @@ namespace SnipStudio
                     }
                     if (!String.IsNullOrEmpty(TaskbarWarning)) Trace.WriteLine(TaskbarWarning, "Recording taskbars");
                 }
-                if (audio != null) audio.Dispose();
+                if (audio != null)
+                {
+                    try { audio.Dispose(); }
+                    catch (Exception error)
+                    {
+                        // Never strand StopAsync or mask a save/startup failure
+                        // if the device also fails while releasing its handles.
+                        AudioWarning = (AudioWarning == null ? "" : AudioWarning + " ") +
+                            "An audio device could not be released cleanly. " + error.Message;
+                    }
+                }
                 if (!published && !finalized && File.Exists(temporary)) { try { File.Delete(temporary); } catch (Exception) { } }
-                lock (gate) { if (disposed) stop.Dispose(); }
-                if (failure == null) finished.TrySetResult(true);
-                else finished.TrySetException(failure);
+                lock (gate)
+                {
+                    if (disposed) stop.Dispose();
+                    if (!ready.Task.IsCompleted)
+                    {
+                        DestinationPath = null;
+                        ready.TrySetCanceled();
+                    }
+                    if (failure == null) finished.TrySetResult(true);
+                    else finished.TrySetException(failure);
+                }
             }
         }
 
@@ -387,7 +428,7 @@ namespace SnipStudio
             {
                 if (disposed) return;
                 disposed = true;
-                stop.Set();
+                SignalStop();
                 disposeSignal = finished == null || finished.Task.IsCompleted;
             }
             // Shutdown is signalled immediately; callers should await StopAsync before disposing.

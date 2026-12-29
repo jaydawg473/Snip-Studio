@@ -10,6 +10,7 @@ internal static partial class Program
         CheckRepeatedGridInitial();
         CheckScaledDialogIcon();
         CheckInlineIdentifier();
+        CheckFileBadgeBoundaries();
         foreach (var (face, hint, dark) in new[]
         {
             ("Arial", TextRenderingHint.AntiAliasGridFit, false),
@@ -193,5 +194,46 @@ internal static partial class Program
             l.Words.Count == 2 && l.Bounds.Top < 40 && l.Bounds.Left >= 350) == 1 &&
             !result.Lines.Any(l => l.Text.StartsWith("88", StringComparison.Ordinal)),
             "Missing size must be proven from the correct row, added once and never inferred for a unitless number");
+    }
+
+    // A filename starting with an isolated initial is valid. Even an oversized
+    // colorful square needs corroboration before its word is removed.
+    private static void CheckFileBadgeBoundaries()
+    {
+        static TextRecognitionResult Read(bool repeated, bool colored)
+        {
+            using var image = new Bitmap(250, 88, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            const string native = "a test.bin";
+            var result = new TextRecognitionResult { Available = true, RawText = native, Text = native };
+            using (var draw = Graphics.FromImage(image))
+            {
+                draw.Clear(Color.White);
+                using var font = new Font("Segoe UI", 12, GraphicsUnit.Pixel);
+                for (int row = 0; row < 3; row++)
+                {
+                    int y = 5 + 26 * row;
+                    if (colored)
+                    {
+                        draw.FillRectangle(row == 0 || repeated ? Brushes.RoyalBlue : Brushes.IndianRed, 5, y, 16, 16);
+                        draw.FillRectangle(Brushes.White, 9, y + 4, 4, 7);
+                    }
+                    else draw.DrawString("a", font, Brushes.Black, 5, y);
+                    draw.DrawString("test.bin", font, Brushes.Black, 25, y);
+                    var line = new TextLineRegion { Bounds = new Rectangle(5, y, 66, 16), Text = native };
+                    line.Words.Add(new TextWordRegion { Text = "a", Bounds = new Rectangle(5, y, 16, 16) });
+                    line.Words.Add(new TextWordRegion { Text = "test.bin", Bounds = new Rectangle(25, y+3, 46, 12) });
+                    result.Lines.Add(line);
+                }
+            }
+            OcrFontProof.SeparateFileBadges(result, image, CancellationToken.None);
+            return result;
+        }
+        var icons = Read(true, true);
+        Check(icons.Lines.Count == 3 && icons.Lines.All(l => l.Text == "test.bin" && l.Words.Count == 1 &&
+            l.Bounds.Left == 25 && l.ExcludedGraphicBounds.Width == 16) && icons.ProtectedGraphics.Count == 3 &&
+            icons.RawText == "a test.bin", "Repeated app tiles are protected outside the filename and the raw read survives");
+        Check(Read(true, false).Lines.All(l => l.Text == "a test.bin" && l.Words.Count == 2),
+            "A genuine leading initial survives even when repeated in a filename column");
+        Check(Read(false, true).Lines[0].Text == "a test.bin", "An unconfirmed rectangular mark does not authorize deletion");
     }
 }

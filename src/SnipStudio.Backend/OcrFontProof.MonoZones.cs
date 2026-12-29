@@ -210,7 +210,17 @@ internal static partial class OcrFontProof
             // coverage of both, then keep the caret outside editing bounds.
             prompt.Bounds=RectangleF.Union(ink,cursor);
         }
-        if (!CoversOriginal(native,merged)) return false;
+        // A repeated leading field (for example the hour of a timestamp)
+        // can be both recognized and marked as an icon. Reclaim it only
+        // after reading the complete editor grid, including the mark.
+        var prefixes=new HashSet<RectangleF>();
+        foreach (var mark in native.ProtectedGraphics)
+        {
+            if (ordered.Any(line=>line.Bounds.IntersectsWith(mark)) &&
+                IsVerifiedNumericPrefix(mark,ordered,native.Lines))
+                prefixes.Add(mark);
+        }
+        if (!CoversOriginal(native,merged,numericCells:prefixes)) return false;
         var icons=new List<RectangleF>();
         if (scaledMargin)
         {
@@ -289,6 +299,7 @@ internal static partial class OcrFontProof
             }
         }
         token.ThrowIfCancellationRequested();
+        result.ProtectedGraphics.RemoveAll(prefixes.Contains);
         result.ProtectedGraphics.AddRange(icons);
         if (!cursor.IsEmpty && !result.ProtectedGraphics.Contains(cursor))
             result.ProtectedGraphics.Add(cursor);
@@ -299,6 +310,29 @@ internal static partial class OcrFontProof
         result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
         result.IsCodeLayout=false;
         return true;
+    }
+
+    private static bool IsVerifiedNumericPrefix(RectangleF mark,TextLineRegion[] decoded,
+        IReadOnlyList<TextLineRegion> native)
+    {
+        var line=decoded.FirstOrDefault(l=>l.Words.Count>0 &&
+            RectangleF.Inflate(l.Words[0].Bounds,1,1).Contains(mark));
+        if (line==null || Math.Abs(mark.Left-line.Bounds.Left)>1) return false;
+        string word=line.Words[0].Text;
+        int digits=0;
+        while (digits<word.Length && char.IsAsciiDigit(word[digits])) digits++;
+        if (digits is <2 or >6 || digits+2>=word.Length || word[digits] is not (':' or '.' or '-') ||
+            !char.IsAsciiDigit(word[digits+1]) || !char.IsAsciiDigit(word[digits+2])) return false;
+        string prefix=word[..digits];
+        int cells=line.Text.TrimStart().Length;
+        if (cells<12 || Math.Abs(mark.Width-digits*line.Bounds.Width/cells)>2) return false;
+        bool Supported(TextLineRegion row) =>
+            Math.Abs(row.Bounds.Left-mark.Left)<=1 && row.Words.Count>0 &&
+            row.Words[0].Text.StartsWith(word[..(digits+1)],StringComparison.Ordinal) &&
+            native.Any(n=>Math.Abs(n.Bounds.Left-mark.Left)<=2 && n.Bounds.IntersectsWith(row.Words[0].Bounds) &&
+                n.Text.StartsWith(prefix,StringComparison.Ordinal) &&
+                (n.Text.Length==digits || !char.IsAsciiDigit(n.Text[digits])));
+        return Supported(line) && decoded.Count(Supported)>=3;
     }
 
     private static int ReadNumberedMargin(Bitmap image,TextRecognitionResult result,int top,int bottom,

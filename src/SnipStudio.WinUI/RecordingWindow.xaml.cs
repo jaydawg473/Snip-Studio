@@ -437,7 +437,12 @@ public sealed partial class RecordingWindow : Window
                 if (!closed)
                 {
                     RestoreRecordingAffinity();
-                    PublishRecordingState(recorder.IsActive);
+                    // A codec timeout can return before the device has unwound.
+                    // Canceled startup has no recording status event, so also
+                    // observe its release before restoring the Start controls.
+                    bool finishing = recorder.IsActive;
+                    PublishRecordingState(finishing);
+                    if (finishing) _ = ObserveRecordingFailureAsync(recordingGeneration);
                     RefreshRecordingPreview();
                 }
                 throw;
@@ -559,21 +564,21 @@ public sealed partial class RecordingWindow : Window
             if (progress.Error != null)
             {
                 ShowError(progress.Error.Message + (string.IsNullOrWhiteSpace(progress.RecoveryPath) ? "" : " Completed video recovery file: " + progress.RecoveryPath));
-                _ = ObserveRecordingFailureAsync();
+                _ = ObserveRecordingFailureAsync(generation);
             }
             UpdateCommands();
         });
     }
 
-    private async Task ObserveRecordingFailureAsync()
+    private async Task ObserveRecordingFailureAsync(int generation)
     {
         ReleaseRecordingBoundary();
         try { await recorder.StopAsync(); }
         catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
-        { if (!closed) ShowError(exception.Message); }
+        { if (!closed && generation == recordingGeneration) ShowError(exception.Message); }
         finally
         {
-            if (!closed)
+            if (!closed && generation == recordingGeneration)
             {
                 durationTimer.Stop();
                 RestoreRecordingAffinity();

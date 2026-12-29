@@ -64,6 +64,18 @@ namespace SnipStudio
 
         internal static string CreatePlainRtf(string text, string fontFamily, float fontSizePixels, FontStyle style, Color color)
         {
+            return BuildPlainRtf(text, fontFamily, fontSizePixels, style, color, true);
+        }
+
+        // Font comparison can try dozens of throwaway sizes for one line.
+        // Use the real editor and RTF stream, without evicting document data.
+        internal static string CreateStyleTrialRtf(string text, string fontFamily, float fontSizePixels, FontStyle style, Color color)
+        {
+            return BuildPlainRtf(text, fontFamily, fontSizePixels, style, color, false);
+        }
+
+        private static string BuildPlainRtf(string text, string fontFamily, float fontSizePixels, FontStyle style, Color color, bool remember)
+        {
             if (text == null) text = "";
             if (text.Length > MaximumTextLength) throw new ArgumentException("Use at most 16,000 characters in one text note.", "text");
             ValidateFontSize(fontSizePixels);
@@ -85,7 +97,7 @@ namespace SnipStudio
             RichEditFormatting.SetStyle(box, FontStyle.Underline, (style & FontStyle.Underline) != 0);
             RichEditFormatting.SetStyle(box, FontStyle.Strikeout, (style & FontStyle.Strikeout) != 0);
             string result = box.Rtf;
-            RememberMetadata(result, box);
+            if (remember) RememberMetadata(result, box);
             box.ClearUndo();
             return result;
         }
@@ -168,19 +180,43 @@ namespace SnipStudio
             }
         }
 
-        private static LayoutEntry Layout(string rtf, float width)
+        // A trial is measured and drawn exactly once. No live editor bitmap
+        // escapes the lock and the caller owns only the composited RGB copy.
+        internal static Bitmap RenderStyleTrial(string rtf, int width, Color background)
+        {
+            lock (gate)
+            using (LayoutEntry trial = Layout(rtf, width, remember: false))
+            {
+                int height = trial.Bitmap.Height;
+                if (height < 1 || height > 512) return null;
+                Bitmap result = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+                try
+                {
+                    using (Graphics graphics = Graphics.FromImage(result))
+                    {
+                        graphics.Clear(background);
+                        graphics.DrawImage(trial.Bitmap, new RectangleF(PointF.Empty, trial.Bitmap.Size),
+                            new RectangleF(0, 0, trial.Bitmap.Width, trial.Bitmap.Height), GraphicsUnit.Pixel);
+                    }
+                    return result;
+                }
+                catch { result.Dispose(); throw; }
+            }
+        }
+
+        private static LayoutEntry Layout(string rtf, float width, bool remember = true)
         {
             if (Single.IsNaN(width) || Single.IsInfinity(width) || width < 0 || width > MaximumDimension)
                 throw new ArgumentOutOfRangeException("width", "Choose a text width between 1 and 32,768 pixels.");
             int layoutWidth = width <= 0 ? MaximumDimension : Math.Max(1, (int)Math.Round(width));
             LayoutKey key = new LayoutKey(rtf, width <= 0 ? 0 : layoutWidth);
             LayoutEntry entry;
-            if (layouts.TryGetValue(key, out entry)) { entry.Used = ++clock; return entry; }
+            if (remember && layouts.TryGetValue(key, out entry)) { entry.Used = ++clock; return entry; }
             ValidateRtf(rtf);
 
             // A matching Rtf property can skip stream-in on a reused control.
             // Measure the saved RTF so an evicted layout renders the same way.
-            RichTextBox box = Load(rtf, forceStreamIn: true);
+            RichTextBox box = Load(rtf, forceStreamIn: true, remember: remember);
             int height;
             float dpiX, dpiY;
             using (Bitmap probe = new Bitmap(1, 1, PixelFormat.Format32bppRgb))
@@ -229,6 +265,12 @@ namespace SnipStudio
                             graphics.DrawImage(nativeAlpha, new Rectangle(0, 0, renderWidth, height), 0, 0, nativeAlpha.Width, nativeAlpha.Height, GraphicsUnit.Pixel);
                         }
                     }
+                }
+                if (!remember)
+                {
+                    entry = new LayoutEntry { Bitmap = transparent };
+                    transparent = null;
+                    return entry;
                 }
                 Rectangle ink = AlphaBounds(transparent);
                 if (width <= 0)
@@ -336,6 +378,8 @@ namespace SnipStudio
                 output = result.LockBits(area, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
                 int bytes = checked(white.Width * 4);
                 byte[] a = new byte[bytes], b = new byte[bytes], row = new byte[bytes];
+                bool uniform = !foreground.IsEmpty;
+                byte fgBlue = foreground.B, fgGreen = foreground.G, fgRed = foreground.R;
                 for (int y = 0; y < white.Height; y++)
                 {
                     Marshal.Copy(IntPtr.Add(light.Scan0, y * light.Stride), a, 0, bytes);
@@ -350,14 +394,27 @@ namespace SnipStudio
                         // Recover grayscale coverage by perceived luminance.
                         int alpha = (red * 54 + green * 183 + blue * 19 + 128) / 256;
                         row[x + 3] = (byte)alpha;
+                        // Handle plain text and empty margins a pixel at a
+                        // time. The row buffer is reused, so clear all channels.
+                        if (alpha == 0)
+                        {
+                            row[x] = row[x + 1] = row[x + 2] = 0;
+                            continue;
+                        }
+                        // Opaque pixels can be RTF highlight/backgrounds,
+                        // not the declared text color. Keep them exact.
+                        if (alpha == 255)
+                        {
+                            row[x] = b[x]; row[x + 1] = b[x + 1]; row[x + 2] = b[x + 2];
+                            continue;
+                        }
+                        if (uniform)
+                        {
+                            row[x] = fgBlue; row[x + 1] = fgGreen; row[x + 2] = fgRed;
+                            continue;
+                        }
                         for (int channel = 0; channel < 3; channel++)
                         {
-                            if (alpha == 0) { row[x + channel] = 0; continue; }
-                            // Opaque pixels can be RTF highlight/backgrounds,
-                            // not the declared text color. Keep them exact.
-                            if (alpha == 255) { row[x + channel] = b[x + channel]; continue; }
-                            if (!foreground.IsEmpty)
-                            { row[x + channel] = channel == 0 ? foreground.B : channel == 1 ? foreground.G : foreground.R; continue; }
                             int coverage = channel == 0 ? blue : channel == 1 ? green : red;
                             int sample = x + channel;
                             // Mixed-color runs have no single foreground hint.
@@ -422,14 +479,16 @@ namespace SnipStudio
             }
             return editor;
         }
-        private static RichTextBox Load(string rtf, bool forceStreamIn = false)
+        private static RichTextBox Load(string rtf, bool forceStreamIn = false, bool remember = true)
         {
             ValidateRtf(rtf);
             RichTextBox box = Editor();
             if (forceStreamIn) box.Clear();
             box.Rtf = rtf;
             if (box.TextLength > MaximumTextLength) throw new ArgumentException("Use at most 16,000 characters in one text note.", "rtf");
-            box.ClearUndo(); RememberMetadata(rtf, box); return box;
+            box.ClearUndo();
+            if (remember) RememberMetadata(rtf, box);
+            return box;
         }
         private static TextMetadata Metadata(string rtf)
         {

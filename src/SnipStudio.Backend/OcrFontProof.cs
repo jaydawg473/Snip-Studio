@@ -60,12 +60,14 @@ internal static partial class OcrFontProof
             Math.Abs(result.TextAngle ?? 0) > 1) return;
         try
         {
+            if (!result.IsCodeLayout) VerifyFileVersions(result, source, token);
             ProtectStandaloneControls(result, source, token);
             RecoverOmittedIdentifiers(result, source, token);
             ReviewInlineCodes(result, source, token);
             RecoverButtonLabels(result, source, token);
             OrderDialogFooter(result, source.Size);
             RecoverWindowCaption(result, source, token);
+            RecoverNativeAlternates(result,source,token);
             RecoverPrintedSymbols(result,source,token);
             RecoverVerticalBars(result,source,token);
             RecoverAlignedClocks(result,source,token);
@@ -188,6 +190,7 @@ internal static partial class OcrFontProof
             if (TryReadLightGrid(result, source, token)) return;
             if (TryReadBandedGrid(result, source, token)) return;
             if (TryReadFlatText(result, source, token)) return;
+            SeparateFileBadges(result, source, token);
             RecoverFileColumns(result, source, token);
             RecoverDesktopRuns(result, source, token);
             var strips = new List<Strip>();

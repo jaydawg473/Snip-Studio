@@ -238,18 +238,31 @@ namespace SnipStudio
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int selectedHeight = result.Height - extraRows;
-                int bottom = FindVisibleBottom(result.Image, selectedHeight);
                 Bitmap original = result.Image.Clone(new Rectangle(0, 0, region.Width, selectedHeight), PixelFormat.Format32bppRgb);
                 var reviewed = new ScrollingCaptureResult(original, result.FrameCount, result.EndReason, result.Detail, result.JoinRows);
                 try
                 {
-                    if (bottom > selectedHeight && bottom <= result.Height)
-                        reviewed.VisibleExtension = result.Image.Clone(new Rectangle(0, 0, region.Width, bottom), PixelFormat.Format32bppRgb);
+                    // Only the continuation is optional. Preserve the accepted
+                    // crop even when extent detection or its allocation fails.
+                    try
+                    {
+                        int bottom = FindVisibleBottom(result.Image, selectedHeight);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (bottom > selectedHeight && bottom <= result.Height)
+                            reviewed.VisibleExtension = result.Image.Clone(new Rectangle(0, 0, region.Width, bottom), PixelFormat.Format32bppRgb);
+                    }
+                    catch (Exception error) when (IsFrameReadFailure(error)) { }
+                    cancellationToken.ThrowIfCancellationRequested();
                     return reviewed;
                 }
-                catch (OutOfMemoryException) { return reviewed; }
                 catch { reviewed.Dispose(); throw; }
             }
+        }
+
+        private static bool IsFrameReadFailure(Exception error)
+        {
+            return error is InvalidOperationException || error is ArgumentException ||
+                error is ExternalException || error is TimeoutException || error is OutOfMemoryException;
         }
 
         private Bitmap TryReadFullView(ScrollingCaptureDriver driver, Rectangle region)
@@ -263,8 +276,7 @@ namespace SnipStudio
                     (long)pane.Width * pane.Height <= 16000000) return pane;
                 pane.Dispose();
             }
-            catch (Exception error) when (error is InvalidOperationException || error is ArgumentException ||
-                error is ExternalException || error is TimeoutException || error is OutOfMemoryException)
+            catch (Exception error) when (IsFrameReadFailure(error))
             {
                 // The ordinary selection is independently validated on read.
             }
@@ -432,8 +444,7 @@ namespace SnipStudio
                     return new ScrollingStitchSession.Reference(pane, top);
                 }
             }
-            catch (Exception error) when (error is InvalidOperationException || error is ArgumentException ||
-                error is ExternalException || error is TimeoutException || error is OutOfMemoryException)
+            catch (Exception error) when (IsFrameReadFailure(error))
             {
                 // A covered or unavailable margin cannot invalidate the selection.
                 return null;
@@ -448,8 +459,14 @@ namespace SnipStudio
                 return result;
             int offset = ScrollingStitchSession.Reference.Displacement(before, after, session.PredictedOffset);
             if (offset == 0)
-                return result.Status == ScrollingAppendStatus.NoReliableOverlap
-                    ? session.AppendTextOverlap(previous, next, result) : result;
+            {
+                // A short line in a large viewport can fall below the motion
+                // threshold. Require a unique, full-resolution translation in
+                // that case. A truly unchanged frame cannot supply one.
+                if (result.Status == ScrollingAppendStatus.Unchanged && FramesIdentical(previous, next))
+                    return result;
+                return session.AppendTextOverlap(previous, next, result);
+            }
             // A blank selection can look identical while text beyond it moves.
             // Demand an unbroken, pixel-exact overlap inside the user's box too.
             if (offset > ScrollingStitchSession.MaximumOffset(next.Height, next.Height))
@@ -464,7 +481,7 @@ namespace SnipStudio
         private ScrollingCaptureResult CompleteStall(ScrollingStitchSession session, ScrollingCaptureDriver driver, Bitmap acceptedFrame,
             ScrollingStitchSession.Reference reference, Action<ScrollingCaptureProgress> report, CancellationToken token)
         {
-            const string noMovement = "The page didn't move. If you're already at the bottom, draw the box down to the last visible line.";
+            const string noMovement = "No scrolling was detected. The bottom is not confirmed. Draw the box down to the last visible line or try a different area.";
             const string stalled = "Scrolling stopped because no new content appeared. The bottom is not confirmed. Review the captured portion.";
             ScrollingCaptureResult result = Complete(session, ScrollingCaptureEndReason.ScrollingStalled,
                 session.FrameCount == 1 ? noMovement : stalled, report);
@@ -507,8 +524,7 @@ namespace SnipStudio
             catch (Exception error)
             {
                 // Failure to read the extra area cannot invalidate the original.
-                if (error is InvalidOperationException || error is ArgumentException || error is ExternalException ||
-                    error is OutOfMemoryException || error is TimeoutException) return result;
+                if (IsFrameReadFailure(error)) return result;
                 result.Dispose();
                 throw;
             }
@@ -567,8 +583,11 @@ namespace SnipStudio
                         return new SettledFrame(ScrollingCaptureEndReason.CaptureFailed,
                             "Capture stopped: " + ex.Message + " The accepted portion is preserved for review.");
                     }
-                    catch (System.ComponentModel.Win32Exception)
+                    catch (Exception ex) when (IsFrameReadFailure(ex))
                     {
+                        // GDI+ can fail after several valid views. Keep the
+                        // accepted prefix, just as for a failed Win32 read.
+                        cancellationToken.ThrowIfCancellationRequested();
                         return new SettledFrame(ScrollingCaptureEndReason.CaptureFailed,
                             "Windows could not read the selected view. The accepted portion is preserved for review.");
                     }
@@ -711,13 +730,16 @@ namespace SnipStudio
             {
                 left = first.LockBits(new Rectangle(0, startFirst, first.Width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 right = second.LockBits(new Rectangle(0, startSecond, first.Width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-                byte[] a = new byte[first.Width * 4], b = new byte[first.Width * 4];
+                int[] a = new int[first.Width], b = new int[first.Width];
                 for (int y = 0; y < height; y++)
                 {
                     Marshal.Copy(IntPtr.Add(left.Scan0, y * left.Stride), a, 0, a.Length);
                     Marshal.Copy(IntPtr.Add(right.Scan0, y * right.Stride), b, 0, b.Length);
-                    for (int x = 0; x < a.Length; x += 4)
-                        if (a[x] != b[x] || a[x + 1] != b[x + 1] || a[x + 2] != b[x + 2]) return false;
+#if NET8_0_OR_GREATER
+                    if (a.AsSpan().SequenceEqual(b)) continue;
+#endif
+                    for (int x = 0; x < a.Length; x++)
+                        if (((a[x] ^ b[x]) & 0x00ffffff) != 0) return false;
                 }
                 return true;
             }
@@ -802,8 +824,8 @@ namespace SnipStudio
                 Rectangle bounds = new Rectangle(Point.Empty, first.Size);
                 left = first.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 right = second.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-                long difference = 0;
-                int changed = 0, samples = 0;
+                const int samples = 64 * 48;
+                int difference = 0, changed = 0;
                 for (int y = 0; y < 48; y++)
                 {
                     int row = Math.Min(first.Height - 1, ((2 * y + 1) * first.Height) / 96);
@@ -815,10 +837,10 @@ namespace SnipStudio
                         int delta = Math.Abs((a & 255) - (b & 255)) + Math.Abs(((a >> 8) & 255) - ((b >> 8) & 255)) + Math.Abs(((a >> 16) & 255) - ((b >> 16) & 255));
                         difference += delta;
                         if (delta > 30) changed++;
-                        samples++;
+                        if (difference > samples * 3 || changed > samples / 200) return false;
                     }
                 }
-                return difference <= (long)samples * 3 && changed <= samples / 200;
+                return true;
             }
             finally
             {

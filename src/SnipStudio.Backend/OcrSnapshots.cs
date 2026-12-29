@@ -165,7 +165,7 @@ public sealed class OcrSnapshot
                 inverted |= MidpointY(bounds) < MidpointY(previous) && !SameTextRow(bounds, previous);
             }
         }
-        bool inspectForm = !result.IsCodeLayout && result.DetectedGrid == null && lines.Count is >= 10 and <= 80;
+        bool inspectForm = !result.IsCodeLayout && result.DetectedGrid == null && lines.Count is >= 8 and <= 80;
         if (!inverted && !inspectForm) return lines;
 
         int[] order = Enumerable.Range(0, lines.Count).OrderBy(index => MidpointY(lines[index].Bounds)).ToArray();
@@ -262,8 +262,10 @@ public sealed class OcrSnapshot
             previousBottom = row.Max(r => r.Bottom);
             start = end;
         }
-        if (rows.Count < 5 || rows[0].Length != 2 || rows[1].Length != 1 ||
-            rows[^1].Length < 2 || rows[^2].Length < 2) return false;
+        if (rows.Count < 5 || rows[^1].Length < 2) return false;
+        if (HasProgressActions(lines, order, rows, height)) return true;
+        if (order.Length < 10 || rows[0].Length != 2 || rows[1].Length != 1 || rows[^2].Length < 2)
+            return false;
 
         int first = 2;
         while (first < rows.Count - 1 && rows[first].Length == 1) first++;
@@ -284,6 +286,33 @@ public sealed class OcrSnapshot
             for (int j = 0; j < row.Length; j++)
                 if (Math.Abs(row[j].Left - columns[j].Left) > height * 2) return false;
         }
+        return true;
+    }
+
+    // A progress value and the last button often occupy the same right-hand
+    // lane. Require one progress row, a single column of details and a detached
+    // pair of compact actions before overriding the provider's column order.
+    private static bool HasProgressActions(List<NativeLine> lines, int[] order, List<RectangleF[]> rows, float height)
+    {
+        int progress = rows[0].Length == 1 ? 1 : 0; // optional title
+        var header = rows[progress];
+        var footer = rows[^1];
+        if (header.Length != 2 || header[1].Width > 8 * height ||
+            header[1].Left - header[0].Right < 6 * height ||
+            Math.Abs(header[1].Right - footer[^1].Right) > 4 * height ||
+            footer[^2].Left - header[0].Left < 8 * height ||
+            footer[^2].Width > 10 * height || footer[^1].Width > 10 * height ||
+            footer.Min(r => r.Top) - rows[^2].Max(r => r.Bottom) < height)
+            return false;
+
+        string value = lines[order[progress + 1]].Text?.Trim() ?? "";
+        if (!value.EndsWith('%') || !decimal.TryParse(value[..^1].TrimEnd().Replace(',', '.'),
+                System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture,
+                out decimal percent) || percent > 100)
+            return false;
+        for (int i = progress + 1; i < rows.Count - 1; i++)
+            if (rows[i].Length != 1 || Math.Abs(rows[i][0].Left - header[0].Left) > 2 * height)
+                return false;
         return true;
     }
 

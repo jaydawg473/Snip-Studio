@@ -496,6 +496,7 @@ internal static partial class OcrFontProof
         float pitch = (Middle(body[^1][0])-Middle(body[0][0]))/(body.Length-1);
         if (pitch is < 15 or > 56 || body.Where((row,i) => row.Count < Math.Max(2,columns-2) ||
             row.Count > columns || Math.Abs(Middle(row[0])-Middle(body[0][0])-i*pitch) > pitch*.2).Any()) return;
+        ReviewInteriorStorage(result, source, rows[0], body, pitch, token);
         if (body.Any(row => row.Count < columns-1 || Math.Abs(row[1].Bounds.Left-body[0][1].Bounds.Left) > 4))
         {
             ReviewStorageColumns(result,source,rows[0],body,pitch,token);
@@ -831,7 +832,7 @@ internal static partial class OcrFontProof
     // A green-channel match alone cannot rule out a colored icon or mark.
     // Require the original RGB raster before relaxing graphic protection.
     private static bool VerifyCellColors(Bitmap source, Strip s, string text, Font face, Bitmap canvas, Graphics g,
-        StringFormat? format = null)
+        StringFormat? format = null, Color? inkColor = null)
     {
         var area = s.Area;
         Color bg = source.GetPixel(area.Left-2,area.Top);
@@ -843,7 +844,7 @@ internal static partial class OcrFontProof
             if (Math.Abs(original[i+2]-bg.R) > Math.Abs(r-bg.R)) r = original[i+2];
         }
         g.Clear(bg);
-        var color = Color.FromArgb(r,s.Pen,b);
+        var color = inkColor ?? Color.FromArgb(r,s.Pen,b);
         if (format == null) DrawCell(g,text,face,Pad,color,bg);
         else
         {
