@@ -43,11 +43,20 @@ internal static partial class Program
         return page;
     }
 
-    private static int RunScrollDesktopFixture(int margin)
+    private static void AddBottomMarker(Bitmap page)
+    {
+        using var g = Graphics.FromImage(page);
+        g.FillRectangle(Brushes.White, 0, page.Height - 94, page.Width, 94);
+        using var font = new Font("Segoe UI", 17, FontStyle.Regular, GraphicsUnit.Pixel);
+        g.DrawString("Last visible message 0007", font, Brushes.Black, 84, page.Height - 55);
+    }
+
+    private static int RunScrollDesktopFixture(int margin, bool atBottom = false)
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         using var page = CreateScrollDesktopPage();
-        using var form = new ScrollDesktopForm(page, margin);
+        if (atBottom) AddBottomMarker(page);
+        using var form = new ScrollDesktopForm(page, margin, atBottom);
         using var timeout = new System.Windows.Forms.Timer { Interval = 75_000 };
         timeout.Tick += (_, _) => form.Close();
         form.Shown += (_, _) =>
@@ -73,9 +82,10 @@ internal static partial class Program
         private int offset;
         private readonly int margin;
 
-        internal ScrollDesktopForm(Bitmap page, int margin)
+        internal ScrollDesktopForm(Bitmap page, int margin, bool atBottom)
         {
             this.page = page;
+            if (atBottom) offset = page.Height - 794;
             this.margin = margin;
             Text = "Snip Studio synthetic scrolling page";
             AutoScaleMode = AutoScaleMode.None;

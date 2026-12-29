@@ -47,6 +47,9 @@ namespace SnipStudio
         public ScrollingCaptureEndReason EndReason { get; private set; }
         public string Detail { get; private set; }
         internal int[] JoinRows { get; private set; }
+        // Optional alternative for explicit review. Image remains the exact
+        // selection and is the only result available to non-interactive callers.
+        internal Bitmap VisibleExtension { get; set; }
         public bool StoppedEarly { get { return EndReason != ScrollingCaptureEndReason.NoFurtherMovement && EndReason != ScrollingCaptureEndReason.UserStopped; } }
 
         internal ScrollingCaptureResult(Bitmap image, int frameCount, ScrollingCaptureEndReason reason, string detail,
@@ -61,6 +64,8 @@ namespace SnipStudio
 
         public void Dispose()
         {
+            if (VisibleExtension != null) VisibleExtension.Dispose();
+            VisibleExtension = null;
             Bitmap image = Image;
             Image = null;
             if (image != null) image.Dispose();
@@ -74,6 +79,7 @@ namespace SnipStudio
     {
         internal Func<Rectangle, CancellationToken, Task> ShowStripAsync;
         internal Func<Bitmap> ReadFrame;
+        internal Func<Bitmap> ReadVisiblePane;
         internal Func<int, bool> ScrollWheel;
         internal Func<ScrollingCaptureInterruption> CheckInterruption;
         internal Func<int, CancellationToken, Task> DelayAsync;
@@ -90,6 +96,7 @@ namespace SnipStudio
     public sealed class ScrollingCaptureService
     {
         internal const int StripFeedbackMilliseconds = 400;
+        internal Func<Bitmap, int, int> FindVisibleBottom { get; set; }
         internal Func<Rectangle, CancellationToken, Task> ShowStripAsync { get; set; }
         internal const int MinimumWidth = 80;
         internal const int MinimumHeight = 100;
@@ -157,6 +164,13 @@ namespace SnipStudio
             Stopwatch duration = Stopwatch.StartNew();
             ScrollingCaptureDriver driver = new ScrollingCaptureDriver { ShowStripAsync = ShowStripAsync };
             driver.ReadFrame = delegate { return ReadFrame(target); };
+            if (FindVisibleBottom != null)
+                driver.ReadVisiblePane = delegate
+                {
+                    TargetWindow pane = target.VisiblePane();
+                    if (pane == null || pane.GetProblem() != null) return null;
+                    return ReadFrame(pane);
+                };
             driver.ScrollWheel = delegate(int delta) { return target.ScrollWheel(delta); };
             driver.CheckInterruption = delegate
             {
@@ -258,8 +272,7 @@ namespace SnipStudio
                                     unchangedCount++;
                                     unchangedWheel += Math.Abs(wheelDelta);
                                     if (unchangedCount >= 4 && unchangedWheel >= 480)
-                                        return Complete(session, ScrollingCaptureEndReason.ScrollingStalled,
-                                            "Automatic scrolling stopped after repeated requests produced no new content. The bottom is not confirmed; this may be the end, a loading pause, or an application that ignores automatic scrolling. Review the captured portion.", report);
+                                        return CompleteStall(session, driver, report, cancellationToken);
                                     // Partial wheel deltas can legitimately be
                                     // accumulated by the destination until 120.
                                     // Respect a smaller step learned during overlap recovery.
@@ -307,6 +320,43 @@ namespace SnipStudio
                 }
             }
             finally { if (acceptedFrame != null) acceptedFrame.Dispose(); }
+        }
+
+        private ScrollingCaptureResult CompleteStall(ScrollingStitchSession session, ScrollingCaptureDriver driver,
+            Action<ScrollingCaptureProgress> report, CancellationToken token)
+        {
+            const string noMovement = "The page didn't move. If you're already at the bottom, draw the box down to the last visible line.";
+            const string stalled = "Scrolling stopped because no new content appeared. The bottom is not confirmed. Review the captured portion.";
+            ScrollingCaptureResult result = Complete(session, ScrollingCaptureEndReason.ScrollingStalled,
+                session.FrameCount == 1 ? noMovement : stalled, report);
+            if (session.FrameCount != 1 || driver.ReadVisiblePane == null || FindVisibleBottom == null) return result;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                if (driver.CheckInterruption() != null) return result;
+                using (Bitmap pane = driver.ReadVisiblePane())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (pane == null || pane.Width != result.Image.Width || pane.Height <= result.Height) return result;
+                    // The page may have loaded or moved since the last wheel
+                    // request. Never combine a different view with the first one.
+                    using (Bitmap prefix = pane.Clone(new Rectangle(Point.Empty, result.Image.Size), PixelFormat.Format32bppRgb))
+                        if (!FramesIdentical(result.Image, prefix)) return result;
+                    int bottom = FindVisibleBottom(pane, result.Height);
+                    token.ThrowIfCancellationRequested();
+                    if (bottom > result.Height && bottom <= pane.Height && driver.CheckInterruption() == null)
+                        result.VisibleExtension = pane.Clone(new Rectangle(0, 0, pane.Width, bottom), PixelFormat.Format32bppRgb);
+                }
+                return result;
+            }
+            catch (OperationCanceledException) { result.Dispose(); throw; }
+            catch (Exception error)
+            {
+                // Failure to read the extra area cannot invalidate the original.
+                if (error is InvalidOperationException || error is ArgumentException || error is ExternalException) return result;
+                result.Dispose();
+                throw;
+            }
         }
 
         private static ScrollingCaptureInterruption CheckDriver(ScrollingCaptureDriver driver, int scrollActions)
@@ -673,6 +723,17 @@ namespace SnipStudio
             return GetLayeredWindowAttributes(window, out key, out alpha, out flags) && (flags & useAlpha) != 0 && alpha == 0;
         }
 
+        internal static Rectangle VisiblePaneBounds(Rectangle region, Rectangle client, Rectangle pane, Rectangle monitor)
+        {
+            Rectangle visible = Rectangle.Intersect(Rectangle.Intersect(client, pane), monitor);
+            if (!visible.Contains(region) || visible.Bottom <= region.Bottom ||
+                region.Width < MinimumWidth || region.Height < MinimumHeight) return Rectangle.Empty;
+            Rectangle candidate = Rectangle.FromLTRB(region.Left, region.Top, region.Right, visible.Bottom);
+            if (candidate.Height > ScrollingStitchSession.MaximumHeight ||
+                (long)candidate.Width * candidate.Height > 16000000L) return Rectangle.Empty;
+            return candidate;
+        }
+
         private sealed class TargetWindow
         {
             internal Rectangle Region;
@@ -713,6 +774,22 @@ namespace SnipStudio
                 return target;
             }
 
+            internal TargetWindow VisiblePane()
+            {
+                Rectangle client;
+                if (!ScrollNative.TryGetClientBounds(recipient, out client)) return null;
+                Rectangle bounds = VisiblePaneBounds(Region, clientBounds, client, Screen.FromRectangle(Region).Bounds);
+                if (bounds.IsEmpty) return null;
+                // Preserve the originally pinned identities, geometry and wheel
+                // target. Never bind another window to obtain a longer image.
+                TargetWindow pane = (TargetWindow)MemberwiseClone();
+                pane.Region = bounds;
+                pane.extensionStart = Region.Bottom;
+                return pane;
+            }
+
+            private int? extensionStart;
+
             internal string GetProblem(bool requireForeground = true)
             {
                 if (!MatchesIdentity(Root, rootThread, rootProcess) || !MatchesIdentity(recipient, recipientThread, recipientProcess))
@@ -728,6 +805,14 @@ namespace SnipStudio
                 IntPtr centerWindow = WindowAtPoint(center);
                 if (centerWindow != recipient)
                     return "The selected scrolling area changed or is covered by another window.";
+                if (extensionStart.HasValue)
+                {
+                    Rectangle pane;
+                    if (!ScrollNative.TryGetClientBounds(recipient, out pane) || !pane.Contains(Region)) return Covered;
+                    for (int y = extensionStart.Value; y < Region.Bottom; y += 16)
+                        if (WindowAtPoint(new ScrollNative.NativePoint(center.X, y)) != recipient) return Covered;
+                    if (WindowAtPoint(new ScrollNative.NativePoint(center.X, Region.Bottom - 1)) != recipient) return Covered;
+                }
                 // Corner and center checks supplement the top-level overlap scan.
                 for (int y = 0; y < 3; y++)
                     for (int x = 0; x < 3; x++)

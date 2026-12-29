@@ -489,6 +489,7 @@ namespace SnipStudio
                     instructionTitle = "Drag around the part that scrolls";
                     instructionDetail = "Leave out fixed headers, sidebars and scrollbars.\n" +
                         "Release to start. Snip Studio scrolls down for you.\n" +
+                        "If the page stays still, review any visible text below the box.\n" +
                         "Choose Finish to review the result. Press Esc to cancel.";
                     AccessibleName = instructionTitle;
                     AccessibleDescription = instructionDetail;

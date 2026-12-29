@@ -12,7 +12,7 @@ internal static partial class Program
 
     // Interactive only. Bind to a freshly launched copy of this test executable.
     // No image data is persisted and no global input or clipboard is used.
-    private static int CheckScrollDesktop(bool edge = false)
+    private static int CheckScrollDesktop(bool edge = false, bool atBottom = false)
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         int exit = 1;
@@ -21,6 +21,11 @@ internal static partial class Program
             Application.Idle -= Start;
             try
             {
+                if (atBottom)
+                {
+                    if (await CheckScrollDesktopAsync(true, false, atBottom: true)) exit = 0;
+                    return;
+                }
                 bool withOutline = await CheckScrollDesktopAsync(true, edge);
                 bool withoutOutline = await CheckScrollDesktopAsync(false, edge);
                 if (withOutline && withoutOutline) exit = 0;
@@ -33,12 +38,14 @@ internal static partial class Program
         return exit;
     }
 
-    private static async Task<bool> CheckScrollDesktopAsync(bool show, bool edge)
+    private static async Task<bool> CheckScrollDesktopAsync(bool show, bool edge, bool atBottom = false)
     {
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var token = cancellation.Token;
         using var expected = CreateScrollDesktopPage();
-        using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, edge ? "--scroll-edge-fixture" : "--scroll-desktop-fixture")
+        if (atBottom) AddBottomMarker(expected);
+        string fixture = atBottom ? "--scroll-bottom-fixture" : edge ? "--scroll-edge-fixture" : "--scroll-desktop-fixture";
+        using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, fixture)
         {
             UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
         }) ?? throw new InvalidOperationException("Could not open the synthetic test page.");
@@ -54,6 +61,7 @@ internal static partial class Program
             if (child.HasExited || child.MainWindowHandle != target || target == 0 ||
                 !Screen.FromRectangle(region).Bounds.Contains(region))
                 throw new InvalidOperationException("Unexpected fixture bounds or window identity.");
+            if (atBottom) region = new Rectangle(region.Left + 52, region.Top, 807, 180);
             using var hud = new CaptureSessionHud(region, cancellation);
             using var outline = show ? new CaptureStripOutline() : null;
             bool activated = false, finish = false;
@@ -64,6 +72,7 @@ internal static partial class Program
             if (GetForegroundWindow() != target || !IsNativeTopMost(hud.Handle) || activated)
                 throw new InvalidOperationException($"Test page was not in front. HUD activation={activated}, topmost={IsNativeTopMost(hud.Handle)}");
             var service = CaptureCoordinator.CreateScrollingService(region, hud, outline, null, token);
+            if (atBottom) service.FindVisibleBottom = VisibleTextExtent.FindBottom;
             if (service.ShowStripAsync is { } flash)
             {
                 service.ShowStripAsync = async (strip, cancel) =>
@@ -85,6 +94,23 @@ internal static partial class Program
                 finish = p.Height >= expected.Height;
             }, () => finish || hud.FinishRequested, token);
             clock.Stop();
+            if (atBottom)
+            {
+                using var original = expected.Clone(new Rectangle(52, expected.Height - 794, 807, 180), expected.PixelFormat);
+                bool kept = ScrollingCaptureService.FramesIdentical(original, result.Image);
+                int height = result.VisibleExtension?.Height ?? 0;
+                bool matches = false;
+                if (height is >= 760 and <= 790)
+                {
+                    using var full = expected.Clone(new Rectangle(52, expected.Height - 794, 807, height), expected.PixelFormat);
+                    matches = ScrollingCaptureService.FramesIdentical(full, result.VisibleExtension);
+                }
+                bool stable = !activated && GetForegroundWindow() == target;
+                Console.WriteLine($"Start at bottom, selection={region.Size}, kept original={kept}, proposed height={height}, " +
+                    $"last line and RGB match={matches}, focus={stable}, views={result.FrameCount}, end={result.EndReason}, elapsed={clock.ElapsedMilliseconds}ms");
+                return kept && matches && stable && flashes == 0 && result.FrameCount == 1 &&
+                    result.EndReason == ScrollingCaptureEndReason.ScrollingStalled;
+            }
             bool same = ScrollingCaptureService.FramesIdentical(expected, result.Image);
             bool focused = !activated && GetForegroundWindow() == target;
             Console.WriteLine($"Outline={show}, size={result.Image.Size}, views={result.FrameCount}, flashes={flashes}, " +

@@ -113,6 +113,7 @@ public static partial class CaptureCoordinator
             using var taskbars = request.HideTaskbars
                 ? global::SnipStudio.TaskbarVisibilityScope.Hide(request.KeepPrimaryTaskbarVisible) : null;
             var service = CreateScrollingService(region, controller, outline, taskbars, linked.Token);
+            if (previewAppearance.HasValue) service.FindVisibleBottom = VisibleTextExtent.FindBottom;
             using var result = await service.CaptureAsync(region, update =>
             {
                 controller.UpdateProgress(update.FrameCount, update.Height, update.Status);
@@ -123,21 +124,29 @@ public static partial class CaptureCoordinator
             controller.FinishAndClose();
             linked.Token.ThrowIfCancellationRequested();
             string? restoreWarning = taskbars?.RestoreAfterCapture();
-            string warning = string.IsNullOrEmpty(restoreWarning) ? result.Detail : result.Detail + " " + restoreWarning;
+            string detail = result.VisibleExtension == null ? result.Detail :
+                "The page didn't move. Review the extra text below your box. Uncheck the option to keep just your selection.";
+            string warning = string.IsNullOrEmpty(restoreWarning) ? detail : detail + " " + restoreWarning;
             if (!string.IsNullOrEmpty(pickerWarning)) warning = pickerWarning + " " + warning;
+            Bitmap selected = result.Image;
             if (previewAppearance is { } appearance)
             {
                 windows.Dispose();
                 linked.Token.ThrowIfCancellationRequested();
                 using var preview = new ScrollingCaptureReview(result.Image, result.JoinRows, result.FrameCount,
-                    warning, result.StoppedEarly, appearance, region);
+                    warning, result.StoppedEarly, appearance, region, result.VisibleExtension);
                 DialogResult answer = request.OwnerWindow == 0
                     ? preview.ShowDialog()
                     : preview.ShowDialog(new CaptureWindowOwner(request.OwnerWindow));
                 linked.Token.ThrowIfCancellationRequested();
                 if (answer != DialogResult.OK) return null;
+                selected = preview.SelectedImage;
+                if (result.VisibleExtension != null)
+                    warning = warning.Replace(detail, selected == result.Image
+                        ? "The page didn't move. Kept the original selection."
+                        : "Included the visible text below the selection. The end of the page wasn't confirmed.");
             }
-            var encoded = await EncodeAsync(result.Image, request, result.FrameCount, warning, result.StoppedEarly, linked.Token);
+            var encoded = await EncodeAsync(selected, request, result.FrameCount, warning, result.StoppedEarly, linked.Token);
             return encoded with { IsScrolling = true };
         }, cancellationToken);
     }
@@ -152,7 +161,7 @@ public static partial class CaptureCoordinator
             token.ThrowIfCancellationRequested();
             // Older Windows builds may not support capture exclusion.
             // Always hide an intersecting HUD for the actual pixel read.
-            bool hideHud = controller.Visible && !controller.IsOutsideCapture;
+            bool hideHud = controller.Visible && (!controller.IsOutsideCapture || bounds != region);
             if (hideHud) controller.Hide();
             try
             {

@@ -5,6 +5,80 @@ using SnipStudio.WinUI.Backend;
 
 internal static partial class Program
 {
+    private static async Task CheckStationaryPageAsync()
+    {
+        Rectangle strip = new(-1160, 90, 807, 180);
+        Rectangle client = new(-1200, 40, 900, 900);
+        Rectangle monitor = new(-1920, 0, 1920, 1080);
+        Rectangle pane = new(-1190, 80, 880, 770);
+        Check(ScrollingCaptureService.VisiblePaneBounds(strip, client, pane, monitor) ==
+            new Rectangle(-1160, 90, 807, 760), "Keep the top and both horizontal edges and stop at the child pane");
+        Check(ScrollingCaptureService.VisiblePaneBounds(strip, client, client, monitor).Bottom == client.Bottom &&
+            ScrollingCaptureService.VisiblePaneBounds(strip, monitor, monitor, new Rectangle(-1920, 0, 1920, 720)).Bottom == 720,
+            "Visible expansion respects client and display limits");
+        Check(ScrollingCaptureService.VisiblePaneBounds(strip, client, strip, monitor).IsEmpty &&
+            ScrollingCaptureService.VisiblePaneBounds(strip, client, new Rectangle(-1120, 80, 880, 770), monitor).IsEmpty,
+            "No extension across panes or below an already complete region");
+
+        using var page = new Bitmap(strip.Width, 760, PixelFormat.Format32bppRgb);
+        using (var g = Graphics.FromImage(page))
+        {
+            g.Clear(Color.White);
+            for (int y = 8; y <= 608; y += 30)
+                for (int x = 32; x < 720; x += 10)
+                    g.FillRectangle(Brushes.DarkSlateGray, x, y, 3, 14);
+        }
+        using var first = page.Clone(new Rectangle(Point.Empty, strip.Size), page.PixelFormat);
+        foreach (var scenario in new[] { "visible", "changed", "covered", "off", "cancel", "no text" })
+        {
+            long time = 0;
+            int wheels = 0, paneReads = 0;
+            using var cts = new CancellationTokenSource();
+            var driver = new ScrollingCaptureDriver
+            {
+                ReadFrame = () => (Bitmap)first.Clone(),
+                ScrollWheel = delta => { wheels++; return delta < 0; },
+                CheckInterruption = () => null!,
+                DelayAsync = (ms, _) => { time += ms; return Task.CompletedTask; },
+                ElapsedMilliseconds = () => time,
+                ReadVisiblePane = () =>
+                {
+                    paneReads++;
+                    if (scenario == "covered") throw new InvalidOperationException("Target changed");
+                    if (scenario == "cancel") cts.Cancel();
+                    var full = (Bitmap)page.Clone();
+                    if (scenario == "changed") full.SetPixel(3, 8, Color.Red);
+                    if (scenario == "no text")
+                    {
+                        using var g = Graphics.FromImage(full);
+                        g.FillRectangle(Brushes.White, 0, strip.Height, full.Width, full.Height - strip.Height);
+                    }
+                    return full;
+                }
+            };
+            var service = new ScrollingCaptureService();
+            if (scenario != "off") service.FindVisibleBottom = VisibleTextExtent.FindBottom;
+            if (scenario == "cancel")
+            {
+                await ExpectAsync<OperationCanceledException>(() => service.CaptureSessionAsync(strip, driver, null!, cts.Token),
+                    "Cancel during visible extent check never returns an extended image");
+                continue;
+            }
+            using var result = await service.CaptureSessionAsync(strip, driver, null!, cts.Token);
+            Check(result.FrameCount == 1 && result.EndReason == ScrollingCaptureEndReason.ScrollingStalled &&
+                result.StoppedEarly && wheels == 4 && paneReads == (scenario == "off" ? 0 : 1) &&
+                ScrollingCaptureService.FramesIdentical(first, result.Image), "Retain the exact original on a stationary page: " + scenario);
+            if (scenario == "visible")
+            {
+                using var expected = page.Clone(new Rectangle(0, 0, 807, 629), page.PixelFormat);
+                Check(ScrollingCaptureService.FramesIdentical(expected, result.VisibleExtension),
+                    "An 807 x 180 selection at the bottom includes the last line and margin with no missing or repeated pixels");
+            }
+            else Check(result.VisibleExtension == null, "No extra content for " + scenario);
+        }
+        completedGroups.Add("Stationary one-view selection, exact visible extension, pane bounds, interruption and fallback");
+    }
+
     private static async Task CheckCaptureFailureRecoveryAsync()
     {
         await CheckCaptureCountdownCancellationAsync();

@@ -14,9 +14,13 @@ internal sealed class ScrollingCaptureReview : Form
     private readonly Font summaryFont;
     private readonly Icon? reviewIcon;
     private readonly System.Windows.Forms.Timer promotion = new() { Interval = 1200 };
+    private readonly ScrollingPreviewCanvas canvas;
+
+    // The caller owns both bitmaps. Encode exactly the one on screen when accepted.
+    internal Bitmap SelectedImage => canvas.Image;
 
     internal ScrollingCaptureReview(Bitmap image, int[] joinRows, int count, string detail, bool partial,
-        ScrollingReviewAppearance appearance, Rectangle captureRegion)
+        ScrollingReviewAppearance appearance, Rectangle captureRegion, Bitmap? visibleExtension = null)
     {
         bool highContrast = SystemInformation.HighContrast;
         bool dark = !highContrast && appearance == ScrollingReviewAppearance.Dark;
@@ -56,10 +60,12 @@ internal sealed class ScrollingCaptureReview : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
+        string Dimensions(Bitmap source) =>
+            $"{source.Width:N0} × {source.Height:N0} px   ·   {count:N0} captured {(count == 1 ? "view" : "views")}";
         var summary = new Label
         {
             AutoSize = true, Dock = DockStyle.Fill, Font = summaryFont,
-            Text = $"{image.Width:N0} × {image.Height:N0} px   ·   {count:N0} captured {(count == 1 ? "view" : "views")}",
+            Name = "CaptureDimensions", Text = Dimensions(visibleExtension ?? image),
             Margin = new Padding(0, 0, 0, 4)
         };
         var status = new Label
@@ -68,8 +74,9 @@ internal sealed class ScrollingCaptureReview : Form
             ForeColor = muted, Visible = !string.IsNullOrWhiteSpace(detail),
             Margin = new Padding(0, 0, 0, 12)
         };
-        var canvas = new ScrollingPreviewCanvas(image, joinRows)
+        canvas = new ScrollingPreviewCanvas(visibleExtension ?? image, joinRows)
         {
+            Name = "CapturePreview",
             Dock = DockStyle.Fill,
             Margin = Padding.Empty,
             BackColor = highContrast ? SystemColors.Window : dark ? Color.FromArgb(24, 25, 29) : Color.FromArgb(234, 239, 246),
@@ -88,14 +95,33 @@ internal sealed class ScrollingCaptureReview : Form
         AddZoom("Fit width", ScrollPreviewZoom.Width);
         AddZoom("Fit image", ScrollPreviewZoom.Image);
         AddZoom("100%", ScrollPreviewZoom.Actual);
-        MarkZoom(ScrollPreviewZoom.Width);
-        var joins = new CheckBox
+        if (visibleExtension != null)
         {
-            Text = "Show stitch joins", AutoSize = true, Enabled = joinRows.Length > 0,
-            Margin = new Padding(8, 9, 0, 0)
-        };
-        joins.CheckedChanged += (_, _) => canvas.SetJoinVisibility(joins.Checked);
-        toolbar.Controls.Add(joins);
+            canvas.SetView(ScrollPreviewZoom.Image);
+            MarkZoom(ScrollPreviewZoom.Image);
+            var include = new CheckBox
+            {
+                Name = "IncludeVisibleText", Text = "Include visible text below selection",
+                AutoSize = true, Checked = true, Margin = new Padding(8, 9, 0, 0)
+            };
+            include.CheckedChanged += (_, _) =>
+            {
+                canvas.SetImage(include.Checked ? visibleExtension : image);
+                summary.Text = Dimensions(SelectedImage);
+            };
+            toolbar.Controls.Add(include);
+        }
+        else
+        {
+            MarkZoom(ScrollPreviewZoom.Width);
+            var joins = new CheckBox
+            {
+                Text = "Show stitch joins", AutoSize = true, Enabled = joinRows.Length > 0,
+                Margin = new Padding(8, 9, 0, 0)
+            };
+            joins.CheckedChanged += (_, _) => canvas.SetJoinVisibility(joins.Checked);
+            toolbar.Controls.Add(joins);
+        }
 
         var actions = new FlowLayoutPanel
         {
@@ -214,7 +240,7 @@ internal sealed class ScrollingCaptureReview : Form
 
     private sealed class ScrollingPreviewCanvas : ScrollableControl
     {
-        private readonly Bitmap image;
+        internal Bitmap Image { get; private set; }
         private readonly int[] joinRows;
         private ScrollPreviewZoom view;
         private bool showJoins;
@@ -224,12 +250,18 @@ internal sealed class ScrollingCaptureReview : Form
 
         internal ScrollingPreviewCanvas(Bitmap image, int[] joinRows)
         {
-            this.image = image;
+            Image = image;
             this.joinRows = joinRows;
             AutoScroll = true;
             TabStop = true;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        internal void SetImage(Bitmap source)
+        {
+            Image = source;
+            SetView(view);
         }
 
         internal void SetView(ScrollPreviewZoom mode)
@@ -253,6 +285,7 @@ internal sealed class ScrollingCaptureReview : Form
 
         private void ArrangeImage()
         {
+            Bitmap image = Image;
             if (arranging || image is null) return;
             arranging = true;
             try
@@ -307,6 +340,7 @@ internal sealed class ScrollingCaptureReview : Form
         {
             base.OnPaint(e);
             if (zoom <= 0) return;
+            Bitmap image = Image;
             Point offset = AutoScrollPosition;
             float imageWidth = image.Width * zoom;
             float left = Math.Max(ViewMargin, (ClientSize.Width - imageWidth) / 2) + offset.X;

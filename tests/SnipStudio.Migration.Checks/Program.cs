@@ -27,6 +27,8 @@ internal static partial class Program
         if (args is ["--scroll-edge-check"]) return CheckScrollDesktop(edge: true);
         if (args is ["--scroll-desktop-fixture"]) return RunScrollDesktopFixture(12);
         if (args is ["--scroll-desktop-check"]) return CheckScrollDesktop();
+        if (args is ["--scroll-bottom-fixture"]) return RunScrollDesktopFixture(12, atBottom: true);
+        if (args is ["--scroll-bottom-check"]) return CheckScrollDesktop(atBottom: true);
         if (args.Length == 3 && args[0] == "--ocr-worker-checks" && args[1] == "--output")
         {
             try { return CheckWorkerLifecycle(args[2]).GetAwaiter().GetResult(); }
@@ -228,6 +230,9 @@ internal static partial class Program
         completedGroups.Add("Capture request rejection and pre-canceled calls without desktop input");
         CheckScreenshotModePicker(output);
         completedGroups.Add("Screenshot mode picker switches capture targets and preserves frozen pixels");
+        CheckVisibleTextExtent();
+        CheckVisibleExtensionReview();
+        await CheckStationaryPageAsync();
         CheckCaptureDelayHud(output);
         completedGroups.Add("Compact capture countdown layout, timer and cancellation");
         await CheckWindowsShareAttachmentAsync();
