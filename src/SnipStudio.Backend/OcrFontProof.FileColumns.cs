@@ -345,6 +345,31 @@ internal static partial class OcrFontProof
         }
     }
 
+    // Repeated unit suffixes may be classified as the next column's
+    // leading graphic. Restore only if the complete amount, separator and
+    // suffix reproduce all RGB channels and the mark is the final word.
+    private static bool ConfirmStorageUnit(Bitmap image, Strip strip, RectangleF mark,
+        Bitmap canvas, Graphics g, StringFormat format, CancellationToken token)
+    {
+        if (strip.Row.Words.Count!=2 || strip.Area.Left<2 ||
+            !((RectangleF)strip.Area).Contains(mark)) return false;
+        var unit=strip.Row.Words[1].Bounds;
+        if (Math.Abs(unit.Left-mark.Left)>1 || Math.Abs(unit.Right-mark.Right)>1 ||
+            Math.Abs(unit.Top-mark.Top)>1 || Math.Abs(unit.Bottom-mark.Bottom)>1) return false;
+        foreach (var hint in new[]{TextRenderingHint.ClearTypeGridFit,TextRenderingHint.AntiAliasGridFit})
+        {
+            g.TextRenderingHint=hint;
+            foreach (int size in Enumerable.Range(10,17).OrderBy(n=>Math.Abs(n-strip.H*1.25)))
+            foreach (string family in new[]{"Segoe UI","Tahoma","Calibri","Arial","Consolas"})
+            {
+                token.ThrowIfCancellationRequested();
+                using var font=new Font(family,size,GraphicsUnit.Pixel);
+                if (VerifyCellColors(image,strip,strip.Row.Text,font,canvas,g,format)) return true;
+            }
+        }
+        return false;
+    }
+
     // Archive and disk tools can right-align several size columns. Treat
     // their headers as anchors only when each has a quorum of numeric cells.
     private static void ReviewStorageColumns(TextRecognitionResult result, Bitmap source,
@@ -380,21 +405,32 @@ internal static partial class OcrFontProof
             foreach (var row in body)
             {
                 token.ThrowIfCancellationRequested();
-                if (row.Any(anchor.Contains)) continue;
                 int y=(int)Math.Round(row.Average(l=>l.Bounds.Top+l.Bounds.Height/2));
                 int half=(int)(pitch*.42);
                 var box=Rectangle.FromLTRB(left,y-half,right+4,y+half);
-                if (!frame.Contains(box) || result.ProtectedGraphics.Any(p=>p.IntersectsWith(box)) ||
-                    result.Lines.Any(l=>l.ExcludedGraphicBounds.IntersectsWith(box))) continue;
+                if (!frame.Contains(box)) continue;
+                var marks=result.ProtectedGraphics.Where(p=>p.IntersectsWith(box)).ToArray();
+                var owners=result.Lines.Where(l=>l.ExcludedGraphicBounds.IntersectsWith(box)).ToArray();
+                if (marks.Length==0 && row.Any(anchor.Contains)) continue;
+                if (marks.Length!=owners.Length || marks.Length>1 ||
+                    marks.Length==1 && (!row.Contains(owners[0]) || owners[0].ExcludedGraphicBounds!=marks[0] ||
+                        owners[0].Bounds.Left<=right || !box.Contains(Rectangle.Ceiling(marks[0])))) continue;
                 var existing=result.Lines.Where(l=>l.Bounds.IntersectsWith(box)).ToArray();
                 if (existing.Length>1 || existing.Length==1 && (!row.Contains(existing[0]) ||
                     !existing[0].RecognitionClipBounds.IsEmpty || !box.Contains(Rectangle.Ceiling(existing[0].Bounds)) ||
-                    !Regex.IsMatch(existing[0].Text,@"\A[IlO]\s?[KMGT]i?B\z"))) continue;
-                var line=new TextLineRegion { Text="" };
+                    !existing[0].ExcludedGraphicBounds.IsEmpty ||
+                    !anchor.Contains(existing[0]) && !Regex.IsMatch(existing[0].Text,@"\A[IlO]\s?[KMGT]i?B\z"))) continue;
+                var line=new TextLineRegion { Text=existing.FirstOrDefault()?.Text ?? "" };
                 if (Crop(source,line,box) is not { } strip || Math.Abs(strip.Area.Right-right)>4 ||
                     ++probes>8 || budget.Exhausted ||
                     !ReadProportionalCells(new[]{strip},seeds,canvas,g,format,budget,token) ||
                     !StorageSize.IsMatch(line.Text)) continue;
+                if (marks.Length==1)
+                {
+                    if (!ConfirmStorageUnit(source,strip,marks[0],canvas,g,format,token)) continue;
+                    owners[0].ExcludedGraphicBounds=RectangleF.Empty;
+                    result.ProtectedGraphics.Remove(marks[0]);
+                }
                 line.RecognitionClipBounds=Rectangle.Inflate(strip.Area,1,1);
                 if (existing.Length==1) result.Lines[result.Lines.IndexOf(existing[0])]=line;
                 else result.Lines.Add(line);
