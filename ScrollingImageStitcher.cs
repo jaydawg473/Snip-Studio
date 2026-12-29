@@ -50,6 +50,7 @@ namespace SnipStudio
         // next step instead of treating all captured chrome as scrolling space.
         internal int ScrollableHeight { get; private set; }
         internal Rectangle LatestStrip { get; private set; }
+        internal int PredictedOffset { get; set; }
 
         internal ScrollingStitchSession(Bitmap firstFrame)
         {
@@ -87,7 +88,8 @@ namespace SnipStudio
 
                 int top = StableEdge(previous, next, true);
                 int bottom = StableEdge(previous, next, false);
-                Match best = FindMatch(previous, next, top, bottom);
+                Match best = MeasureDisplacement(previous, next, top, bottom, PredictedOffset)
+                    ?? FindMatch(previous, next, top, bottom);
                 if (best == null)
                     return Result(ScrollingAppendStatus.NoReliableOverlap, 0, 0, 0, "A unique overlap could not be confirmed. The accepted image has been kept.");
 
@@ -256,6 +258,47 @@ namespace SnipStudio
         {
             int minimumOverlap = Math.Max(24, frameHeight / 10);
             return Math.Min(frameHeight * 4 / 5, bodyHeight - minimumOverlap);
+        }
+
+        // Use the response to the previous wheel command as a prediction, not
+        // a guaranteed distance. Correlate vertical contrast profiles to measure
+        // actual motion, including a clipped final step. The old 72-row probe
+        // can miss entire lines in a tall view with widely spaced chat bubbles.
+        private static Match MeasureDisplacement(SampleFrame a, SampleFrame b, int top, int bottom, int predicted)
+        {
+            int body = a.Height - top - bottom;
+            int maximum = MaximumOffset(a.Height, body);
+            if (body < Math.Max(64, a.Height / 5) || body > 4096 || maximum < 1) return null;
+            int best = 0;
+            double peak = 0, runnerUp = 0;
+            if (predicted < 1 || predicted > maximum) predicted = 1;
+            for (int step = 0; step < maximum; step++)
+            {
+                int offset = (predicted - 1 + step) % maximum + 1;
+                int length = body - offset;
+                double xy = 0, xx = 0, yy = 0, sx = 0, sy = 0;
+                for (int row = top; row < top + length; row++)
+                {
+                    double x = a.Energy[row + offset], y = b.Energy[row];
+                    sx += x; sy += y;
+                    xy += x * y; xx += x * x; yy += y * y;
+                }
+                // Normalized cross-correlation removes constant background.
+                double varianceX = length * xx - sx * sx, varianceY = length * yy - sy * sy;
+                if (varianceX <= 0.001 || varianceY <= 0.001) continue;
+                double score = (length * xy - sx * sy) / Math.Sqrt(varianceX * varianceY);
+                if (score > peak) { runnerUp = peak; peak = score; best = offset; }
+                else if (score > runnerUp) runnerUp = score;
+                // Two nearly identical displacements cannot yield a unique peak.
+                if (runnerUp > .97) return null;
+            }
+            if (best == 0 || peak < .97 || peak - runnerUp < .03) return null;
+            // Never use the projection by itself. Validate both boundaries and
+            // all rows at the measured offset before any history is mutated.
+            if (!OverlapBoundariesMatch(a, b, best, top, bottom)) return null;
+            double error = Score(a, b, best, top, bottom, true, false);
+            if (error > .35) return null;
+            return new Match(best, error) { Confidence = Math.Min(1.0, peak - error / 4.0) };
         }
 
         private static Match FindMatch(SampleFrame a, SampleFrame b, int top, int bottom)

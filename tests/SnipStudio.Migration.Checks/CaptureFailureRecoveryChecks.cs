@@ -22,6 +22,7 @@ internal static partial class Program
         await CheckScrollingFrameTimeoutAsync();
         await CheckScrollingPreviewJoinRowsAsync();
         await CheckLongScrollStepsAsync();
+        await CheckTallChatScrollAsync();
         CheckTaskbarRestorationWarning(rejectRestoreRequest: true, observeRestoredTaskbar: false);
         CheckTaskbarRestorationWarning(rejectRestoreRequest: false, observeRestoredTaskbar: false);
         CheckTaskbarRestorationWarning(rejectRestoreRequest: false, observeRestoredTaskbar: true);
@@ -150,12 +151,97 @@ internal static partial class Program
         }
     }
 
+    private static async Task CheckTallChatScrollAsync()
+    {
+        const int width = 911, viewport = 794, offset = 120;
+        var region = new Rectangle(0, 0, width, viewport);
+        using var page = new Bitmap(width, viewport + offset, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(page))
+        {
+            g.Clear(Color.White);
+            g.FillRectangle(Brushes.SteelBlue, 4, 0, 670, 3);
+            g.FillRectangle(Brushes.Navy, 44, page.Height - 3, 480, 3);
+            // Each line and its transitions lie between the 72 probe rows.
+            foreach (int y in new[] { 215, 357, 547, 689, 737 })
+                g.FillRectangle(Brushes.MidnightBlue, y % 153, y, 110 + y % 317, 5);
+        }
+        using var first = page.Clone(region, page.PixelFormat);
+        using var next = page.Clone(new Rectangle(0, offset, width, viewport), page.PixelFormat);
+        using (var session = new ScrollingStitchSession(first) { PredictedOffset = 237 })
+        {
+            var appended = session.Append(next);
+            using var image = session.BuildImage();
+            Check(appended.Status == ScrollingAppendStatus.Accepted && appended.Offset == offset &&
+                ScrollingCaptureService.FramesIdentical(page, image),
+                "Tall sparse lines recover the actual displacement even with an incorrect wheel estimate");
+        }
+
+        // Exercise an ordinary chat with repeated link text, irregular gaps,
+        // a right-aligned bubble, and a temporarily incomplete first render.
+        using (var g = Graphics.FromImage(page))
+        using (var font = new Font("Segoe UI", 16, GraphicsUnit.Pixel))
+        {
+            g.Clear(Color.White);
+            g.DrawString("The report and charts are ready for review.", font, Brushes.Black, 60, 15);
+            g.DrawString("Open preview", font, Brushes.Blue, 60, 95);
+            g.FillRectangle(Brushes.WhiteSmoke, 460, 193, 366, 48);
+            g.DrawString("Are the labels centered?", font, Brushes.Black, 486, 205);
+            g.DrawString("Updated the toolbar and preview.", font, Brushes.Black, 60, 344);
+            g.DrawString("Open preview", font, Brushes.Blue, 60, 442);
+            g.DrawString("Summary of changes", font, Brushes.Black, 60, 627);
+            g.DrawString("One more message below the first view.", font, Brushes.Black, 60, 824);
+        }
+        foreach (bool completes in new[] { true, false })
+        {
+            int wheels = 0;
+            long clock = 0;
+            bool done = false;
+            var driver = new ScrollingCaptureDriver
+            {
+                ReadFrame = () =>
+                {
+                    if (wheels == 0) return page.Clone(region, page.PixelFormat);
+                    if (completes && clock >= 650)
+                        return page.Clone(new Rectangle(0, offset, width, viewport), page.PixelFormat);
+                    var loading = new Bitmap(width, viewport, page.PixelFormat);
+                    using var g = Graphics.FromImage(loading);
+                    g.Clear(Color.AliceBlue);
+                    g.DrawString("Loading…", SystemFonts.DefaultFont, Brushes.Black, 45, 62);
+                    return loading;
+                },
+                ScrollWheel = _ => { wheels++; return true; },
+                DelayAsync = (ms, _) => { clock += ms; return Task.CompletedTask; },
+                CheckInterruption = () => done ? new ScrollingCaptureInterruption(ScrollingCaptureEndReason.UserStopped, "Finish") : null!,
+                ElapsedMilliseconds = () => clock
+            };
+            using var result = await new ScrollingCaptureService().CaptureSessionAsync(region, driver,
+                update => done = update.FrameCount == 2, CancellationToken.None);
+            using var original = page.Clone(region, page.PixelFormat);
+            Check(completes
+                ? wheels == 1 && result.FrameCount == 2 && ScrollingCaptureService.FramesIdentical(page, result.Image)
+                : wheels == 2 && result.EndReason == ScrollingCaptureEndReason.NoReliableOverlap &&
+                    result.FrameCount == 1 && ScrollingCaptureService.FramesIdentical(original, result.Image),
+                completes ? "Delayed chat paint is reread without scrolling back" : "Unverifiable reverse preserves only the first view");
+        }
+        using (var g = Graphics.FromImage(page))
+        {
+            g.Clear(Color.White);
+            for (int y = 0; y < page.Height; y += 40) g.FillRectangle(Brushes.Black, 55, y, 345, 9);
+        }
+        using var repeated = page.Clone(region, page.PixelFormat);
+        using var shifted = page.Clone(new Rectangle(0, 77, width, viewport), page.PixelFormat);
+        using var ambiguous = new ScrollingStitchSession(repeated) { PredictedOffset = 77 };
+        Check(ambiguous.Append(shifted).Status == ScrollingAppendStatus.NoReliableOverlap && ambiguous.FrameCount == 1,
+            "Even a correct prediction cannot authorize a seam between identical repeated rows");
+    }
+
     private static async Task CheckLongScrollStepsAsync()
     {
         const int width = 855, viewport = 450, height = 2397;
         Check(ScrollingCaptureService.ChooseWheelDelta(120, 120, viewport, .85) == 112 &&
-            ScrollingCaptureService.ChooseWheelDelta(120, 120, viewport, 1) == 240 &&
-            ScrollingCaptureService.ChooseWheelDelta(120, 300, viewport, 1) == 108,
+            ScrollingCaptureService.ChooseWheelDelta(120, 120, viewport, 1) == 337 &&
+            ScrollingCaptureService.ChooseWheelDelta(120, 120, 794, 1) == 595 &&
+            ScrollingCaptureService.ChooseWheelDelta(120, 300, viewport, 1) == 135,
             "Animated content keeps conservative steps and fast wheel targets are scaled down");
         // A 1,000 px viewport with 400 px fixed on each side of a 200 px
         // scrolling body needs 100 px of shared content. At half a pixel per
@@ -174,7 +260,7 @@ internal static partial class Program
                 graphics.FillRectangle(Brushes.SlateBlue, random.Next(320, 700), y + 3, random.Next(20, 120), 12);
             }
         }
-        foreach (string mode in new[] { "Previous 25% step", "Adaptive", "Adaptive with overshoot", "Small step after idle" })
+        foreach (string mode in new[] { "Previous 25% step", "Two-notch cap", "Adaptive", "Adaptive with overshoot", "Small step after idle" })
         {
             int y = 0, wheels = 0, reversals = 0;
             long clock = 0;
@@ -197,6 +283,7 @@ internal static partial class Program
                     // One pixel per wheel unit, except a target that accelerates large jumps.
                     // Replay the previous 25% policy through the same sampling and stitching loop.
                     if (previous && wheels > 0) delta = -(viewport / 4);
+                    if (mode == "Two-notch cap" && wheels > 0) delta = -240;
                     if (delta > 0) reversals++;
                     wheels++;
                     int motion = overshoot && Math.Abs(delta) > 120 ? delta * 2 : delta;
@@ -228,7 +315,8 @@ internal static partial class Program
                     && strips.Sum(strip => strip.Height) == height - viewport,
                     mode + " flashes once per accepted join and only for newly captured rows");
             Check(previous ? result.FrameCount == 19 : overshoot ? reversals == 1 && result.FrameCount < 19 :
-                result.FrameCount == 10 && clock == 3240, mode + " has the expected step and recovery count");
+                mode == "Two-notch cap" ? result.FrameCount == 10 && clock == 3240 :
+                result.FrameCount == 8 && clock == 2520, mode + " has the expected step and recovery count");
         }
     }
 

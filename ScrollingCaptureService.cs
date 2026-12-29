@@ -95,6 +95,7 @@ namespace SnipStudio
         internal const int MinimumHeight = 100;
         public const int MaximumDurationSeconds = 180;
         public const int MaximumScrollActions = 300;
+        private const int MaximumWheelDelta = 5 * 120;
         private const int RecoveryDelayMilliseconds = 180;
         private const int SettleSampleMilliseconds = 120;
         private const int FastSampleMilliseconds = 60;
@@ -181,7 +182,8 @@ namespace SnipStudio
                 {
                     Report(report, session, "Captured the first view. Scrolling down...");
                     int wheelDelta = -120, scrollActions = 0, unchangedCount = 0, unchangedWheel = 0;
-                    int wheelCeiling = 240;
+                    int wheelCeiling = MaximumWheelDelta;
+                    double pixelsPerUnit = 0;
                     while (scrollActions < MaximumScrollActions)
                     {
                         // Native delays yield the UI; virtual completed delays keep
@@ -206,7 +208,27 @@ namespace SnipStudio
                             using (SettledFrame settled = await WaitForSettledFrameAsync(driver, region, acceptedFrame, false, cancellationToken))
                             {
                                 if (settled.Image == null) return Complete(session, settled.Reason, settled.Detail, report);
+                                session.PredictedOffset = (int)Math.Round(pixelsPerUnit * Math.Abs(wheelDelta));
                                 ScrollingAppendResult appended = session.Append(settled.Image);
+                                if (appended.Status == ScrollingAppendStatus.NoReliableOverlap)
+                                {
+                                    // Some pages temporarily paint a placeholder while loading.
+                                    // Recheck the same position once before reversing the wheel.
+                                    Report(report, session, "Waiting for the page to finish drawing...");
+                                    cancellationToken.ThrowIfCancellationRequested();
+                                    await driver.DelayAsync(300, cancellationToken);
+                                    using (SettledFrame refreshed = await WaitForSettledFrameAsync(driver, region, acceptedFrame, false, cancellationToken))
+                                    {
+                                        if (refreshed.Image == null) return Complete(session, refreshed.Reason, refreshed.Detail, report);
+                                        if (!FramesIdentical(settled.Image, refreshed.Image))
+                                        {
+                                            settled.Image.Dispose();
+                                            settled.Image = refreshed.Image;
+                                            refreshed.Image = null;
+                                            appended = session.Append(settled.Image);
+                                        }
+                                    }
+                                }
                                 if (appended.Status == ScrollingAppendStatus.Accepted)
                                 {
                                     acceptedFrame.Dispose();
@@ -215,6 +237,7 @@ namespace SnipStudio
                                     unchangedCount = unchangedWheel = 0;
                                     // Don't repeat a jump that already required backing up on this page.
                                     if (recoveryAttempts > 0) wheelCeiling = Math.Min(wheelCeiling, Math.Abs(wheelDelta));
+                                    pixelsPerUnit = (double)appended.Offset / Math.Abs(wheelDelta);
                                     int nextDelta = ChooseWheelDelta(Math.Abs(wheelDelta), appended.Offset,
                                         session.ScrollableHeight, appended.Confidence, region.Height);
                                     wheelDelta = -Math.Min(wheelCeiling, nextDelta);
@@ -266,10 +289,10 @@ namespace SnipStudio
                                 // every source RGB pixel to match the owned base.
                                 if (!FramesIdentical(acceptedFrame, recovered.Image))
                                     return Complete(session, ScrollingCaptureEndReason.NoReliableOverlap,
-                                        "The page changed or did not return to the previous view, so capture stopped instead of guessing a join. The accepted portion is preserved for review.", report);
+                                        "The page changed or scrolled back to a different position. Try selecting just the moving text, leaving out fixed controls. You can keep the portion shown here.", report);
                             }
                             recoveryAttempts++;
-                            wheelDelta = -Math.Max(30, Math.Abs(wheelDelta) / 2);
+                            wheelDelta = -Math.Max(30, Math.Min(120, Math.Abs(wheelDelta) / 2));
                         }
                     }
                     return Complete(session, ScrollingCaptureEndReason.LimitReached,
@@ -451,13 +474,13 @@ namespace SnipStudio
         internal static int ChooseWheelDelta(int currentDelta, int actualOffset, int scrollableHeight, double confidence, int frameHeight = 0)
         {
             if (actualOffset <= 0 || scrollableHeight < 1) return 120;
-            // Aim for 40% overlap on clean matches. Keep more shared pixels on
-            // animated or uncertain pages and never send more than two notches.
-            double fraction = confidence >= 0.90 ? 0.60 : 0.25;
+            // Leave a quarter of the moving area to confirm the join. A wheel
+            // command is not a distance, so use this window's measured response.
+            double fraction = confidence >= 0.90 ? 0.75 : 0.25;
             int safeOffset = ScrollingStitchSession.MaximumOffset(frameHeight > 0 ? frameHeight : scrollableHeight, scrollableHeight);
             double target = Math.Min(scrollableHeight * fraction, Math.Max(1, Math.Min(safeOffset, scrollableHeight - 32)));
             double requested = Math.Floor(target * Math.Max(30, currentDelta) / actualOffset);
-            return (int)Math.Max(30, Math.Min(240, requested));
+            return (int)Math.Max(30, Math.Min(MaximumWheelDelta, requested));
         }
 
         // Recovery requires every source RGB pixel, not the sparse settling or
@@ -777,7 +800,7 @@ namespace SnipStudio
                 // Recheck immediately before each bounded dispatch, including
                 // recovery, without retargeting or moving the pointer.
                 if (GetProblem() != null) return false;
-                if (delta == 0 || delta < -240 || delta > 240) throw new ArgumentOutOfRangeException("delta");
+                if (delta == 0 || delta < -MaximumWheelDelta || delta > MaximumWheelDelta) throw new ArgumentOutOfRangeException("delta");
                 int wheel = unchecked((int)((uint)(ushort)(short)delta << 16));
                 int coordinates = unchecked((int)((uint)(ushort)center.X | ((uint)(ushort)center.Y << 16)));
                 UIntPtr ignored;
