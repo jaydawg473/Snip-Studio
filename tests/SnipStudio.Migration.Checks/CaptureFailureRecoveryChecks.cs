@@ -9,6 +9,16 @@ internal static partial class Program
     {
         await CheckCaptureCountdownCancellationAsync();
         completedGroups.Add("Capture countdown honors HUD and operation cancellation on the final tick");
+        var region = new Rectangle(-500, 20, 300, 400);
+        var neighbor = new Rectangle(-207, 100, 150, 320);
+        Check(!ScrollingCaptureService.CoversRegion(region, new Rectangle(-300, 200, 0, 120), null) &&
+            !ScrollingCaptureService.CoversRegion(region, neighbor, new Rectangle(-200, 101, 140, 310)),
+            "Zero-area windows and invisible resize margins cannot block a scrolling selection");
+        Check(ScrollingCaptureService.CoversRegion(region, neighbor, new Rectangle(-201, 101, 140, 310)) &&
+            ScrollingCaptureService.CoversRegion(region, neighbor, null) &&
+            ScrollingCaptureService.CoversRegion(region, neighbor, Rectangle.Empty) &&
+            ScrollingCaptureService.CoversRegion(region, neighbor, new Rectangle(50, 75, 20, 20)),
+            "One visible pixel blocks capture and missing or inconsistent frame data uses the original bounds");
         await CheckScrollingFrameTimeoutAsync();
         await CheckScrollingPreviewJoinRowsAsync();
         CheckTaskbarRestorationWarning(rejectRestoreRequest: true, observeRestoredTaskbar: false);
@@ -147,7 +157,14 @@ internal static partial class Program
             graphics.DrawString("Synthetic scroll review", SystemFonts.DefaultFont, Brushes.Navy, 12, 16);
         }
         using var owner = new Form { Text = "Snip Studio review test", ShowInTaskbar = false };
+        owner.Opacity = 0;
         owner.Show();
+        if (!ScrollingCaptureService.IsFullyInvisible(owner.Handle)) return 1;
+        owner.Opacity = 0.75;
+        if (ScrollingCaptureService.IsFullyInvisible(owner.Handle)) return 1;
+        owner.Opacity = 1;
+        if (ScrollingCaptureService.IsFullyInvisible(owner.Handle)) return 1;
+        Console.WriteLine("Zero, partial and full window opacity checks passed.");
         foreach (var screen in Screen.AllScreens)
         {
             using var review = new ScrollingCaptureReview(image, [400], 2, "Synthetic scrolling preview", false,

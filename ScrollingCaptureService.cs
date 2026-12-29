@@ -126,6 +126,16 @@ namespace SnipStudio
                 throw new InvalidOperationException("Start scrolling capture on the application window's UI thread.");
             TargetWindow target = TargetWindow.Bind(physicalRegion, knownCaptureController);
             string initialProblem = target.GetProblem(false);
+            // A dismissing tooltip or overlay can briefly remain in the z-order.
+            // Revalidate the same target before activation. Never retarget or send input while covered.
+            for (int attempt = 0; initialProblem == Covered && attempt < 3; attempt++)
+            {
+                await Task.Delay(150, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (ScrollNative.IsKeyDown(0x1B)) throw new OperationCanceledException(cancellationToken);
+                if (stopRequested != null && stopRequested()) throw new OperationCanceledException(cancellationToken);
+                initialProblem = target.GetProblem(false);
+            }
             if (initialProblem != null) throw new InvalidOperationException(initialProblem + " Start scrolling capture again.");
 
             // The user's explicit selection authorizes this single activation.
@@ -591,6 +601,28 @@ namespace SnipStudio
             internal TargetChangedException(string message) : base(message) { }
         }
 
+        private const string Covered = "Another window overlaps the selection. Close floating panels or select just the scrolling text.";
+
+        internal static bool CoversRegion(Rectangle region, Rectangle bounds, Rectangle? visible)
+        {
+            if (bounds.Width <= 0 || bounds.Height <= 0) return false;
+            Rectangle frame = visible.HasValue && visible.Value.Width > 0 && visible.Value.Height > 0 &&
+                bounds.Contains(visible.Value) ? visible.Value : bounds;
+            return frame.IntersectsWith(region);
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetLayeredWindowAttributes(IntPtr window, out uint key, out byte alpha, out uint flags);
+
+        internal static bool IsFullyInvisible(IntPtr window)
+        {
+            const uint useAlpha = 2;
+            byte alpha;
+            uint key, flags;
+            return GetLayeredWindowAttributes(window, out key, out alpha, out flags) && (flags & useAlpha) != 0 && alpha == 0;
+        }
+
         private sealed class TargetWindow
         {
             internal Rectangle Region;
@@ -661,8 +693,9 @@ namespace SnipStudio
                 {
                     Rectangle bounds;
                     if (!IsKnownController(above) && ScrollNative.IsWindowVisible(above) && !ScrollNative.IsIconic(above) && !ScrollNative.IsCloaked(above) &&
-                        ScrollNative.TryGetBounds(above, out bounds) && bounds.IntersectsWith(Region))
-                        return "Another window is covering the selected area.";
+                        ScrollNative.TryGetBounds(above, out bounds) && bounds.IntersectsWith(Region) &&
+                        CoversRegion(Region, bounds, ScrollNative.VisibleFrame(above)) && !IsFullyInvisible(above))
+                        return Covered;
                     above = ScrollNative.GetWindow(above, 3);
                 }
                 if (above != IntPtr.Zero) return "The selected area could not be verified as visible.";
@@ -694,7 +727,9 @@ namespace SnipStudio
                 {
                     Rectangle bounds;
                     if (!IsKnownController(candidate) && ScrollNative.IsWindowVisible(candidate) && !ScrollNative.IsIconic(candidate) &&
-                        !ScrollNative.IsCloaked(candidate) && ScrollNative.TryGetBounds(candidate, out bounds) && bounds.Contains(point.X, point.Y))
+                        !ScrollNative.IsCloaked(candidate) && ScrollNative.TryGetBounds(candidate, out bounds) && bounds.Contains(point.X, point.Y) &&
+                        CoversRegion(new Rectangle(point.X, point.Y, 1, 1), bounds, ScrollNative.VisibleFrame(candidate)) &&
+                        !IsFullyInvisible(candidate))
                         return DescendantAtPoint(candidate, point);
                     candidate = ScrollNative.GetWindow(candidate, 2);
                 }
@@ -790,6 +825,21 @@ namespace SnipStudio
                 bool success = GetWindowRect(window, out native);
                 bounds = success ? native.ToRectangle() : Rectangle.Empty;
                 return success;
+            }
+            internal static Rectangle? VisibleFrame(IntPtr window)
+            {
+                // GetWindowRect includes invisible resize borders. Use the same
+                // physical frame as window capture and fall back if DWM is unavailable.
+                try
+                {
+                    CaptureNativeMethods.NativeRect frame;
+                    if (CaptureNativeMethods.GetDwmRect(window, CaptureNativeMethods.DwmExtendedFrameBounds,
+                        out frame, Marshal.SizeOf(typeof(CaptureNativeMethods.NativeRect))) == 0)
+                        return frame.ToRectangle();
+                }
+                catch (DllNotFoundException) { }
+                catch (EntryPointNotFoundException) { }
+                return null;
             }
             internal static bool TryGetClientBounds(IntPtr window, out Rectangle bounds)
             {
