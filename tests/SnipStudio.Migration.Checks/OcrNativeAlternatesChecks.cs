@@ -35,23 +35,46 @@ internal static partial class Program
         Check(Verify("Manage display", "Manage displav", raw, hyperlink: true).Text == "Manage display" &&
             Verify("Manage displav", "Manage displav", raw, hyperlink: true).Text == "Manage displav",
             "Fractional-size underlined text accepts a differing panel reading only on an exact pixel match");
+        const string link = "View shipped orders", marked = "View shipped_ orders";
+        Check(Verify(link, marked, link, hyperlink: true).Text == link &&
+            Verify(marked, marked, link, hyperlink: true).Text == marked,
+            "Remove a phantom low stroke but preserve a genuine underscore in an underlined link");
+        const string log = "Read item 0039 from queue (key 18).", misreadLog = "Read item 0O39 from queue (key 18) .";
+        var code = Verify(log, misreadLog, "", fixedPitch: true);
+        Check(code.Text == log && code.Lines[0].Words[2].Text == "0039" && code.Lines[0].Words[^1].Text == "18)." &&
+            Verify(misreadLog, misreadLog, "", fixedPitch: true).Text == misreadLog,
+            "An embedded fixed-pitch line checks every digit and space against its own fractional origin");
+        const string zero = "Station 0 is ready", upper = "Station O is ready", lower = "Station o is ready";
+        Check(Verify(zero, upper, "", grayscale: true).Text == zero &&
+            Verify(upper, zero, "", grayscale: true).Text == upper &&
+            Verify(lower, upper, "", grayscale: true).Text == lower,
+            "An isolated zero and both letter cases follow the captured glyphs in identical surrounding text");
+        Check(Verify(upper, upper, "", grayscale: true).Text == upper &&
+            Verify(zero, upper, "", grayscale: true, protect: true).Text == upper,
+            "Keep real letter O and never overwrite protected source ink");
 
         static TextRecognitionResult Verify(string source, string native, string recovery,
-            bool alterPixel = false, bool protect = false, bool repeated = false, bool hyperlink = false)
+            bool alterPixel = false, bool protect = false, bool repeated = false, bool hyperlink = false,
+            bool fixedPitch = false, bool grayscale = false)
         {
-            using var page = new Bitmap(340, repeated ? 100 : 56);
-            Color paper = hyperlink ? Color.FromArgb(25, 28, 34) : Color.White;
-            using var brush = new SolidBrush(hyperlink ? Color.FromArgb(122, 197, 255) : Color.Black);
+            using var page = new Bitmap(fixedPitch ? 480 : 340, repeated ? 100 : 56);
+            Color paper = hyperlink || fixedPitch ? Color.FromArgb(25, 28, 34) : Color.White;
+            using var brush = new SolidBrush(grayscale ? Color.FromArgb(108, 119, 135) :
+                hyperlink || fixedPitch ? Color.FromArgb(122, 197, 255) : Color.Black);
             using (var draw = Graphics.FromImage(page))
-            using (var face = hyperlink ? new Font("Segoe UI", 17.5f, FontStyle.Underline, GraphicsUnit.Pixel) :
+            using (var face = grayscale ? new Font("Segoe UI", 13, GraphicsUnit.Pixel) :
+                fixedPitch ? new Font("Consolas", 17.5f, GraphicsUnit.Pixel) :
+                hyperlink ? new Font("Segoe UI", 17.5f, FontStyle.Underline, GraphicsUnit.Pixel) :
                 repeated ? new Font("Segoe UI", 14, FontStyle.Bold, GraphicsUnit.Pixel) :
                 new Font("Arial", 15, GraphicsUnit.Pixel))
             using (var format = StringFormat.GenericTypographic)
             {
                 draw.Clear(paper);
-                draw.TextRenderingHint = repeated || hyperlink ? TextRenderingHint.ClearTypeGridFit :
+                draw.TextRenderingHint = grayscale ? TextRenderingHint.AntiAliasGridFit :
+                    fixedPitch ? TextRenderingHint.AntiAlias :
+                    repeated || hyperlink ? TextRenderingHint.ClearTypeGridFit :
                     TextRenderingHint.SingleBitPerPixelGridFit;
-                draw.DrawString(source, face, brush, 12, 14, format);
+                draw.DrawString(source, face, brush, fixedPitch ? 12.75f : 12, 14, format);
                 if (repeated) draw.DrawString(source, face, brush, 12, 62, format);
             }
             Rectangle ink = Rectangle.Empty;
@@ -65,13 +88,16 @@ internal static partial class Program
             if (alterPixel) page.SetPixel(ink.Left + 3, ink.Top + 1, Color.Gray);
             var row = new TextLineRegion { Text = native, Bounds = ink };
             string[] parts = native.Split(' ');
-            int letters = parts.Sum(p => p.Length), used = 0;
+            // Fixed-pitch OCR bounds exclude the separator cells. The
+            // punctuation case deliberately models touching token boxes.
+            int letters = fixedPitch ? native.Length : parts.Sum(p => p.Length), used = 0;
             foreach (string part in parts)
             {
                 int left = ink.Left + ink.Width * used / letters;
                 used += part.Length;
                 int right = ink.Left + ink.Width * used / letters;
                 row.Words.Add(new TextWordRegion { Text = part, Bounds = Rectangle.FromLTRB(left, ink.Top, right, ink.Bottom) });
+                if (fixedPitch) used++;
             }
             var read = new TextRecognitionResult { Available = true, RawText = native, RecoveryRawText = recovery, Text = native };
             read.Lines.Add(row);

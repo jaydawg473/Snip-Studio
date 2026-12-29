@@ -1,0 +1,204 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace SnipStudio;
+
+internal static partial class OcrFontProof
+{
+    // A native editor can change brushes inside a word. Compare the
+    // support of each ClearType channel independently, so syntax colors
+    // do not need to be guessed. GDI can round a channel one level past
+    // its original background even where that channel has no coverage.
+    private static byte EditorCoverage(byte[] p,int i,int paper)
+    {
+        int mask=0;
+        for (int c=0;c<3;c++)
+            if (Math.Abs(p[i+c]-((paper>>(8*c))&255))>2) mask|=1<<c;
+        return (byte)mask;
+    }
+
+    private static bool TryNativeEditor(TextRecognitionResult result,Bitmap image,CancellationToken token)
+    {
+        int width=image.Width,height=image.Height;
+        if (width<220 || height<100 || result.Lines.Count<4) return false;
+        // A distinct title bar ends at the same right rail as the editor.
+        // Never remove a content column to get a matching text viewport.
+        int title=image.GetPixel(0,0).ToArgb(),right=width;
+        while (right>width-48 && image.GetPixel(right-1,0).ToArgb()!=title) right--;
+        if (width-right is <8 or >=48 || result.Lines.Any(l=>l.Bounds.Right>right)) return false;
+        int top=1;
+        while (top<Math.Min(120,height/3) && image.GetPixel(0,top).ToArgb()==title) top++;
+        if (top<16 || top>=Math.Min(120,height/3)) return false;
+        var headers=result.Lines.Where(l=>l.Bounds.Bottom<=top).OrderBy(l=>l.Bounds.Left).ToArray();
+        if (headers.Length is <1 or >4 || result.Lines.Any(l=>l.Bounds.Top<top && l.Bounds.Bottom>top) ||
+            headers.Any(l=>string.IsNullOrWhiteSpace(l.Text) || l.Words.Any(w=>w.Bounds.Bottom>top))) return false;
+        var p=TextRecognition.ReadPixels(image);
+        int Rgb(int x,int y)
+        {
+            int i=4*(width*y+x);
+            return p[i]|p[i+1]<<8|p[i+2]<<16;
+        }
+        int paper=Rgb(0,top),rail=Rgb(width-1,0),edge=Rgb(right,0);
+        var masks=new byte[width*height];
+        var bands=new List<Rectangle>();
+        int start=-1,last=-1,left=right,end=0;
+        for (int y=0;y<height;y++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Rgb(right,y)!=edge || Rgb(width-1,y)!=rail || Rgb(right+1,y)!=rail) return false;
+            if (y<top)
+            {
+                for (int x=0;x<right;x++)
+                    if (Rgb(x,y)!=(title&0xffffff) && !headers.Any(l=>
+                        RectangleF.Inflate(l.Bounds,3,3).Contains(x,y))) return false;
+                continue;
+            }
+            if (Rgb(0,y)!=paper || Rgb(right-1,y)!=paper) return false;
+            for (int x=1;x<right-1;x++)
+            {
+                if (Rgb(x,y)==paper) continue;
+                int index=y*width+x;
+                masks[index]=EditorCoverage(p,index*4,paper);
+                if (masks[index]==0) return false;
+                if (start<0) start=y;
+                last=y;
+                left=Math.Min(left,x);
+                end=Math.Max(end,x+1);
+            }
+            if (start<0 || y-last<3) continue;
+            if (last-start is <4 or >28 || bands.Count>=64) return false;
+            bands.Add(Rectangle.FromLTRB(left,start,end,last+1));
+            start=-1;
+            left=right;
+            end=0;
+        }
+        if (start>=0 || bands.Count<4 || bands.Count(b=>b.Width>=60)<3) return false;
+        var native=new TextRecognitionResult();
+        native.Lines.AddRange(result.Lines.Where(l=>l.Bounds.Top>=top));
+        native.ProtectedGraphics.AddRange(result.ProtectedGraphics);
+        if (native.Lines.Count<3) return false;
+
+        // Use the same advance and line height for the entire viewport.
+        // Empty lines affect the baseline spacing but are not OCR rows.
+        int tallest=bands.Max(b=>b.Height),margin=bands.Min(b=>b.Left);
+        using var canvas=new Bitmap(Math.Max(95*Cell,width+48),Cell);
+        using var g=Graphics.FromImage(canvas);
+        var budget=new MonoRaster(canvas.Width);
+        foreach (int size in Enumerable.Range(12,16).OrderBy(v=>Math.Abs(v-tallest-2)))
+        foreach (string name in new[]{"Consolas","Cascadia Mono","Lucida Console","Courier New"})
+        {
+            token.ThrowIfCancellationRequested();
+            using var font=new Font(name,size,GraphicsUnit.Pixel);
+            if (font.Name!=name) continue;
+            var measure=TextRenderer.MeasureText(g,"M",font,Size.Empty,CellFlags);
+            int pitch=measure.Width,step=measure.Height;
+            if (pitch is <7 or >20 || step<tallest || step>Cell-2*Pad ||
+                CellWidth(g,"iW ",font)!=3*pitch) continue;
+            var offsets=new List<int>();
+            for (int y=bands[0].Top;y>=Math.Max(top,bands[0].Bottom-step);y--)
+            {
+                int next=y;
+                foreach (var band in bands)
+                {
+                    int row=y+(band.Top-y)/step*step;
+                    if (row<next || band.Bottom>row+step || row+step>height) { next=-1; break; }
+                    next=row+step;
+                }
+                if (next>0) offsets.Add(y);
+            }
+            if (offsets.Count==0 || !budget.Reserve(95*Cell)) continue;
+            g.Clear(Color.White);
+            for (int i=0;i<95;i++)
+                DrawCell(g,((char)(i+32)).ToString(),font,i*Cell+Pad,Color.Black,Color.White);
+            g.Flush();
+            var atlas=TextRecognition.ReadPixels(canvas);
+            var letters=new Dictionary<string,char>(StringComparer.Ordinal);
+            // One column on each side can overlap a neighbour. These
+            // edges are checked below by rendering the complete line.
+            var key=new char[(pitch-2)*step];
+            for (int i=0;i<95;i++)
+            {
+                int k=0;
+                for (int y=0;y<step;y++)
+                for (int x=1;x<pitch-1;x++)
+                    key[k++]=(char)EditorCoverage(atlas,4*((Pad+y)*canvas.Width+i*Cell+Pad+x),0xffffff);
+                if (!letters.TryAdd(new string(key),(char)(i+32))) break;
+            }
+            if (letters.Count!=95) continue;
+
+            foreach (int y0 in offsets)
+            for (int origin=margin+1;origin>=Math.Max(2,margin-pitch+1);origin--)
+            {
+                token.ThrowIfCancellationRequested();
+                var lines=new List<TextLineRegion>();
+                foreach (var band in bands)
+                {
+                    int y0Row=y0+(band.Top-y0)/step*step;
+                    int count=(band.Right-origin+pitch-2)/pitch;
+                    if (count is <1 or >200 || origin+count*pitch+2>right) break;
+                    var chars=new char[count];
+                    int column=0;
+                    for (;column<count;column++)
+                    {
+                        int k=0;
+                        for (int y=0;y<step;y++)
+                        for (int x=1;x<pitch-1;x++)
+                            key[k++]=(char)masks[(y0Row+y)*width+origin+column*pitch+x];
+                        if (!letters.TryGetValue(new string(key),out chars[column])) break;
+                    }
+                    if (column<count || chars[^1]==' ') break;
+                    string text=new(chars),content=text.TrimStart(' ');
+                    // A repeated horizontal gap can be a table gutter.
+                    if (content.Contains("  ",StringComparison.Ordinal)) break;
+                    int span=count*pitch+2*Pad;
+                    if (!budget.Reserve(span)) return false;
+                    g.Clear(Color.White);
+                    DrawCell(g,text,font,Pad,Color.Black,Color.White);
+                    g.Flush();
+                    var proof=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,span,Cell));
+                    bool exact=true;
+                    for (int y=0;exact && y<step;y++)
+                    for (int x=-2;x<count*pitch+2;x++)
+                        if (EditorCoverage(proof,4*((Pad+y)*span+x+Pad),0xffffff)!=
+                            masks[(y0Row+y)*width+origin+x]) { exact=false; break; }
+                    if (!exact) break;
+                    var line=new TextLineRegion { Text=text,Bounds=band };
+                    int index=text.Length-content.Length;
+                    foreach (string word in content.Split(' '))
+                    {
+                        int x0=Math.Max(band.Left,origin+index*pitch-1);
+                        int x1=Math.Min(band.Right,origin+(index+word.Length)*pitch+1);
+                        int a=x1,b=x0,c=band.Bottom,d=band.Top;
+                        for (int y=band.Top;y<band.Bottom;y++)
+                        for (int x=x0;x<x1;x++)
+                            if (masks[y*width+x]!=0)
+                            {
+                                a=Math.Min(a,x); b=Math.Max(b,x+1);
+                                c=Math.Min(c,y); d=Math.Max(d,y+1);
+                            }
+                        if (b<=a) return false;
+                        line.Words.Add(new TextWordRegion { Text=word,Bounds=Rectangle.FromLTRB(a,c,b,d) });
+                        index+=word.Length+1;
+                    }
+                    lines.Add(line);
+                }
+                if (lines.Count!=bands.Count || lines.Count(l=>l.Text[0]!=' ')<2 ||
+                    lines.Count(l=>l.Text.IndexOfAny([';', '(', '{', '=', ':', '[', '$', '"', '_'])>=0)<2 ||
+                    !CoversOriginal(native,lines)) continue;
+                token.ThrowIfCancellationRequested();
+                result.Lines.Clear();
+                result.Lines.AddRange(headers);
+                result.Lines.AddRange(lines);
+                result.IsCodeLayout=false;
+                result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
+                return true;
+            }
+        }
+        return false;
+    }
+}

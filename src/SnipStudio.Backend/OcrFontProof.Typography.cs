@@ -139,12 +139,66 @@ internal static partial class OcrFontProof
         result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
     }
 
+    // A ClearType edge to the left of a label can be classified as its
+    // icon even when it is the seconds field of a separate time column.
+    // Keep the exclusion unless the complete clock, including the claimed
+    // pixels, renders identically in RGB. Never change the recognized text.
+    private static void VerifyClockColumnTails(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        if (result.ProtectedGraphics.Count is 0 or > 512) return;
+        var clocks = result.Lines.Where(l => l.Text.Length == 8 && IsClockCell(l.Text) &&
+            l.Words.Count == 1 && l.Words[0].Text == l.Text && l.Words[0].Footprint == null &&
+            l.RecognitionClipBounds.IsEmpty && l.ExcludedGraphicBounds.IsEmpty &&
+            l.Bounds.Width is >= 24 and <= 160 && l.Bounds.Height is >= 6 and <= 24).ToArray();
+        if (clocks.Length < 3) return;
+
+        var frame = new Rectangle(Point.Empty, source.Size);
+        var proven = new List<(TextLineRegion Owner, RectangleF Mark)>();
+        int probes = 0;
+        foreach (var owner in result.Lines)
+        {
+            token.ThrowIfCancellationRequested();
+            var mark = owner.ExcludedGraphicBounds;
+            if (mark.IsEmpty || !result.ProtectedGraphics.Contains(mark) ||
+                owner.Bounds.Left - mark.Right < 2 || owner.Bounds.Left - mark.Right > 4 * mark.Height ||
+                owner.Bounds.Top >= mark.Bottom || owner.Bounds.Bottom <= mark.Top) continue;
+            var clock = clocks.FirstOrDefault(l => l.Bounds.IntersectsWith(mark));
+            if (clock == null || Math.Abs(clock.Bounds.Right - mark.Right) > 1 ||
+                mark.Width > clock.Bounds.Width * .55f || mark.Width < clock.Bounds.Width * .15f ||
+                clocks.Count(l => Math.Abs(l.Bounds.Left - clock.Bounds.Left) <= 2 &&
+                    Math.Abs(l.Bounds.Right - clock.Bounds.Right) <= 2 &&
+                    !l.Bounds.IntersectsWith(clock.Bounds)) < 2) continue;
+
+            var box = Rectangle.Inflate(Rectangle.Ceiling(clock.Bounds), 3, 3);
+            if (!frame.Contains(box) || result.ProtectedGraphics.Any(g => g != mark && g.IntersectsWith(box)) ||
+                result.Lines.Any(l => l != clock && l.Bounds.IntersectsWith(box) ||
+                    l != owner && l.ExcludedGraphicBounds.IntersectsWith(box)) ||
+                Crop(source, clock, box) is not { } strip || strip.Area.Left < 2 ||
+                !((RectangleF)strip.Area).Contains(mark) || mark.Right != strip.Area.Right ||
+                mark.Top != strip.Area.Top || mark.Bottom != strip.Area.Bottom) continue;
+            if (++probes > 12) break;
+            using var canvas = new Bitmap(strip.W + 32, Cell);
+            using var draw = Graphics.FromImage(canvas);
+            draw.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            using var face = FindCellFont(strip, canvas, draw, token);
+            if (face != null && VerifyCellColors(source, strip, clock.Text, face, canvas, draw))
+                proven.Add((owner, mark));
+        }
+        token.ThrowIfCancellationRequested();
+        foreach (var (owner, mark) in proven)
+        {
+            result.ProtectedGraphics.Remove(mark);
+            owner.ExcludedGraphicBounds = RectangleF.Empty;
+        }
+    }
+
     // A sender and a clock can arrive as one OCR line, sometimes with
     // only the meridiem left. Locate a repeated column from intact clocks.
     // Never infer a time from the sequence of nearby messages.
     private static void RecoverAlignedClocks(TextRecognitionResult result,Bitmap source,CancellationToken token)
     {
         if (result.IsCodeLayout || result.Lines.Count is < 5 or > 100) return;
+        VerifyClockColumnTails(result,source,token);
         SeparateMessageTimes(result,source);
         var rows=result.Lines.Where(l=>l.Words.Count is >=2 and <=8 &&
             l.Words[^1].Text is "AM" or "PM" && l.Words.All(w=>w.Footprint==null) &&

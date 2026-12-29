@@ -27,7 +27,7 @@ internal static partial class OcrFontProof
             .GroupBy(l => l.Text, StringComparer.Ordinal).Where(group => group.Count() >= 2)
             .SelectMany(group => group).ToHashSet();
         var labels = new List<(Strip Source, string? Verified)>();
-        int attempts = 0;
+        int attempts = 0, monoProbes = 0;
         foreach (var line in result.Lines)
         {
             token.ThrowIfCancellationRequested();
@@ -35,15 +35,33 @@ internal static partial class OcrFontProof
                 !line.ExcludedGraphicBounds.IsEmpty || !line.RecognitionClipBounds.IsEmpty ||
                 line.Words.Any(w => w.Footprint != null) || line.Text != string.Join(" ", line.Words.Select(w => w.Text)))
                 continue;
-            var choices = NativeVariants(line, reads, panel).Distinct(StringComparer.Ordinal).Take(5).ToArray();
-            if (choices.Length > 4 || choices.Length == 0 && !repeated.Contains(line)) continue;
+            var choices = NativeVariants(line, reads, panel, raw).Distinct(StringComparer.Ordinal).Take(5).ToArray();
+            bool mono = monoProbes < 3 && MayUseFixedPitch(line);
+            if (choices.Length > 4 || choices.Length == 0 && !repeated.Contains(line) && !mono) continue;
             var box = Rectangle.Inflate(Rectangle.Ceiling(line.Bounds), 4, 4);
             if (!new Rectangle(Point.Empty, image.Size).Contains(box) ||
                 result.ProtectedGraphics.Any(b => b.IntersectsWith(box)) ||
                 result.Lines.Any(other => other != line && other.Bounds.IntersectsWith(box)) ||
                 Crop(image, line, box) is not { } strip) continue;
+            if (mono && strip.Ink.Distinct().Take(18).Count() is >= 9 and <= 17)
+            {
+                monoProbes++;
+                if (ReadInlineFixedPitch(strip, token) is { } decoded)
+                {
+                    if (decoded.Text != line.Text)
+                    {
+                        line.Text = decoded.Text;
+                        line.Bounds = decoded.Bounds;
+                        line.Words.Clear();
+                        line.Words.AddRange(decoded.Words);
+                        result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+                    }
+                    continue;
+                }
+            }
             if (choices.Length == 0)
             {
+                if (!repeated.Contains(line)) continue;
                 var prior = labels.FirstOrDefault(p => p.Source.Area.Size == strip.Area.Size &&
                     p.Source.Paper == strip.Paper && p.Source.Ink.AsSpan().SequenceEqual(strip.Ink));
                 string? value = prior.Verified;
@@ -79,19 +97,34 @@ internal static partial class OcrFontProof
         }
     }
 
-    private static IEnumerable<string> NativeVariants(TextLineRegion line, string[] reads, string[] panel)
+    private static IEnumerable<string> NativeVariants(TextLineRegion line, string[] reads, string[] panel, string raw)
     {
         int start = 0;
         for (int i = 0; i < line.Words.Count; i++)
         {
             var word = line.Words[i];
-            if (word.Text == "_" && i > 0 && i + 1 < line.Words.Count &&
+            if (word.Text is "0" or "O" or "o")
+            {
+                // A standalone glyph has no neighboring digits to establish
+                // a number. Let all three spellings compete on the image.
+                foreach (char glyph in "0Oo")
+                    if (glyph != word.Text[0])
+                        yield return line.Text[..start] + glyph + line.Text[(start + 1)..];
+            }
+            else if (word.Text == "_" && i > 0 && i + 1 < line.Words.Count &&
                 word.Bounds.Left - line.Words[i-1].Bounds.Right <= 2 &&
                 line.Words[i+1].Bounds.Left - word.Bounds.Right <= 2)
             {
                 yield return line.Text.Remove(start - 1, 1);
                 yield return line.Text.Remove(start + 1, 1);
                 yield return line.Text[..(start - 1)] + "_" + line.Text[(start + 2)..];
+            }
+            else if (word.Text.Length > 1 && word.Text.EndsWith('_'))
+            {
+                // The provider sometimes includes an underline in the word.
+                // Require the complete alternate reading and full raster proof.
+                string unmarked = line.Text.Remove(start + word.Text.Length - 1, 1);
+                if (raw.Contains(unmarked, StringComparison.Ordinal)) yield return unmarked;
             }
             else if (word.Text.Length is >= 4 and <= 24 && word.Text.All(char.IsAsciiLetter))
             {
@@ -184,7 +217,8 @@ internal static partial class OcrFontProof
         using var canvas = new Bitmap(strip.W + 64, Cell);
         using var draw = Graphics.FromImage(canvas);
         bool binary = strip.Ink.All(v => v == strip.Pen || v == strip.Paper);
-        draw.TextRenderingHint = binary ? TextRenderingHint.SingleBitPerPixelGridFit : TextRenderingHint.ClearTypeGridFit;
+        draw.TextRenderingHint = binary ? TextRenderingHint.SingleBitPerPixelGridFit :
+            strip.Ink.Distinct().Take(9).Count() > 8 ? TextRenderingHint.AntiAliasGridFit : TextRenderingHint.ClearTypeGridFit;
         (string Value, List<TextWordRegion>? Words)? winner = null;
         bool underline = Enumerable.Range(strip.H * 2 / 3, strip.H - strip.H * 2 / 3)
             .Any(y => !strip.Ink.AsSpan(y * strip.W, strip.W).Contains(strip.Paper));

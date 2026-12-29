@@ -237,8 +237,28 @@ internal static partial class OcrFontProof
             token.ThrowIfCancellationRequested();
             var b=bands[row];
             int left=edges[col]+1, right=edges[col+1];
-            while(left<right && Shade(left,b.Top+1)!=b.Color) left++;
-            while(right>left && Shade(right-1,b.Top+1)!=b.Color) right--;
+            // A conditional fill (for example an overdue quantity) can
+            // differ from the band. It must not suppress recovery of
+            // unrelated, unrecognized cells in the rest of the table.
+            // Require a ruled body cell with native text, a uniform RGB
+            // perimeter and the same full raster proof as every peer.
+            int paper=b.Color;
+            if(row>0 && col>0 && !borderless && Shade((left+right)/2,b.Top+1)!=paper)
+            {
+                int color=BitConverter.ToInt32(pixels,4*((b.Top+1)*width+(left+right)/2));
+                bool IsPaper(int x,int y)=>BitConverter.ToInt32(pixels,4*(y*width+x))==color;
+                while(left<right && !IsPaper(left,b.Top+1)) left++;
+                while(right>left && !IsPaper(right-1,b.Top+1)) right--;
+                if(right-left<12 || !result.Lines.Any(l=>l.Bounds.Left>=left && l.Bounds.Right<=right &&
+                    l.Bounds.Top>b.Top && l.Bounds.Bottom<b.Bottom)) return false;
+                for(int x=left;x<right;x++)
+                    if(!IsPaper(x,b.Top+1) || !IsPaper(x,b.Bottom-2)) return false;
+                for(int y=b.Top+1;y<b.Bottom-1;y++)
+                    if(!IsPaper(left,y) || !IsPaper(right-1,y)) return false;
+                paper=Shade(left,b.Top+1);
+            }
+            while(left<right && Shade(left,b.Top+1)!=paper) left++;
+            while(right>left && Shade(right-1,b.Top+1)!=paper) right--;
             if(left>edges[col]+4 || right<edges[col+1]-3) return false;
             var box=Rectangle.FromLTRB(left,b.Top+1,right,b.Bottom-1);
             if(!borderless) box=ornaments.Trim(box,row);
@@ -294,7 +314,9 @@ internal static partial class OcrFontProof
                 }
             }
             var existing=result.Lines.Where(l=>box.IntersectsWith(Rectangle.Round(l.Bounds)))
-                .OrderBy(l=>l.Bounds.Left).Select(l=>l.Text);
+                .OrderBy(l=>l.Bounds.Left).Select(l=>!badge.IsEmpty && l.Words.Count>1 &&
+                    badge.IntersectsWith(Rectangle.Round(l.Words[0].Bounds))
+                    ? string.Join(" ",l.Words.Skip(1).Select(w=>w.Text)) : l.Text);
             var line=new TextLineRegion { Text=string.Join(" ",existing),RecognitionClipBounds=box };
             if(!badge.IsEmpty) line.ExcludedGraphicBounds=badge;
             if(Crop(source,line,box) is { } strip) cells.Add(strip);
@@ -307,7 +329,7 @@ internal static partial class OcrFontProof
                 for(int x=left;x<right;x++)
                 {
                     int i = 4*(y*width+x);
-                    if(pixels[i+3]!=255 || pixels[i]!=pixels[first] || pixels[i+1]!=b.Color ||
+                    if(pixels[i+3]!=255 || pixels[i]!=pixels[first] || pixels[i+1]!=paper ||
                         pixels[i+2]!=pixels[first+2]) return false;
                 }
             }
@@ -666,6 +688,20 @@ internal static partial class OcrFontProof
         if(first<0 || end<0 || end+4>limit || end-first is <8 or >28 || bottom-top<8 ||
             Math.Abs(top+bottom-box.Top-box.Bottom)>5) return Rectangle.Empty;
         var badge=Rectangle.FromLTRB(first,top,end,bottom);
+        // An envelope can become the first "letter" in the sender's name.
+        // Verify the closed outline, two descending diagonals, clear lower
+        // panel and separate label, including when the provider joined them.
+        if(firstColumn && badge.Width>badge.Height && solid>0 &&
+            result.Lines.SelectMany(l=>l.Words).Any(w=>w.Bounds.IntersectsWith(box) &&
+                w.Bounds.Left>=end+3 && w.Bounds.Left<=end+box.Height && w.Text.Any(char.IsLetter)) &&
+            result.Lines.SelectMany(l=>l.Words).Where(w=>w.Bounds.IntersectsWith(badge))
+                .All(w=>w.Text.Length==1 && RectangleF.Inflate(badge,1,1).Contains(w.Bounds)))
+        {
+            var tile=new byte[badge.Width*badge.Height*4];
+            for(int y=0;y<badge.Height;y++)
+                Buffer.BlockCopy(pixels,((top+y)*width+first)*4,tile,y*badge.Width*4,badge.Width*4);
+            if(HasEnvelopeBadge(badge,tile)) return badge;
+        }
         if(!result.Lines.Any(l=>l.Bounds.IntersectsWith(box) && l.Bounds.Left>=end+3 &&
                 l.Bounds.Left<=end+box.Height && l.Text.Any(char.IsLetter))) return Rectangle.Empty;
         var native=result.Lines.Where(l=>l.Bounds.IntersectsWith(badge)).ToArray();
@@ -883,16 +919,23 @@ internal static partial class OcrFontProof
         foreach(var family in faces.GroupBy(f=>(f.Name,f.Style)))
         {
             var verified=new Dictionary<Rectangle,(string Text,List<TextWordRegion> Words)>();
-            // A fractional row pitch shifts the baseline across rows.
-            // The first matching row establishes the font, not the phase
-            // of every later row. A half-pixel pitch also occurs with an
-            // integral em size. Try the observed phase and its opposite
-            // first, retaining only cells independently verified in full.
-            var fontCandidates=phases>1 && (interleaved || variableBaseline)
-                ? family.SelectMany(f=>new[]{0f,.5f,.25f,.75f}
-                    .Select(delta=>(f.Name,f.Size,f.Style,Offset:(f.Offset+delta)%1f))).Distinct()
+            // Try the proven sizes first. Several can quantize to identical
+            // ink for a seed while only one fits a missing path. Exhausting
+            // every baseline at an early size can spend the shared render
+            // budget before reaching that size.
+            var primary=interleaved
+                ? family.SelectMany(f=>Enumerable.Range(0,phases)
+                    .Select(p=>(f.Name,f.Size,f.Style,Offset:p/4f))).Distinct()
                 : family.AsEnumerable();
-            foreach(var face in fontCandidates.OrderByDescending(f=>f.Size%1==0))
+            var ordered=primary.OrderByDescending(f=>f.Size%1==0).ToArray();
+            // A fractional row pitch can also shift the baseline at an
+            // integral em size. Keep all previously verified cells while
+            // checking other phases, starting with the opposite phase.
+            var fontCandidates=variableBaseline && phases>1
+                ? ordered.Concat(new[]{.5f,.25f,.75f}.SelectMany(delta=>ordered.Select(f=>
+                    (f.Name,f.Size,f.Style,Offset:(f.Offset+delta)%1f)))).Distinct()
+                : ordered.AsEnumerable();
+            foreach(var face in fontCandidates)
             {
                 using var font=new Font(face.Name,face.Size,face.Style,GraphicsUnit.Pixel);
                 baselineOffset=face.Offset;
@@ -937,6 +980,16 @@ internal static partial class OcrFontProof
                                 }
                             }
                             string hint=s.Row.Text;
+                            if(value==null)
+                            {
+                                foreach(string candidate in VersionPunctuation(hint))
+                                {
+                                    if(--budget.Renders<=0) return false;
+                                    if(!Matches(s,candidate,font,checkSeparator:true)) continue;
+                                    if(value!=null) { value=null;break; }
+                                    value=candidate;
+                                }
+                            }
                             // A narrow decimal point in a grouped currency
                             // value can merge into a digit's bearing. Never
                             // assume a price scale. Try every digit boundary

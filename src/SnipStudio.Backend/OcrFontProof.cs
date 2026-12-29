@@ -73,7 +73,10 @@ internal static partial class OcrFontProof
             RecoverVerticalBars(result,source,token);
             RecoverAlignedClocks(result,source,token);
             RecoverFieldLabels(result, source, token);
+            RecoverPathList(result, source, token);
+            ProtectFormChoices(result, source, token);
             OrderAttachmentHeader(result);
+            SeparateCaptionIcon(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
         {

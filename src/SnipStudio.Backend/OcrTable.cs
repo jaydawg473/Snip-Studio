@@ -172,9 +172,14 @@ public sealed partial class EditorSession
         bool numeric = false;
         var body = cells.Where(c => c.Row > 0).GroupBy(c => c.Column).ToArray();
         if (body.Length != columns) return;
+        // Event logs can have an optional fault column. Two complete,
+        // independently aligned clock columns establish the row structure
+        // even when fewer than half the rows contain a fault.
+        bool pairedClocks = body.Count(g => g.Count() == rows - 1 &&
+            g.All(c => global::SnipStudio.OcrFontProof.IsClockCell(c.Text))) >= 2;
         foreach (var group in body)
         {
-            if (group.Count() * 2 < rows - 1 ||
+            if ((group.Count() * 2 < rows - 1 && (!pairedClocks || group.Count() < 3)) ||
                 (group.Max(c => c.Bounds.Left) - group.Min(c => c.Bounds.Left) > 4 &&
                  group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) > 4)) return;
             if (group.Key == 0 && group.Count() == rows - 1 &&

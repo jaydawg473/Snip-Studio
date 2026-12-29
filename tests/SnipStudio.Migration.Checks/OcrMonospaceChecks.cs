@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.Windows.Forms;
 using SnipStudio.WinUI.Backend;
 using LineRegion = SnipStudio.TextLineRegion;
 using Recognition = SnipStudio.TextRecognitionResult;
@@ -10,6 +11,8 @@ internal static partial class Program
     private static void CheckOcrMonospace()
     {
         CheckScaledEditorRows();
+        CheckLogWithFooterLink();
+        CheckNativeEditorRows();
         using (var tile = new Bitmap(16, 16, PixelFormat.Format32bppArgb))
         {
             var key = EditorSession.StyleSampleKey(tile, "Line", Color.White, Color.Black);
@@ -161,6 +164,130 @@ internal static partial class Program
             }
             Check(OcrMonospace.TryRead(native, bitmap, default) == null,
                 "Code-looking OCR metadata cannot turn graphical shapes into code");
+        }
+    }
+
+    private static void CheckNativeEditorRows()
+    {
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        using var face = new Font("Consolas", 18, GraphicsUnit.Pixel);
+        using var caption = new Font("Segoe UI", 14, GraphicsUnit.Pixel);
+        using var image = new Bitmap(460, 218, PixelFormat.Format32bppArgb);
+        const int left = 23, top = 48;
+        const string heading = "Inventory check";
+        Color background = Color.FromArgb(31, 37, 42);
+        foreach (bool table in new[] { false, true })
+        {
+            string[] rows = table
+                ? ["A:     Item 018", "B:     Item 023", "C:     Item 205", "D:     Item 604"]
+                : ["if (itemId == 0)", "{", "    Log(\"SKU_007\");", "}", "return itemId;"];
+            var native = new Recognition { Available = true, Language = "en-US" };
+            native.Lines.Add(new LineRegion { Text = heading, Bounds = new Rectangle(13, 5, 145, 24) });
+            using (var g = Graphics.FromImage(image))
+            {
+                g.Clear(background);
+                g.FillRectangle(Brushes.DimGray, 0, 0, image.Width, 35);
+                g.FillRectangle(Brushes.Gainsboro, image.Width - 16, 0, 16, image.Height);
+                g.FillRectangle(Brushes.Gray, image.Width - 10, 82, 3, 48);
+                TextRenderer.DrawText(g, heading, caption, new Point(15, 7), Color.White, flags);
+                Size cell = TextRenderer.MeasureText(g, "M", face, Size.Empty, flags);
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    string row = rows[i];
+                    int y = top + (i + (i == rows.Length - 1 ? 1 : 0)) * cell.Height;
+                    int split = row.IndexOf(' ', row.Length - row.TrimStart().Length);
+                    // Split after the space so the next opaque brush cannot
+                    // clip an overhanging letter in the previous token.
+                    split = split < 0 ? row.Length : split + 1;
+                    TextRenderer.DrawText(g, row[..split], face, new Point(left, y),
+                        Color.LightSkyBlue, background, flags);
+                    if (split < row.Length)
+                        TextRenderer.DrawText(g, row[split..], face, new Point(left + split * cell.Width, y),
+                            Color.WhiteSmoke, background, flags);
+                    if (row.Length == 1) continue;
+                    int indent = row.Length - row.TrimStart().Length;
+                    native.Lines.Add(new LineRegion { Text = row.TrimStart().Replace('I', 'l').Replace("_", ""),
+                        Bounds = new Rectangle(left + indent * cell.Width + 2, y + 4,
+                            (row.Length - indent) * cell.Width - 5, 16) });
+                }
+            }
+            string raw = native.Text = native.RawText = string.Join(Environment.NewLine, native.Lines.Select(l => l.Text));
+            bool recovered = SnipStudio.OcrFontProof.TryReadMonoRows(native, image, default);
+            if (table)
+            {
+                Check(!recovered && native.Text == raw, "A native cell grid cannot bridge independent table fields");
+                continue;
+            }
+            Check(recovered && native.RawText == raw && native.Lines[0].Text == heading &&
+                native.Lines.Skip(1).Select(l => l.Text).SequenceEqual(rows) &&
+                native.Text == string.Join(Environment.NewLine, rows.Prepend(heading)),
+                "Read color changes, missing braces and physical indentation on a native editor grid");
+            Check(recovered && native.Lines.Skip(1).All(l => l.Text.TrimStart() ==
+                string.Join(" ", l.Words.Select(w => w.Text)) && l.Words.All(w => l.Bounds.Contains(w.Bounds))) &&
+                native.Lines[3].Bounds.Left > native.Lines[1].Bounds.Left + 30,
+                "Editor word bounds follow the visible ink without treating indentation as selectable text");
+        }
+    }
+
+    private static void CheckLogWithFooterLink()
+    {
+        using var format = StringFormat.GenericTypographic;
+        format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        using var body = new Font("Consolas", 16.5f, GraphicsUnit.Pixel);
+        using var heading = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var link = new Font("Segoe UI", 15, FontStyle.Underline, GraphicsUnit.Pixel);
+        using var brush = new SolidBrush(Color.FromArgb(35, 39, 43));
+        const int left = 18, top = 42, step = 29;
+        foreach (bool table in new[] { false, true })
+        {
+            string gap = table ? "     " : " ";
+            string[] rows = ["08:51:32" + gap + "[RX] Queue item 007", "08:51:33" + gap + "[TX] Offer 018",
+                "08:51:34" + gap + "[RX] Quantity = 8", "08:51:35" + gap + "[TX] Send item 010"];
+            using var image = new Bitmap(410, 210, PixelFormat.Format32bppArgb);
+            var title = new LineRegion { Text = "Transfer history", Bounds = new Rectangle(16, 4, 145, 23) };
+            var footer = new LineRegion { Text = "More activity", Bounds = new Rectangle(16, 171, 115, 23) };
+            var native = new Recognition { Available = true, Language = "en-US" };
+            native.Lines.Add(title);
+            using (var g = Graphics.FromImage(image))
+            {
+                g.Clear(Color.White);
+                g.FillRectangle(Brushes.Gainsboro, 0, 0, image.Width, 32);
+                g.FillRectangle(Brushes.AliceBlue, 10, top + step, image.Width - 20, 25);
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                g.DrawString(title.Text, heading, Brushes.Black, left, 5, format);
+                g.DrawString(footer.Text, link, Brushes.RoyalBlue, left, 172, format);
+                float pitch = g.MeasureString("M", body, 4096, format).Width;
+                // Simulate column-major fragments with an OCR error in the times.
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    int y = top + step * i;
+                    g.DrawString(rows[i], body, brush, left, y, format);
+                    native.Lines.Add(new LineRegion { Text = rows[i][..8].Replace('0', 'O'),
+                        Bounds = new RectangleF(left + 1, y + 3, 8 * pitch - 2, 15) });
+                }
+                int split = 8 + gap.Length;
+                for (int i = 0; i < rows.Length; i++)
+                    native.Lines.Add(new LineRegion { Text = rows[i][split..],
+                        Bounds = new RectangleF(left + split * pitch + 2, top + step * i + 3,
+                            (rows[i].Length - split) * pitch - 4, 15) });
+            }
+            native.Lines.Add(footer);
+            string raw = native.Text = native.RawText = string.Join(Environment.NewLine, native.Lines.Select(l => l.Text));
+            bool recovered = SnipStudio.OcrFontProof.TryReadMonoRows(native, image, default);
+            if (table)
+            {
+                Check(!recovered && native.Text == raw && native.Lines.Count == 2 * rows.Length + 2,
+                    "A footer link cannot turn separated table columns into log lines");
+                continue;
+            }
+            Check(recovered && native.RawText == raw && native.Lines[0] == title && native.Lines[^1] == footer &&
+                native.Lines.Skip(1).SkipLast(1).Select(l => l.Text).SequenceEqual(rows),
+                "Recover fragmented fractional-pitch log rows without changing the title or footer link");
+            Check(recovered && native.Lines.Skip(1).SkipLast(1).All(l =>
+                string.Join(" ", l.Words.Select(w => w.Text)) == l.Text &&
+                l.Words.All(w => w.Bounds.Width > 0 && w.Bounds.Height > 0 && l.Bounds.Contains(w.Bounds)) &&
+                l.Words.Zip(l.Words.Skip(1)).All(p => p.First.Bounds.Right < p.Second.Bounds.Left)),
+                "Recovered log words preserve exact text and separate source bounds");
         }
     }
 

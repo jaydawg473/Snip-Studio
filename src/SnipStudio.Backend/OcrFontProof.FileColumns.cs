@@ -475,7 +475,7 @@ internal static partial class OcrFontProof
     // A borderless list can drop small, right-aligned fields and return
     // repeated leading icons as words. Require a regular row pitch, several
     // size labels and a full header. Use geometry only to find the crops.
-    private static void ReviewListRows(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    internal static void ReviewListRows(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         var lines = result.Lines;
         if (source.Width > 4096 || lines.Count < 18 || lines.Count(l => StorageSize.IsMatch(l.Text)) < 4 ||
@@ -497,6 +497,7 @@ internal static partial class OcrFontProof
         if (pitch is < 15 or > 56 || body.Where((row,i) => row.Count < Math.Max(2,columns-2) ||
             row.Count > columns || Math.Abs(Middle(row[0])-Middle(body[0][0])-i*pitch) > pitch*.2).Any()) return;
         ReviewInteriorStorage(result, source, rows[0], body, pitch, token);
+        ReviewVersionCells(result, source, rows[0], body, pitch, token);
         if (body.Any(row => row.Count < columns-1 || Math.Abs(row[1].Bounds.Left-body[0][1].Bounds.Left) > 4))
         {
             ReviewStorageColumns(result,source,rows[0],body,pitch,token);
@@ -551,14 +552,16 @@ internal static partial class OcrFontProof
         }
 
         var existing = body.Where(row=>row.Count==columns).Select(row=>row[^1]).ToArray();
-        var missing = body.Where(row=>row.Count==columns-1).ToArray();
         bool sizes = existing.All(l=>StorageSize.IsMatch(l.Text));
-        if (existing.Length < 4 || missing.Length is 0 or > 6 ||
-            !sizes && !existing.All(l=>l.Text.All(char.IsAsciiDigit))) return;
+        if (existing.Length < 4 || !sizes && !existing.All(l=>l.Text.All(char.IsAsciiDigit))) return;
         int right=(int)Math.Ceiling(existing.Max(l=>l.Bounds.Right));
         int left=(int)existing.Min(l=>l.Bounds.Left)-6;
-        if (left<2 || right-left>180 || existing.Any(l=>right-l.Bounds.Right>4) ||
-            missing.Any(row=>row[^1].Bounds.Right+6>=left)) return;
+        if (left<2 || right-left>180 || existing.Any(l=>right-l.Bounds.Right>4)) return;
+        // A blank interior cell shortens a row even when its amount is
+        // present. Check space independently so that row neither blocks a
+        // missing amount on another row nor receives a duplicate amount.
+        var missing = body.Where(row=>row.Count==columns-1 && row[^1].Bounds.Right+6<left).ToArray();
+        if (missing.Length is 0 or > 6) return;
         var samples = new List<Strip>();
         foreach (var item in existing.Take(8))
         {

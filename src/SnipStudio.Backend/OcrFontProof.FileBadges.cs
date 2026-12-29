@@ -68,6 +68,98 @@ internal static partial class OcrFontProof
         if (changed) result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
     }
 
+    // An envelope has a closed border and two converging folds above an
+    // otherwise empty body. Never treat the recognized letters as evidence.
+    internal static bool HasEnvelopeBadge(Rectangle area, byte[] pixels)
+    {
+        int w = area.Width, h = area.Height;
+        if (h < 10 || w <= h || w > 2 * h || w > 56 || pixels.Length != w * h * 4) return false;
+        int At(int x, int y) => BitConverter.ToInt32(pixels, (w * y + x) * 4);
+        int edge = At(w / 2, 0), fill = At(w / 2, h - 3);
+        if (edge == fill) return false;
+        int left = 0, right = w - 1;
+        while (left <= 2 && At(left, h - 3) != edge) left++;
+        while (right >= w - 3 && At(right, h - 3) != edge) right--;
+        if (left > 2 || right < w - 3 || right - left < h) return false;
+        for (int x = left; x <= right; x++)
+            if (At(x, 0) != edge || At(x, h - 1) != edge) return false;
+        int folds = 0, prior = 0;
+        bool closed = false;
+        for (int y = 1; y < h - 1; y++)
+        {
+            if (At(left, y) != edge || At(right, y) != edge) return false;
+            int first = right, last = left, count = 0;
+            for (int x = left + 1; x < right; x++)
+            {
+                int pixel = At(x, y);
+                if (pixel == fill) continue;
+                if (pixel != edge) return false;
+                first = Math.Min(first, x);
+                last = x;
+                count++;
+            }
+            if (count == right - left - 1 && (y == 1 || y == h - 2)) continue;
+            if (count == 0)
+            {
+                if (!closed && (folds < h / 3 || 2 * prior < right - left - 4)) return false;
+                closed = true;
+                continue;
+            }
+            int step = first - left;
+            if (closed || y > h * 2 / 3 || count > 4 || Math.Abs(first + last - left - right) > 2 ||
+                step < prior || step - prior > 3) return false;
+            for (int x = first + 2; x <= last - 2; x++)
+                if (At(x, y) != fill) return false;
+            prior = step;
+            folds++;
+        }
+        return closed;
+    }
+
+    // A title bar or editor tab can have just one icon. In this limited
+    // location require the full document or envelope, including its outline.
+    internal static void SeparateCaptionIcon(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        if (result.Lines.Count is < 2 or > 160 || result.ProtectedGraphics.Count >= 512) return;
+        var first = result.Lines.OrderBy(l => l.Bounds.Top).First();
+        if (first.Bounds.Top > 60) return;
+        var row = result.Lines.Where(l => l.Words.Count > 0 && l.Words[0].Text.Length is >= 1 and <= 4 &&
+            l.Words[0].Bounds.Left < 80 && l.Bounds.Top <= first.Bounds.Bottom)
+            .MinBy(l => l.Bounds.Left);
+        if (row == null || !row.ExcludedGraphicBounds.IsEmpty || !row.RecognitionClipBounds.IsEmpty ||
+            row.Words.Any(w => w.Footprint != null)) return;
+        var prefix = row.Words[0];
+        var area = Rectangle.FromLTRB((int)Math.Floor(prefix.Bounds.Left), (int)Math.Floor(prefix.Bounds.Top),
+            (int)Math.Ceiling(prefix.Bounds.Right), (int)Math.Ceiling(prefix.Bounds.Bottom));
+        if (area.Height is < 10 or > 40 || area.Width is < 10 or > 56 || area.Left > area.Height * 3 ||
+            !new Rectangle(Point.Empty, source.Size).Contains(area) ||
+            result.Lines.Any(l => l != row && area.IntersectsWith(Rectangle.Round(l.Bounds)))) return;
+        bool joined = row.Words.Count > 1;
+        bool Neighbor(RectangleF b) => b.Left - area.Right is >= 3 and <= 36 &&
+            Math.Abs(b.Top + b.Height / 2 - (area.Top + area.Height / 2f)) <= area.Height * .35;
+        var caption = joined ? row : result.Lines.Where(l => l.Words.Count > 0 && Neighbor(l.Bounds))
+            .MinBy(l => l.Bounds.Left);
+        if (caption == null || !caption.ExcludedGraphicBounds.IsEmpty ||
+            !Neighbor(caption.Words[joined ? 1 : 0].Bounds) ||
+            joined && !caption.Text.StartsWith(prefix.Text + " ", StringComparison.Ordinal)) return;
+        string text = joined ? caption.Text[(prefix.Text.Length + 1)..] : caption.Text;
+        if (!text.Any(char.IsLetter)) return;
+        token.ThrowIfCancellationRequested();
+        byte[] pixels = TextRecognition.ReadPixels(source, area);
+        if (!HasEnvelopeBadge(area, pixels) &&
+            !(HasDocumentBadge(area, pixels) && Regex.IsMatch(text, @"\.[a-zA-Z0-9]{1,10}\z"))) return;
+        if (joined)
+        {
+            caption.Text = text;
+            caption.Words.RemoveAt(0);
+            caption.Bounds = caption.Words.Select(w => w.Bounds).Aggregate(RectangleF.Union);
+        }
+        else result.Lines.Remove(row);
+        caption.ExcludedGraphicBounds = area;
+        if (!result.ProtectedGraphics.Contains(area)) result.ProtectedGraphics.Add(area);
+        result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+    }
+
     private static bool IsAppTile(Rectangle area, byte[] pixels)
     {
         if (area.Width < 11 || Math.Abs(area.Width - area.Height) > 2) return false;
@@ -141,47 +233,91 @@ internal static partial class OcrFontProof
         return heightOfBand >= 3 && heightOfBand <= height / 2;
     }
 
-    // Verify the entire run in its own pixels. Dotted identifiers can contain
-    // real letters (notably release channels), so a numeric parse isn't proof.
-    private static void VerifyFileVersions(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    // Compare complete candidate filenames, including punctuation and spaces,
+    // against the raster. A version-like string is not sufficient evidence.
+    internal static void VerifyFileVersions(TextRecognitionResult result, Bitmap image, CancellationToken token)
     {
-        var candidates = result.Lines.Where(l => l.Words.Count == 1 && l.Words[0].Footprint == null &&
-            l.Text.Length is >= 7 and <= 120 && l.Text == l.Words[0].Text &&
-            l.Bounds.Width is > 20 and < 1024 && l.Bounds.Height is >= 6 and <= 30 &&
-            Regex.IsMatch(l.Text, @"\.[a-zA-Z0-9]{1,10}\z") && l.Text.Count(c => c == '.') >= 2)
-            .Take(48).ToArray();
-        if (candidates.Length == 0) return;
         var frame = new Rectangle(Point.Empty, image.Size);
-        using var canvas = new Bitmap(1100, Cell);
-        using var g = Graphics.FromImage(canvas);
-        bool changed = false;
+        Bitmap? canvas = null;
+        Graphics? g = null;
         int probes = 0;
-        foreach (var line in candidates)
+        bool changed = false;
+        try
         {
-            token.ThrowIfCancellationRequested();
-            string alternative = Regex.Replace(line.Text, @"(?<![\da-zA-Z])[0-9OIl]{1,6}(?:\.[0-9OIl]{1,6}){1,4}(?![\da-zA-Z])",
-                m => m.Value.Any(char.IsAsciiDigit) ? m.Value.Replace('O', '0').Replace('I', '1').Replace('l', '1') : m.Value);
-            if (alternative == line.Text) continue;
-            var box = Rectangle.Intersect(frame, Rectangle.FromLTRB((int)Math.Floor(line.Bounds.Left) - 2,
-                (int)Math.Floor(line.Bounds.Top) - 3, (int)Math.Ceiling(line.Bounds.Right) + 3,
-                (int)Math.Ceiling(line.Bounds.Bottom) + 3));
-            if (box.Width < 10 || box.Height < 8 || result.ProtectedGraphics.Any(b => b.IntersectsWith(box)) ||
-                result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(box)) ||
-                Crop(image, line, box) is not { } strip) continue;
-            if (probes++ >= 24) break;
-            // First try the common UI face, keeping the probe bounded even
-            // on large lists of build artifacts.
-            foreach (int size in Enumerable.Range(9, 16).OrderBy(n => Math.Abs(n * .9 - strip.H)).Take(5))
+            foreach (var line in result.Lines)
             {
-                using var font = new Font("Segoe UI", size, GraphicsUnit.Pixel);
-                if (CellMatches(strip, line.Text, font, canvas, g)) break;
-                if (!CellMatches(strip, alternative, font, canvas, g)) continue;
-                line.Text = line.Words[0].Text = alternative;
-                line.Bounds = line.Words[0].Bounds = strip.Area;
+                token.ThrowIfCancellationRequested();
+                if (probes >= 24) break;
+                if (line.Words.Count is < 1 or > 16 || line.Words.Any(w => w.Footprint != null || w.Text.Contains(' ')) ||
+                    line.Text.Length is < 7 or > 120 || line.Bounds.Width is <= 20 or >= 1024 ||
+                    line.Bounds.Height is < 6 or > 30 || !line.Text.Contains('.') ||
+                    !line.Text.Any(char.IsAsciiDigit) ||
+                    !Regex.IsMatch(line.Text, @"\.[a-zA-Z0-9]{1,10}\z") ||
+                    string.Join(" ", line.Words.Select(w => w.Text)) != line.Text) continue;
+
+                var tight = Regex.Replace(line.Text, @" (?=[.-][a-zA-Z0-9])", "");
+                string version = Regex.Replace(tight, @"(?<![\da-zA-Z])[0-9OIl]{1,6}(?:\.[0-9OIl]{1,6}){1,4}(?![\da-zA-Z])",
+                    m => m.Value.Any(char.IsAsciiDigit) ? m.Value.Replace('O', '0').Replace('I', '1').Replace('l', '1') : m.Value);
+                string suffix = Regex.Replace(version, @"(?<=\d[-_][A-Za-z])[Il](?=\.)", "1");
+                if (suffix == line.Text) continue;
+                var box = Rectangle.Intersect(frame, Rectangle.FromLTRB((int)Math.Floor(line.Bounds.Left) - 2,
+                    (int)Math.Floor(line.Bounds.Top) - 3, (int)Math.Ceiling(line.Bounds.Right) + 3,
+                    (int)Math.Ceiling(line.Bounds.Bottom) + 3));
+                if (box.Width < 10 || box.Height < 8 || result.ProtectedGraphics.Any(b => b.IntersectsWith(box)) ||
+                    result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(box)) ||
+                    Crop(image, line, box) is not { } strip) continue;
+                probes++;
+                canvas ??= new Bitmap(1100, Cell);
+                if (g == null)
+                {
+                    g = Graphics.FromImage(canvas);
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                }
+                // Only collapse a gap if a fully rendered alternative proves
+                // the source omits that gap. Preserve other words in the row.
+                string[] variants = new[] { line.Text, tight, version, suffix }.Distinct().ToArray();
+                // Some system controls use DrawString even alongside
+                // TextRenderer controls. Compare all three color channels
+                // for this second renderer before repairing a caption.
+                using var format = StringFormat.GenericDefault;
+                string? confirmed = null;
+                foreach (int size in Enumerable.Range(9, 16).OrderBy(n => Math.Abs(n * .9 - strip.H)).Take(7))
+                {
+                    token.ThrowIfCancellationRequested();
+                    using var font = new Font("Segoe UI", size, GraphicsUnit.Pixel);
+                    foreach (string value in variants)
+                    {
+                        if (!CellMatches(strip, value, font, canvas, g) &&
+                            !CellMatches(strip, value, font, canvas, g, transparent: true) &&
+                            (strip.Area.Left < 2 || !VerifyCellColors(image, strip, value, font, canvas, g, format))) continue;
+                        if (confirmed != null && confirmed != value) { confirmed = line.Text; break; }
+                        confirmed = value;
+                    }
+                    if (confirmed != null) break;
+                }
+                if (confirmed == null || confirmed == line.Text) continue;
+
+                for (int i = line.Words.Count - 1; i > 0; i--)
+                {
+                    var word = line.Words[i];
+                    if (!Regex.IsMatch(word.Text, @"^[.-][A-Za-z0-9]")) continue;
+                    var previous = line.Words[i-1];
+                    previous.Bounds = RectangleF.Union(previous.Bounds, word.Bounds);
+                    line.Words.RemoveAt(i);
+                }
+                string[] words = confirmed.Split(' ');
+                for (int i = 0; i < words.Length; i++) line.Words[i].Text = words[i];
+                line.Text = confirmed;
+                line.Bounds = strip.Area;
+                if (words.Length == 1) line.Words[0].Bounds = strip.Area;
                 changed = true;
-                break;
             }
         }
-        if (changed) result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+        finally
+        {
+            g?.Dispose();
+            canvas?.Dispose();
+            if (changed) result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+        }
     }
 }

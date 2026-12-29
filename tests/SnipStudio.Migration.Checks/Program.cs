@@ -241,6 +241,9 @@ internal static partial class Program
         CheckHighlightedFilenameRecovery();
         CheckMissingFileSizeRecovery();
         CheckFileSizeAmountRecovery();
+        CheckCaptionIcons();
+        CheckOcrClockBounds();
+        CheckSparseTableRecovery();
         CheckCorroboratedFileSizeUnits();
         CheckVerifiedDllSuffixes();
         CheckCorroboratedFilenameLetters();

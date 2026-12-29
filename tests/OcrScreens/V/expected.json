@@ -1,0 +1,692 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "8809B217B27178C444417EC963B87181A9BC1E43CA935B0C5085B92C8A7FBDE1",
+    "ExpectedLines": [
+      "From",
+      "Subject",
+      "Received",
+      "Folder",
+      "Size",
+      "Planning",
+      "RE: WO-7031 (change 3)",
+      "4:08 PM",
+      "Planning",
+      "85 KB",
+      "QC Team",
+      "Check dimensions at 0.025 in.",
+      "3:15 PM",
+      "Review",
+      "2 MB",
+      "Purchasing",
+      "RFQ 88015 / Tube & fin",
+      "2:57 PM",
+      "Orders",
+      "288 KB",
+      "Transport",
+      "Dock 12 ETA now 4:45",
+      "2:30 PM",
+      "18 KB",
+      "IT Desk",
+      "Scheduled downtime - 11 PM",
+      "1:52 PM",
+      "Notices",
+      "84 KB",
+      "Stores",
+      "Reorder: A/B kit #410",
+      "12:04 PM",
+      "Supply",
+      "23 KB",
+      "QA Portal",
+      "[Closed] Report 008521",
+      "11:19 AM",
+      "Alerts",
+      "4 KB",
+      "Accounting",
+      "APR totals (revised).xlsx",
+      "10:46 AM",
+      "Invoices",
+      "460 KB",
+      "Receiving",
+      "Need the last two boxes",
+      "8:32 AM",
+      "13 KB",
+      "Planner",
+      "June shop schedule",
+      "8:15 AM",
+      "Planning",
+      "71 KB"
+    ],
+    "Table": [
+      [
+        "From",
+        "Subject",
+        "Received",
+        "Folder",
+        "Size"
+      ],
+      [
+        "Planning",
+        "RE: WO-7031 (change 3)",
+        "4:08 PM",
+        "Planning",
+        "85 KB"
+      ],
+      [
+        "QC Team",
+        "Check dimensions at 0.025 in.",
+        "3:15 PM",
+        "Review",
+        "2 MB"
+      ],
+      [
+        "Purchasing",
+        "RFQ 88015 / Tube & fin",
+        "2:57 PM",
+        "Orders",
+        "288 KB"
+      ],
+      [
+        "Transport",
+        "Dock 12 ETA now 4:45",
+        "2:30 PM",
+        "",
+        "18 KB"
+      ],
+      [
+        "IT Desk",
+        "Scheduled downtime - 11 PM",
+        "1:52 PM",
+        "Notices",
+        "84 KB"
+      ],
+      [
+        "Stores",
+        "Reorder: A/B kit #410",
+        "12:04 PM",
+        "Supply",
+        "23 KB"
+      ],
+      [
+        "QA Portal",
+        "[Closed] Report 008521",
+        "11:19 AM",
+        "Alerts",
+        "4 KB"
+      ],
+      [
+        "Accounting",
+        "APR totals (revised).xlsx",
+        "10:46 AM",
+        "Invoices",
+        "460 KB"
+      ],
+      [
+        "Receiving",
+        "Need the last two boxes",
+        "8:32 AM",
+        "",
+        "13 KB"
+      ],
+      [
+        "Planner",
+        "June shop schedule",
+        "8:15 AM",
+        "Planning",
+        "71 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "46743F537105680184545C6E771B195497F65DCC7AA2702912ED4EC6BE34ED56",
+    "ExpectedLines": [
+      "Line",
+      "Material",
+      "Description",
+      "Qty",
+      "Unit",
+      "Bin",
+      "001",
+      "FB-7019-L",
+      "Frame, left, 80 in.",
+      "1",
+      "EA",
+      "ST-043",
+      "002",
+      "FB-7019-R",
+      "Frame, right, 80 in.",
+      "1",
+      "EA",
+      "ST-044",
+      "003",
+      "HD-335-02",
+      "Screw, 1/4-20 x 1/2",
+      "32",
+      "EA",
+      "ST-050",
+      "004",
+      "WF-332-04",
+      "Washer, flat",
+      "32",
+      "EA",
+      "ST-051",
+      "005",
+      "DP-0008",
+      "Drain pan assembly",
+      "2",
+      "EA",
+      "006",
+      "TS-1200",
+      "Seal strip 1\" x 1/4\"",
+      "8.75",
+      "FT",
+      "WK-80",
+      "007",
+      "PA-011",
+      "Primer, gray",
+      "0.25",
+      "GAL",
+      "FL-22",
+      "008",
+      "LB-0781",
+      "Label, 3 x 5",
+      "2",
+      "EA",
+      "PR-014"
+    ],
+    "Table": [
+      [
+        "Line",
+        "Material",
+        "Description",
+        "Qty",
+        "Unit",
+        "Bin"
+      ],
+      [
+        "001",
+        "FB-7019-L",
+        "Frame, left, 80 in.",
+        "1",
+        "EA",
+        "ST-043"
+      ],
+      [
+        "002",
+        "FB-7019-R",
+        "Frame, right, 80 in.",
+        "1",
+        "EA",
+        "ST-044"
+      ],
+      [
+        "003",
+        "HD-335-02",
+        "Screw, 1/4-20 x 1/2",
+        "32",
+        "EA",
+        "ST-050"
+      ],
+      [
+        "004",
+        "WF-332-04",
+        "Washer, flat",
+        "32",
+        "EA",
+        "ST-051"
+      ],
+      [
+        "005",
+        "DP-0008",
+        "Drain pan assembly",
+        "2",
+        "EA",
+        ""
+      ],
+      [
+        "006",
+        "TS-1200",
+        "Seal strip 1\" x 1/4\"",
+        "8.75",
+        "FT",
+        "WK-80"
+      ],
+      [
+        "007",
+        "PA-011",
+        "Primer, gray",
+        "0.25",
+        "GAL",
+        "FL-22"
+      ],
+      [
+        "008",
+        "LB-0781",
+        "Label, 3 x 5",
+        "2",
+        "EA",
+        "PR-014"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "5AD3AAB09C26A411BFDF437192BBDE9E9142D5C5FE21B8609FE8D314C369A379",
+    "ExpectedLines": [
+      "Name",
+      "Changed",
+      "Type",
+      "Size",
+      "Version",
+      "Archive",
+      "03/12/27 17:42",
+      "File folder",
+      "Language Packs",
+      "03/12/27 17:42",
+      "File folder",
+      "Acq.Client.exe",
+      "03/12/27 17:38",
+      "Application",
+      "680 KB",
+      "3.17.0",
+      "Acq.Client.pdb",
+      "03/12/27 17:38",
+      "Symbols",
+      "198 KB",
+      "Acq.Viewer.Core.dll",
+      "03/12/27 17:32",
+      "Application extension",
+      "1,205 KB",
+      "3.17.0",
+      "BatchRunner.Bridge.dll",
+      "03/12/27 17:31",
+      "Application extension",
+      "315 KB",
+      "8.11.0",
+      "CaptureNotes.en-US.txt",
+      "03/11/27 14:27",
+      "Text Document",
+      "11 KB",
+      "License.rtf",
+      "03/10/27 09:03",
+      "Rich Text Format",
+      "25 KB",
+      "MapCache_12.1.zip",
+      "03/08/27 01:54",
+      "Compressed file",
+      "33,008 KB",
+      "12.1",
+      "MotionConfig.v3.json",
+      "03/09/27 22:19",
+      "JSON File",
+      "1 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Changed",
+        "Type",
+        "Size",
+        "Version"
+      ],
+      [
+        "Archive",
+        "03/12/27 17:42",
+        "File folder",
+        "",
+        ""
+      ],
+      [
+        "Language Packs",
+        "03/12/27 17:42",
+        "File folder",
+        "",
+        ""
+      ],
+      [
+        "Acq.Client.exe",
+        "03/12/27 17:38",
+        "Application",
+        "680 KB",
+        "3.17.0"
+      ],
+      [
+        "Acq.Client.pdb",
+        "03/12/27 17:38",
+        "Symbols",
+        "198 KB",
+        ""
+      ],
+      [
+        "Acq.Viewer.Core.dll",
+        "03/12/27 17:32",
+        "Application extension",
+        "1,205 KB",
+        "3.17.0"
+      ],
+      [
+        "BatchRunner.Bridge.dll",
+        "03/12/27 17:31",
+        "Application extension",
+        "315 KB",
+        "8.11.0"
+      ],
+      [
+        "CaptureNotes.en-US.txt",
+        "03/11/27 14:27",
+        "Text Document",
+        "11 KB",
+        ""
+      ],
+      [
+        "License.rtf",
+        "03/10/27 09:03",
+        "Rich Text Format",
+        "25 KB",
+        ""
+      ],
+      [
+        "MapCache_12.1.zip",
+        "03/08/27 01:54",
+        "Compressed file",
+        "33,008 KB",
+        "12.1"
+      ],
+      [
+        "MotionConfig.v3.json",
+        "03/09/27 22:19",
+        "JSON File",
+        "1 KB",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "8F955075D7002EF09BCD55AB9FEFB406BAA6DF9572EC240EC591CB50BD8EDFA2",
+    "ExpectedLines": [
+      "Sensor",
+      "Sample",
+      "Low (F)",
+      "High (F)",
+      "Now (F)",
+      "State",
+      "Booth 3",
+      "10:14:11",
+      "61.8",
+      "73.5",
+      "68.8",
+      "Ready",
+      "Freezer",
+      "10:14:10",
+      "-6.1",
+      "2.4",
+      "-0.8",
+      "Ready",
+      "Cooler 1",
+      "10:14:08",
+      "33.5",
+      "37.7",
+      "35.6",
+      "Ready",
+      "Lobby",
+      "10:11:22",
+      "66.1",
+      "72.3",
+      "Offline",
+      "Line 12",
+      "10:14:13",
+      "62.5",
+      "80.1",
+      "78.2",
+      "Warm",
+      "Line 12B",
+      "10:14:14",
+      "66.0",
+      "84.2",
+      "74.2",
+      "Ready",
+      "Outdoor",
+      "10:14:12",
+      "31.5",
+      "54.0",
+      "48.4",
+      "Ready",
+      "Chiller",
+      "10:14:13",
+      "32.0",
+      "45.3",
+      "44.8",
+      "Warm"
+    ],
+    "Table": [
+      [
+        "Sensor",
+        "Sample",
+        "Low (F)",
+        "High (F)",
+        "Now (F)",
+        "State"
+      ],
+      [
+        "Booth 3",
+        "10:14:11",
+        "61.8",
+        "73.5",
+        "68.8",
+        "Ready"
+      ],
+      [
+        "Freezer",
+        "10:14:10",
+        "-6.1",
+        "2.4",
+        "-0.8",
+        "Ready"
+      ],
+      [
+        "Cooler 1",
+        "10:14:08",
+        "33.5",
+        "37.7",
+        "35.6",
+        "Ready"
+      ],
+      [
+        "Lobby",
+        "10:11:22",
+        "66.1",
+        "72.3",
+        "",
+        "Offline"
+      ],
+      [
+        "Line 12",
+        "10:14:13",
+        "62.5",
+        "80.1",
+        "78.2",
+        "Warm"
+      ],
+      [
+        "Line 12B",
+        "10:14:14",
+        "66.0",
+        "84.2",
+        "74.2",
+        "Ready"
+      ],
+      [
+        "Outdoor",
+        "10:14:12",
+        "31.5",
+        "54.0",
+        "48.4",
+        "Ready"
+      ],
+      [
+        "Chiller",
+        "10:14:13",
+        "32.0",
+        "45.3",
+        "44.8",
+        "Warm"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "78988F945B4B9CA00C549C6558AB5019E3ECE8096BC1728D49A8A8696183A95D",
+    "ExpectedLines": [
+      "summarize.py",
+      "Python 3.12",
+      "# Group open shipments by release date.",
+      "from collections import Counter",
+      "def summary(rows):",
+      "    counts = Counter()",
+      "    for row in rows:",
+      "        if row[\"status\"] != \"sent\":",
+      "            key = row[\"due\"][:10]",
+      "            counts[key] += int(row[\"qty\"])",
+      "    return sorted(counts.items())",
+      "for day, qty in summary(entries):",
+      "    print(f\"{day}: {qty:04d}\")",
+      "Ln 11, Col 31",
+      "Spaces: 4",
+      "UTF-8",
+      "CRLF"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "06",
+    "SHA256": "739608C1BAD0ED6F700B2D1DA80E318E46F71AA02D9953511D2658265C025827",
+    "ExpectedLines": [
+      "Log excerpt: DeviceBridge 6.2",
+      "2027-03-16 06:01:00.357 [Init] Port: COM18, baud: 115200",
+      "2027-03-16 06:01:00.681 [Open] Station: ZX-04, slot: 3",
+      "2027-03-16 06:01:01.012 [Read] Raw bytes: 08 4B 00 09 7A",
+      "2027-03-16 06:01:01.078 [Info] Length = 5, status = 0x2F",
+      "2027-03-16 06:01:03.122 [Read] No data for 2.04 s",
+      "2027-03-16 06:01:03.133 [Warn] Retry: 1/3 (timeout)",
+      "2027-03-16 06:01:03.718 [Read] Raw bytes: 08 4B 00 09 7A",
+      "2027-03-16 06:01:03.786 [Save] Log: C:\\Temp\\ZX-04\\run_871.zip",
+      "2027-03-16 06:01:04.019 [Done] Session closed.",
+      "Show full log"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "78C81DFE2A939FF4FAA22FF396A2E44BABE49D18B8B823C78C611B7EEADE3366",
+    "ExpectedLines": [
+      "Support / setup issues",
+      "Operator",
+      "11:31 AM",
+      "The tool loads but I get an error when I open the history.",
+      "Could not open C:\\Shop\\Logs\\events-03.db (code 32).",
+      "Support",
+      "11:35 AM",
+      "Close the old viewer first. It may still have the file open.",
+      "See the guide for step-by-step instructions.",
+      "Troubleshoot local files",
+      "Operator",
+      "11:37 AM",
+      "That fixed it! I can see all 218 entries again.",
+      "Write a reply"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "BAD06823F0A736890D9A8452AA18CEE40E045775CCAFD38273798D06F6BEF4B9",
+    "ExpectedLines": [
+      "Create a shipping label",
+      "Reference",
+      "BAY-08 / PO 0004521.1",
+      "Ship to",
+      "Receiving - Building C, west loading dock",
+      "Weight (lb)",
+      "Packages",
+      "Service",
+      "18.75",
+      "3",
+      "Ground",
+      "Print a copy of the packing list",
+      "Preview",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "90FE1F545F8A440301C29E8D2AB129054EE9A456497F44E4EA6FF46DC4662AE9",
+    "ExpectedLines": [
+      "Changes in version 4.18.2",
+      "Published March 16, 2027",
+      "Warehouse dashboard",
+      "Completed orders are available for 90 days.",
+      "Select a job and press Ctrl+Enter to open the details.",
+      "The new filter includes jobs with a blank release date.",
+      "Resolved issues",
+      "An exported CSV now keeps leading zeros in part numbers.",
+      "See all changes",
+      "Report an issue"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "8492C5C7B2F6DA0956D687C6607CA6C80F2D1B9B7B27FAC0FAC4435CD47BCED8",
+    "ExpectedLines": [
+      "Recent locations",
+      "C:\\Projects\\2027\\Line 8\\Wiring\\Rev 3\\",
+      "D:\\Tools\\ReportRunner-x64\\resources\\en-US\\",
+      "D:\\Build\\35.1\\release\\plugins\\",
+      "C:\\Program Files\\Example Viewer\\Exports\\",
+      "C:\\Users\\Demo\\Downloads\\Manual Notes (2)\\",
+      "D:\\JobData\\Archive_2026-12-31\\",
+      "E:\\Backup\\Shop reports [weekly]\\",
+      "\\\\sample\\drawings\\Archived Parts\\084-01\\",
+      "\\\\sample\\shared\\Specs + cut sheets\\",
+      "\\\\sample\\shared\\New fixtures\\Work Orders\\"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "11D8636C1F36D15E58C48031FDEBB8D4CF3C77B390B2E1F9BCE6ED40B6EF0BD0",
+    "ExpectedLines": [
+      "Storage",
+      "Build cache (D:)",
+      "66.8 GB free of 256 GB",
+      "Installed tools",
+      "142.6 GB",
+      "Temporary files",
+      "37.0 GB",
+      "Other",
+      "9.6 GB",
+      "Review cleanup suggestions",
+      "Refresh"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "26C7CB2D047CB366FA4123B6526F3B6AD5635E5EE4B5824DE77127F2959F487B",
+    "ExpectedLines": [
+      "License reminder",
+      "Your evaluation expires in 8 days",
+      "The last day to use this evaluation is March 28, 2027.",
+      "Account: trial.ops@example.org",
+      "Plan: Viewer Plus (3 seats)",
+      "Device code: RK-8614-Q2",
+      "Your project files will remain in the current folder.",
+      "View plan details",
+      "Enter license",
+      "Remind me later"
+    ],
+    "Table": []
+  }
+]

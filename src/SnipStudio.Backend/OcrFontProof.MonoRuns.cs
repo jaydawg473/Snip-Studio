@@ -23,6 +23,7 @@ internal static partial class OcrFontProof
             result.Lines.Any(l => l.Words.Any(w => w.Footprint != null))) return false;
         try
         {
+            if (TryNativeEditor(result, source, token)) return true;
             if (TryEditorZone(result, source, token)) return true;
             var guides = new Dictionary<Strip,List<MonoGuide>>();
             var runs = MonoStrips(source, guides, token);
@@ -178,6 +179,13 @@ internal static partial class OcrFontProof
         // the same column grid as the rows above and below.
         int offset=plain ? 0 : 1;
         int last=runs.FindLastIndex(s=>s.Paper==runs[1].Paper);
+        // Some log viewers place a link directly on the output paper.
+        // Its underline and separation can propose a footer, but require
+        // native coverage of the whole label and a verified timestamped
+        // body before allowing this extra split.
+        bool linkFooter=!plain && runs.Count>=5 && last==runs.Count-1 &&
+            UnderlinedFooter(runs[^1],runs[^2]) && result.Lines.Count(l=>l.Text.Contains(':'))>=2;
+        if (linkFooter) last--;
         var body=runs.GetRange(offset,last-offset+1).ToArray();
         if (body.Count(s=>s.Paper!=runs[1].Paper)>1 || plain && last!=runs.Count-1) return false;
         if (body.Length<3 || body.Length<runs.Count-2 || body.Max(s=>s.W)<100) return false;
@@ -219,6 +227,10 @@ internal static partial class OcrFontProof
         original.ProtectedGraphics.AddRange(result.ProtectedGraphics);
         bool CommitBody(List<TextLineRegion> lines)
         {
+            // Do not reinterpret wide column gutters as text spaces.
+            if (linkFooter && (lines.Any(l=>l.Text.Contains("  ",StringComparison.Ordinal)) ||
+                lines.Count(l=>l.Words.Take(2).Any(w=>w.Text.Count(c=>c==':')>=2 &&
+                    w.Text.Count(char.IsAsciiDigit)>=5))<3)) return false;
             if (!CoversOriginal(original,lines)) return false;
             // A verified editor body bypasses the usual desktop pass.
             // Keep that pixel check for separate status-bar labels only.
@@ -256,8 +268,21 @@ internal static partial class OcrFontProof
         if (levels<=8 && TryCellRows(original,body.ToList(),[],canvas,g,fmt,raster,token))
             return CommitBody(original.Lines);
         if (levels<=8)
+        {
+            if (linkFooter)
+            {
+                // ClearType can draw fully covered pixels at both the
+                // brush shade and one step beyond it. Adjust the brush
+                // only. Each glyph still has to match the original ink.
+                var strips=body.Select(s=>s.Ink.Contains((byte)(s.Pen+Math.Sign(s.Paper-s.Pen))) ?
+                    Tones(s,TextRenderingHint.ClearTypeGridFit).Last() : s).ToList();
+                var log=ScaledEditor(strips,fmt,raster,token,panelBody:original,fractionalSizes:true)
+                    ?? ScaledEditor(strips,fmt,raster,token,panelBody:original);
+                return log!=null && CommitBody(log);
+            }
             return ScaledEditor(body.ToList(),fmt,raster,token,panelBody:original) is { } scaled &&
                 CommitBody(scaled);
+        }
         if (first.H<10 || levels>17) return false;
         double center=body.Select(s=>s.H).Order().ElementAt(body.Length/2)+1;
         g.TextRenderingHint=TextRenderingHint.AntiAlias;
@@ -347,6 +372,19 @@ internal static partial class OcrFontProof
                     if (CommitBody(lines)) return true;
                 }
             }
+        }
+        return false;
+    }
+
+    private static bool UnderlinedFooter(Strip label,Strip previous)
+    {
+        if (label.W<2*label.H || label.Area.Top-previous.Area.Bottom<previous.H ||
+            label.Pen==previous.Pen) return false;
+        int inset=Math.Max(1,label.W/20);
+        for (int y=label.H*2/3;y<label.H;y++)
+        {
+            var row=label.Ink.AsSpan(y*label.W+inset,label.W-2*inset);
+            if (row[0]!=label.Paper && row.IndexOfAnyExcept(row[0])<0) return true;
         }
         return false;
     }

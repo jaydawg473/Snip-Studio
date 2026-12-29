@@ -70,6 +70,48 @@ internal static partial class Program
         chat[6] = Row("Status", 146, 157, 44);
         CheckLayout(chat, "A size beside an unrelated word does not establish an attachment", false);
 
+        NativeLine[] summary = [Row("Disk", 12, 4, 72, 16),
+            Row("Media", 12, 40, 42), Row("Space available", 330, 40, 170),
+            Row("Pictures", 36, 85, 66), Row("18.2 GB", 440, 84, 60),
+            Row("Documents", 36, 116, 99), Row("465 MB", 438, 116, 62),
+            Row("Music", 36, 147, 45), Row("18.2 GB", 440, 148, 60),
+            Row("Manage", 16, 205, 60), Row("Reset", 445, 204, 52)];
+        CheckLayout(summary, "Pair each disk category with its size, keeping duplicates and the footer");
+        summary[6] = Row("Volume two", 438, 116, 62);
+        CheckLayout(summary, "A mismatched prose lane is not a storage breakdown", false);
+
+        NativeLine[] report = [Row("Inspection", 16, 8, 121, 20), Row("Saved recently", 420, 11, 89),
+            Row("Item 1. Ensure commissioning has finished.", 18, 64, 360),
+            Row("Only a single guard is installed on the left.", 18, 90, 352),
+            Row("Review completed", 30, 127, 148), Row("Next batch", 19, 160, 82),
+            Row("Earlier", 15, 235, 55), Row("Later", 456, 235, 50)];
+        CheckLayout(report, "Report status follows its title before prose and the two navigation actions");
+        report[3] = Row("Competing column", 310, 90, 124);
+        CheckLayout(report, "An independent sidebar blocks reordering of report prose", false);
+
+        static void VerifySparseDurations(bool aligned)
+        {
+            string[] headings = ["Start", "Task", "Team", "Issue", "Time"];
+            var model = new global::SnipStudio.TextRecognitionResult { Available = true };
+            var ordered = new List<NativeLine>();
+            for (int row = 0; row < 9; row++)
+            {
+                string[] values = row == 0 ? headings :
+                    [$"06:30:{row:D2}", "Running", "North", row % 3 == 1 ? "Fix" : "",
+                        aligned ? $"01:00:{row:D2}" : "pending"];
+                for (int col = 0; col < values.Length; col++)
+                    if (values[col].Length != 0) ordered.Add(Row(values[col], 12 + col * 95, 10 + row * 26, 64));
+            }
+            model.Lines.AddRange(ordered.OrderBy(line => line.Bounds.Left));
+            var original = model.Lines.ToArray();
+            EditorSession.OrderDenseTableRows(model);
+            Check(model.Lines.SequenceEqual(aligned ? ordered.ToArray() : original), aligned
+                ? "Two full clock columns support a sparse exception column"
+                : "One clock lane cannot establish a sparse table");
+        }
+        VerifySparseDurations(true);
+        VerifySparseDurations(false);
+
         void CheckLayout(NativeLine[] visual, string reason, bool controls = true)
         {
             source.Lines.Clear();

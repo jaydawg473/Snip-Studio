@@ -174,7 +174,8 @@ public sealed class OcrSnapshot
         if (inspectForm)
         {
             int[] candidate = (int[])order.Clone();
-            if (HasDetachedFormActions(lines, candidate))
+            if (global::SnipStudio.OcrFontProof.TryOrderChoiceForm(result, candidate) ||
+                HasDetachedFormActions(lines, candidate) || HasStorageSummary(lines, candidate))
             {
                 form = true;
                 return candidate.Select(index => lines[index]);
@@ -205,6 +206,39 @@ public sealed class OcrSnapshot
 
     // A single attachment's size can be read as a separate column after the reply
     // field. Move only that value, preserving provider order for all other lines.
+    // Storage breakdowns have a heading followed by two aligned lanes.
+    // Require right-aligned measurements across multiple rows so unrelated
+    // prose columns and single attachments retain provider order.
+    private static bool HasStorageSummary(List<NativeLine> lines, int[] order)
+    {
+        if (order.Length < 9 || order.Length % 2 == 0) return false;
+        var heading = lines[order[0]].Bounds;
+        float bottom = heading.Bottom;
+        float rightEdge = 0;
+        int sizes = 0;
+        for (int i = 1; i < order.Length; i += 2)
+        {
+            var a = lines[order[i]].Bounds;
+            var b = lines[order[i + 1]].Bounds;
+            if (!SameTextRow(a, b) || Math.Min(a.Top, b.Top) <= bottom) return false;
+            if (a.Left > b.Left)
+            {
+                (order[i], order[i + 1]) = (order[i + 1], order[i]);
+                (a, b) = (b, a);
+            }
+            float height = Math.Max(a.Height, b.Height);
+            if (b.Left - a.Right < 2 * height || Math.Abs(a.Left - heading.Left) > 4 * height) return false;
+            if (global::SnipStudio.OcrFontProof.StorageSize.IsMatch(lines[order[i + 1]].Text ?? ""))
+            {
+                if (sizes > 0 && Math.Abs(b.Right - rightEdge) > height) return false;
+                if (sizes++ == 0) rightEdge = b.Right;
+            }
+            else if (i != 1 && i != order.Length - 2) return false;
+            bottom = Math.Max(a.Bottom, b.Bottom);
+        }
+        return sizes >= 3;
+    }
+
     private static bool TryAttachDetachedSize(List<NativeLine> lines, out NativeLine[] paired)
     {
         paired = [];
@@ -272,6 +306,18 @@ public sealed class OcrSnapshot
         if (rows.Count < 5) return false;
         if (rows[^1].Length == 1)
             return HasLabeledFields(rows, height) || HasMessageMetadata(lines, order, rows, height);
+        // A report may have a title and status at the top, one text lane
+        // throughout, then paired navigation at the bottom. Verify both
+        // outside edges and require the body to span the gutter.
+        if (rows[0].Length == 2 && rows[^1].Length == 2 &&
+            rows[0][0].Height > rows[0][1].Height * 1.25f &&
+            rows[0][1].Left - rows[0][0].Right > 6 * height &&
+            Math.Abs(rows[0][1].Right - rows[^1][1].Right) <= 2 * height &&
+            Math.Abs(rows[0][0].Left - rows[^1][0].Left) <= 2 * height &&
+            rows[^1].Min(b => b.Top) - rows[^2].Max(b => b.Bottom) >= height &&
+            rows.Skip(1).SkipLast(1).All(r => r.Length == 1 && Math.Abs(r[0].Left - rows[0][0].Left) <= 2 * height) &&
+            rows.Skip(1).SkipLast(1).Count(r => r[0].Right > (rows[0][0].Right + rows[0][1].Left) / 2) >= 2)
+            return true;
         if (HasInlineControl(lines, order, rows, height)) return true;
         if (order.Length < 10 || rows[0].Length != 2 || rows[1].Length != 1 || rows[^2].Length < 2)
             return false;
