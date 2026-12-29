@@ -127,32 +127,43 @@ namespace SnipStudio
             if (lastFrame.Size != nextFrame.Size || lastFrame.Height > 4096 ||
                 (long)lastFrame.Width * lastFrame.Height > 16000000) return failure;
             int offset, top, bottom;
-            int height = lastFrame.Height;
-            if (!TryTextOverlap(lastFrame, nextFrame, height, out offset, out top, out bottom))
+            bool redrawn = false;
+            if (!TryTextOverlap(lastFrame, nextFrame, lastFrame.Height, out offset, out top, out bottom))
             {
-                // Sparse conversations may have just one unique line above
-                // the controls. Require the same full-resolution RGB proof.
                 var next = SampleFrame.Read(nextFrame);
-                int stationary = StableEdge(previous, next, false);
-                int guard = FooterGuard(previous, next, stationary);
-                if (guard <= stationary) return failure;
-                if (!TryTextOverlap(lastFrame, nextFrame, height - guard, out offset, out top, out bottom))
+                if (!TryAboveFooter(lastFrame, nextFrame, next, out offset, out top, out bottom))
                 {
-                    // A lone line just above the button can fall inside the
-                    // margin. Recover it only if all exposed rows agree.
-                    int narrow = stationary + Math.Max(1, height / 20);
-                    if (narrow >= guard ||
-                        !TryTextOverlap(lastFrame, nextFrame, height - narrow, out offset, out top, out bottom)) return failure;
-                    guard = narrow;
+                    if (!TryRedrawnOverlap(lastFrame, nextFrame, next, out offset, out top, out bottom)) return failure;
+                    redrawn = true;
                 }
-                bottom += guard;
-                if (offset > MaximumOffset(height, height - top - bottom)) return failure;
             }
             if (expectedOffset != 0 && offset != expectedOffset) return failure;
-            return AppendCore(nextFrame, offset, top, bottom);
+            return AppendCore(nextFrame, offset, top, bottom, redrawn);
         }
 
-        private ScrollingAppendResult AppendCore(Bitmap nextFrame, int verifiedOffset, int verifiedTop, int verifiedBottom)
+        private bool TryAboveFooter(Bitmap first, Bitmap second, SampleFrame next,
+            out int offset, out int top, out int bottom)
+        {
+            offset = top = bottom = 0;
+            int stationary = StableEdge(previous, next, false);
+            int guard = FooterGuard(previous, next, stationary);
+            if (guard <= stationary) return false;
+            int height = first.Height;
+            if (!TryTextOverlap(first, second, height - guard, out offset, out top, out bottom))
+            {
+                // A lone line just above the button can fall inside the
+                // margin. Recover it only if all exposed rows agree.
+                int narrow = stationary + Math.Max(1, height / 20);
+                if (narrow >= guard ||
+                    !TryTextOverlap(first, second, height - narrow, out offset, out top, out bottom)) return false;
+                guard = narrow;
+            }
+            bottom += guard;
+            return offset <= MaximumOffset(height, height - top - bottom);
+        }
+
+        private ScrollingAppendResult AppendCore(Bitmap nextFrame, int verifiedOffset, int verifiedTop,
+            int verifiedBottom, bool redrawn = false)
         {
             ThrowIfDisposed();
             if (nextFrame == null) throw new ArgumentNullException("nextFrame");
@@ -174,7 +185,7 @@ namespace SnipStudio
                 int top = verifiedTop, bottom = verifiedBottom;
                 Match best;
                 if (verifiedOffset > 0 && verifiedOffset <= MaximumOffset(next.Height, next.Height - top - bottom))
-                    best = new Match(verifiedOffset, 0) { Confidence = 1 };
+                    best = new Match(verifiedOffset, 0) { Confidence = redrawn ? .85 : 1 };
                 else
                 {
                     top = StableEdge(previous, next, true);
@@ -402,6 +413,167 @@ namespace SnipStudio
                 length++;
             }
             return length;
+        }
+
+        // A browser can paint the same glyphs on a different fraction of a
+        // scanline after scrolling. Find landmarks independently in the moving
+        // interior, away from the top fade and floating controls. The margins
+        // only determine where to join. Keep the first top and the final tail.
+        private bool TryRedrawnOverlap(Bitmap first, Bitmap second, SampleFrame next,
+            out int offset, out int top, out int bottom)
+        {
+            int height = first.Height;
+            offset = 0;
+            top = Math.Max(Math.Min(48, height / 16), StableEdge(previous, next, true));
+            bottom = Math.Max(height / 4, StableEdge(previous, next, false));
+            int body = height - top - bottom;
+            if (height < 160 || body < 96 || previous.Columns < 48) return false;
+            int maximum = Math.Min(MaximumOffset(height, body), body - 64);
+            var a = new EdgeProfile(previous);
+            var b = new EdgeProfile(next);
+            int[] votes = new int[maximum + 1], firstRow = new int[maximum + 1], lastRow = new int[maximum + 1];
+            int step = Math.Max(8, (body + 47) / 48);
+            int winner = 0;
+            // Pick one textured patch per band. Search every possible shift,
+            // including zero. Identical lines at two positions cannot vote.
+            for (int start = top + 3; start < height - bottom - 3; start += step)
+            {
+                int row = start;
+                for (int y = start + 1; y < Math.Min(start + step, height - bottom - 3); y++)
+                    if (b.Power[y] > b.Power[row]) row = y;
+                if (b.Power[row] < 12000) continue;
+                int limit = Math.Min(maximum, height - bottom - 4 - row);
+                int shift = a.UniqueShift(b, row, limit);
+                if (shift <= 0) continue;
+                if (++votes[shift] == 1) firstRow[shift] = row;
+                lastRow[shift] = row;
+                if (votes[shift] > votes[winner]) winner = shift;
+            }
+            if (votes[winner] < 3 || lastRow[winner] - firstRow[winner] < Math.Min(80, body / 6)) return false;
+            for (int shift = 1; shift <= maximum; shift++)
+                if (Math.Abs(shift - winner) > 1 && votes[shift] >= 2 && votes[shift] * 3 >= votes[winner])
+                    return false;
+            if (!RedrawnRowsAgree(first, second, top, bottom, winner)) return false;
+            offset = winner;
+            return true;
+        }
+
+        // Keep signed horizontal edges instead of hashes of thresholded
+        // pixels. A short vertical filter dampens changes in glyph shading.
+        // Never filter or resample the pixels that go into the output.
+        private sealed class EdgeProfile
+        {
+            private readonly int columns;
+            private readonly float[] edges;
+            internal readonly double[] Power;
+
+            internal EdgeProfile(SampleFrame frame)
+            {
+                columns = frame.Columns;
+                edges = new float[columns * frame.Height];
+                Power = new double[frame.Height];
+                int stride = columns * 3;
+                double[] energy = new double[frame.Height];
+                for (int y = 1; y < frame.Height - 1; y++)
+                {
+                    int last = 0;
+                    for (int x = 0; x < columns; x++)
+                    {
+                        int p = y * stride + 3 * x;
+                        int value = Luma(frame.Pixels, p - stride) + 2 * Luma(frame.Pixels, p) + Luma(frame.Pixels, p + stride);
+                        float edge = x == 0 ? 0 : (value - last) / 16f;
+                        edges[y * columns + x] = edge;
+                        energy[y] += edge * edge;
+                        last = value;
+                    }
+                }
+                for (int y = 3; y < frame.Height - 3; y++)
+                    for (int r = y - 2; r <= y + 2; r++) Power[y] += energy[r];
+            }
+
+            private static int Luma(byte[] pixels, int p)
+            {
+                return pixels[p] + 2 * pixels[p + 1] + pixels[p + 2];
+            }
+
+            internal int UniqueShift(EdgeProfile other, int row, int limit)
+            {
+                int best = 0;
+                double peak = 0, second = 0;
+                int start = (row - 2) * columns;
+                for (int shift = 0; shift <= limit; shift++)
+                {
+                    double power = Power[row + shift], target = other.Power[row];
+                    if (power < target / 3 || power > target * 3) continue;
+                    double dot = 0;
+                    int index = start + shift * columns;
+                    for (int i = 0; i < 5 * columns; i++) dot += edges[index + i] * other.edges[start + i];
+                    double similarity = 2 * dot / (power + target);
+                    if (similarity > peak)
+                    {
+                        second = peak;
+                        peak = similarity;
+                        best = shift;
+                    }
+                    else if (similarity > second) second = similarity;
+                }
+                return peak >= .91 && peak - second >= .025 ? best : 0;
+            }
+        }
+
+        // The patch votes only propose a displacement. Check the entire
+        // overlapping body at native resolution. Allow changes in edge
+        // shading between adjacent scanlines, not inserted or displaced text.
+        private static bool RedrawnRowsAgree(Bitmap first, Bitmap second, int top, int bottom, int shift)
+        {
+            int width = first.Width - Math.Min(3, first.Width / 300);
+            int rows = first.Height - bottom - top - shift;
+            Rectangle area = new Rectangle(0, top - 1, width, rows + 2);
+            BitmapData a = null, b = null;
+            try
+            {
+                b = second.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                area.Y += shift;
+                a = first.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                int[][] oldRows = { new int[width], new int[width], new int[width] };
+                int[][] newRows = { new int[width], new int[width], new int[width] };
+                int different = 0;
+                for (int y = 0; y < rows + 2; y++)
+                {
+                    Marshal.Copy(IntPtr.Add(a.Scan0, y * a.Stride), oldRows[y % 3], 0, width);
+                    Marshal.Copy(IntPtr.Add(b.Scan0, y * b.Stride), newRows[y % 3], 0, width);
+                    if (y < 2) continue;
+                    int middle = (y - 1) % 3, above = (y - 2) % 3, below = y % 3;
+                    int changed = 0;
+                    for (int x = 0; x < width; x++)
+                    {
+                        int p = oldRows[middle][x], q = newRows[middle][x];
+                        if (p == q) continue;
+                        for (int channel = 0; channel < 24; channel += 8)
+                        {
+                            int left = (p >> channel) & 255, right = (q >> channel) & 255;
+                            if (Math.Abs(left - right) <= 16) continue;
+                            if (BetweenRows(left, right, oldRows[above][x], oldRows[below][x], channel) ||
+                                BetweenRows(right, left, newRows[above][x], newRows[below][x], channel)) continue;
+                            if (++changed > Math.Max(2, width / 100) || ++different > width * rows / 1000) return false;
+                            break;
+                        }
+                    }
+                }
+                return true;
+            }
+            finally
+            {
+                if (a != null) first.UnlockBits(a);
+                if (b != null) second.UnlockBits(b);
+            }
+        }
+
+        private static bool BetweenRows(int center, int value, int above, int below, int channel)
+        {
+            int a = (above >> channel) & 255, b = (below >> channel) & 255;
+            return value > center ? 2 * value <= center + Math.Max(a, b) + 24 :
+                2 * value >= center + Math.Min(a, b) - 24;
         }
 
         // A single text line may be shorter than the normal matcher's required
