@@ -38,6 +38,16 @@ internal static partial class Program
                 "Neither a separated footer nor a full-height selection causes expansion");
         }
 
+        using var chat = new Bitmap(890, 848);
+        using (var g = Graphics.FromImage(chat))
+        {
+            g.Clear(Color.White);
+            g.FillRectangle(Brushes.LightGray, 22, 690, 740, 60);
+            for (int x = 32; x < 330; x += 10)
+                g.FillRectangle(Brushes.Black, x, 804, 3, 14);
+        }
+        Check(VisibleTextExtent.FindBottom(chat, 411) == 825,
+            "A wide message near the bottom does not cut off the next line as a footer");
         using var large = new Bitmap(1960, 1536);
         using (var g = Graphics.FromImage(large))
         {

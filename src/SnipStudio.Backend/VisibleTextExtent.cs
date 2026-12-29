@@ -74,13 +74,21 @@ internal static class VisibleTextExtent
     private static bool HasDivider(int[] row, int[] previous)
     {
         int votes = 0, samples = 0;
+        bool nearLeft = false, nearRight = false;
         int step = Math.Max(1, row.Length / 96);
         for (int x = 0; x < row.Length; x += step)
         {
-            if (Contrasts(row[x], previous[x], 16)) votes++;
+            if (Contrasts(row[x], previous[x], 16))
+            {
+                votes++;
+                nearLeft |= x < row.Length / 12;
+                nearRight |= x >= row.Length - row.Length / 12;
+            }
             samples++;
         }
-        return votes * 3 >= samples * 2;
+        // A wide, left- or right-aligned message is still content. A footer
+        // rule should span the pane, including both margins.
+        return nearLeft && nearRight && votes * 10 >= samples * 9;
     }
 
     // Repeated short transitions in a local span work for either polarity.

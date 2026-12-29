@@ -384,7 +384,8 @@ namespace SnipStudio
                 int length = height - offset;
                 for (int y = 0; y < length; y++)
                 {
-                    if (RowsAgree(a, y + offset, b, y, left, right)) continue;
+                    if (RowsAgree(a, y + offset, b, y, left, right,
+                        anchors >= 32 && lastAnchor - firstAnchor >= 64)) continue;
                     if (y < firstAnchor) top = y + 1;
                     else if (y > lastAnchor) { bottom = length - y; break; }
                     else return false;
@@ -430,7 +431,8 @@ namespace SnipStudio
             return positions;
         }
 
-        private static bool RowsAgree(BitmapData a, int ay, BitmapData b, int by, int[] left, int[] right)
+        private static bool RowsAgree(BitmapData a, int ay, BitmapData b, int by, int[] left, int[] right,
+            bool multipleLines = false)
         {
             Marshal.Copy(IntPtr.Add(a.Scan0, ay * a.Stride), left, 0, left.Length);
             Marshal.Copy(IntPtr.Add(b.Scan0, by * b.Stride), right, 0, right.Length);
@@ -445,9 +447,11 @@ namespace SnipStudio
                 if (delta <= 8) continue;
                 // Minor edge shading can vary across separately rendered glyphs.
                 // Never waive a solid block, new stroke or large color change.
-                if (delta > 20 || ++inkChanges > left.Length / 16 || x == 0 || x == left.Length - 1)
+                // Multiple independently aligned lines can contain a full row
+                // of antialiased bold type. Keep the single-line check strict.
+                if (!multipleLines || delta > 20 || ++inkChanges > left.Length / 4 || x == 0 || x == left.Length - 1)
                     return false;
-                int start = Math.Max(0, x - 2), end = Math.Min(left.Length - 1, x + 2);
+                int start = Math.Max(0, x - 5), end = Math.Min(left.Length - 1, x + 5);
                 bool edge = false;
                 for (int i = start; i <= end && !edge; i++)
                     edge = Math.Abs((left[i] & 255) - (p & 255)) >= 32 &&

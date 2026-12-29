@@ -51,7 +51,7 @@ internal static partial class Program
                     second, step);
             }
             Console.WriteLine($"Stationary extension checks pass={passed}. Independent stitch diagnostics pass={joins}.");
-            return passed ? 0 : 1;
+            return passed && joins ? 0 : 1;
         }
         catch (Exception ex)
         {
