@@ -4,6 +4,49 @@ using SnipStudio;
 
 internal static partial class Program
 {
+    private static void CheckTreeLabels()
+    {
+        using var image = new Bitmap(378,141);
+        using var font = new Font("Segoe UI",12,GraphicsUnit.Pixel);
+        const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+        string[] labels = ["Hardware", "Adapters", "Room panel (ID1)", "USB Port 12", "Drives", "e Reader"];
+        string[] hints = ["e Hardware", "e Adapters", "Room panel (IDI)", "USB Port 12", "Drives", "e Reader"];
+        var read = new TextRecognitionResult { Available=true,RawText=string.Join(Environment.NewLine,hints) };
+        read.Text=read.RawText;
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.White);
+            for (int i=0;i<labels.Length;i++)
+            {
+                int indent = i switch { 0 => 12, 1 or 4 => 32, _ => 52 };
+                int y=13+i*22;
+                for (int j=0;j<=8;j+=2) g.FillRectangle(Brushes.Gray,indent+j,y,1,1);
+                int x=indent+12;
+                TextRenderer.DrawText(g,labels[i],font,new Point(x,y-7),Color.Black,Color.White,flags);
+                int end=x+TextRenderer.MeasureText(g,labels[i],font,Size.Empty,flags).Width;
+                if (i==1) g.FillRectangle(Brushes.Gray,indent+22,y+11,1,1);
+                var line=new TextLineRegion {Text=hints[i],Bounds=Rectangle.FromLTRB(i<=1?indent:x,y-5,end,y+(i==1?9:6))};
+                line.Words.Add(new TextWordRegion {Text=hints[i],Bounds=line.Bounds});
+                read.Lines.Add(line);
+            }
+        }
+        using (var plain = (Bitmap)image.Clone())
+        {
+            using (var g = Graphics.FromImage(plain))
+                for (int i=0;i<labels.Length;i++)
+                    g.FillRectangle(Brushes.White,i switch {0=>12,1 or 4=>32,_=>52},13+i*22,10,1);
+            OcrFontProof.RecoverTreeLabels(read,plain,default);
+            Check(read.Text==read.RawText,"Plain indented text is not evidence of tree controls");
+        }
+        OcrFontProof.RecoverTreeLabels(read,image,default);
+        Check(read.Text==string.Join(Environment.NewLine,labels) && read.RawText==string.Join(Environment.NewLine,hints),
+            "Tree connectors are excluded from labels, a real initial e stays and numbers come from pixels: "+read.Text);
+        Check(read.Lines[0].RecognitionClipBounds.Left>20 && read.Lines[0].Bounds.Left>=24,
+            "Editing the root protects the complete connector");
+        Check(read.Lines[1].RecognitionClipBounds.Bottom<=13+22+11 && read.Lines[1].Text==labels[1],
+            "A low OCR midpoint must not include the following child guide");
+    }
+
     private static void CheckNativePaths()
     {
         string[] paths = [@"R:\Plans\Old Rail\Map A.txt", @"R:\Plans\South Park\Plot (2).txt",

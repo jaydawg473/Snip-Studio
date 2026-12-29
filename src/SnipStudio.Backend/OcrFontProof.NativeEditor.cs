@@ -32,12 +32,19 @@ internal static partial class OcrFontProof
         int title=image.GetPixel(0,0).ToArgb(),right=width;
         while (right>width-48 && image.GetPixel(right-1,0).ToArgb()!=title) right--;
         bool borderless=right==width;
-        int top=0;
-        TextLineRegion[] headers=[];
-        if (borderless)
+        int top=0,begin=0,bottom=height;
+        TextLineRegion[] headers=[],footers=[];
+        bool framed=borderless && FindEditorPane(image,out begin,out top,out right,out bottom);
+        if (framed)
         {
-            if (result.ProtectedGraphics.Count!=0 || result.Lines.Any(l=>!l.ExcludedGraphicBounds.IsEmpty ||
-                    !l.RecognitionClipBounds.IsEmpty) || result.Lines.Count(HasCodePunctuation)<2 ||
+            if (result.Lines.Any(l=>l.Bounds.Top<top && l.Bounds.Bottom>top ||
+                l.Bounds.Top<bottom && l.Bounds.Bottom>bottom ||
+                l.Bounds.Top>=top && l.Bounds.Bottom<=bottom && l.Bounds.Right>right)) return false;
+        }
+        else if (borderless)
+        {
+            top=begin=0; right=width; bottom=height;
+            if (result.Lines.Count(HasCodePunctuation)<2 ||
                 image.GetPixel(0,height-1).ToArgb()!=title || image.GetPixel(width-1,height-1).ToArgb()!=title)
                 return false;
         }
@@ -68,11 +75,23 @@ internal static partial class OcrFontProof
             int i=4*(width*y+x);
             return p[i]|p[i+1]<<8|p[i+2]<<16;
         }
-        int paper=Rgb(0,top),rail=Rgb(width-1,0),edge=borderless ? 0 : Rgb(right,0);
+        int paper=Rgb(begin,top),rail=Rgb(width-1,0),edge=borderless ? 0 : Rgb(right,0);
+        // A leading quote can make the provider protect empty margin.
+        // Preserve the exclusion only when every marked pixel is paper.
+        if (borderless && !framed)
+        foreach (var graphic in result.ProtectedGraphics)
+        {
+            var mark=Rectangle.Ceiling(graphic);
+            if (mark.Left!=0 || mark.Width>32 || mark.Top<0 || mark.Bottom>height ||
+                !result.Lines.Any(l=>l.ExcludedGraphicBounds==graphic)) return false;
+            for (int y=mark.Top;y<mark.Bottom;y++)
+            for (int x=0;x<mark.Right;x++)
+                if (Rgb(x,y)!=paper) return false;
+        }
         var masks=new byte[width*height];
         var bands=new List<Rectangle>();
         int start=-1,last=-1,left=right,end=0;
-        for (int y=0;y<height;y++)
+        for (int y=framed ? top : 0;y<bottom;y++)
         {
             token.ThrowIfCancellationRequested();
             if (!borderless && (Rgb(right,y)!=edge || Rgb(width-1,y)!=rail || Rgb(right+1,y)!=rail)) return false;
@@ -83,11 +102,11 @@ internal static partial class OcrFontProof
                         RectangleF.Inflate(l.Bounds,3,3).Contains(x,y))) return false;
                 continue;
             }
-            if (Rgb(0,y)!=paper || Rgb(right-1,y)!=paper) return false;
-            for (int x=1;x<right-1;x++)
+            if (Rgb(begin,y)!=paper || Rgb(right-1,y)!=paper) return false;
+            for (int x=begin+1;x<right-1;x++)
             {
                 if (Rgb(x,y)==paper) continue;
-                if (borderless && (y==0 || y==height-1)) return false;
+                if (borderless && (y==top || y==bottom-1)) return false;
                 int index=y*width+x;
                 masks[index]=EditorCoverage(p,index*4,paper);
                 if (masks[index]==0) return false;
@@ -105,9 +124,31 @@ internal static partial class OcrFontProof
         }
         if (start>=0 || bands.Count<4 || bands.Count(b=>b.Width>=60)<3) return false;
         var native=new TextRecognitionResult();
-        native.Lines.AddRange(result.Lines.Where(l=>l.Bounds.Top>=top));
+        native.Lines.AddRange(result.Lines.Where(l=>l.Bounds.Top>=top && l.Bounds.Bottom<=bottom));
         native.ProtectedGraphics.AddRange(result.ProtectedGraphics);
         if (native.Lines.Count<3) return false;
+        // A paper-only margin can extend into the bounding rectangle
+        // of the preceding row, even though no ink overlaps. Limit that
+        // padding to the owning row in the staged copy. Keep the regular
+        // coverage and protected-graphic checks for every replacement.
+        if (borderless && !framed)
+        for (int i=0;i<native.ProtectedGraphics.Count;i++)
+        {
+            var mark=native.ProtectedGraphics[i];
+            if (!bands.Any(b=>mark.IntersectsWith(b))) continue;
+            int index=native.Lines.FindIndex(l=>l.ExcludedGraphicBounds==mark);
+            if (index<0) return false;
+            var line=native.Lines[index];
+            var band=bands.FirstOrDefault(b=>line.Bounds.IntersectsWith(b));
+            if (band.IsEmpty || mark.IntersectsWith(band)) return false;
+            var trimmed=RectangleF.Intersect(mark,new RectangleF(0,band.Top,width,band.Height));
+            if (trimmed.IsEmpty) return false;
+            var staged=new TextLineRegion { Bounds=line.Bounds,Text=line.Text,
+                RecognitionClipBounds=line.RecognitionClipBounds,ExcludedGraphicBounds=trimmed };
+            staged.Words.AddRange(line.Words);
+            native.Lines[index]=staged;
+            native.ProtectedGraphics[i]=trimmed;
+        }
 
         // Use the same advance and line height for the entire viewport.
         // Empty lines affect the baseline spacing but are not OCR rows.
@@ -132,7 +173,7 @@ internal static partial class OcrFontProof
                 foreach (var band in bands)
                 {
                     int row=y+(band.Top-y)/step*step;
-                    if (row<next || band.Bottom>row+step || row+step>height) { next=-1; break; }
+                    if (row<next || band.Bottom>row+step || row+step>bottom) { next=-1; break; }
                     next=row+step;
                 }
                 if (next>0) offsets.Add(y);
@@ -217,10 +258,18 @@ internal static partial class OcrFontProof
                     borderless && lines.Count(HasCodePunctuation)<2 ||
                     lines.Count(l=>l.Text.IndexOfAny([';', '(', '{', '=', ':', '[', '$', '"', '_'])>=0)<2 ||
                     !CoversOriginal(native,lines)) continue;
+                if (framed && !ReadEditorBars(result,image,top,bottom,token,out headers,out footers))
+                    return false;
                 token.ThrowIfCancellationRequested();
+                if (framed) result.ProtectedGraphics.RemoveAll(mark=>headers.Concat(footers)
+                    .Any(l=>RectangleF.Inflate(l.Bounds,2,2).Contains(mark)));
+                else if (borderless)
+                    for (int i=0;i<native.ProtectedGraphics.Count;i++)
+                        result.ProtectedGraphics[i]=native.ProtectedGraphics[i];
                 result.Lines.Clear();
                 result.Lines.AddRange(headers);
                 result.Lines.AddRange(lines);
+                result.Lines.AddRange(footers);
                 result.IsCodeLayout=false;
                 result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
                 return true;

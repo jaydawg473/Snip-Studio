@@ -6,6 +6,7 @@ internal static partial class Program
 {
     private static void CheckNativeCells()
     {
+        CheckNativeLattice();
         string[][] table =
         [
             ["Zone", "Class", "Rate", "Note"],
@@ -125,6 +126,91 @@ internal static partial class Program
             Check(!Verify(failed, image) && failed.DetectedGrid == null && failed.Text == failed.RawText &&
                 failed.Lines.SequenceEqual(native.OrderBy(l => l.Bounds.Left).ThenBy(l => l.Bounds.Top)),
                 "A one-channel change in the missing cell blocks both replacement and reordering");
+        }
+    }
+
+    private static void CheckNativeLattice()
+    {
+        string[][] contents =
+        [
+            ["Ref", "Rate", "Band", "Flag"],
+            ["A14", "-3.7", "H6", "Valid"],
+            ["B34", "38.5", "", "Valid"],
+            ["C27", "22.3", "R1", "Wait"],
+            ["D30", "-8.6", "W9", "Check"],
+            ["E41", "41.0", "", "Valid"]
+        ];
+        using var font = new Font("Consolas", 14, GraphicsUnit.Pixel);
+        using var accent = new Font("Segoe UI Semibold", 13, GraphicsUnit.Pixel);
+        foreach (bool vertical in new[] { false, true })
+        {
+            int[] xs = [1, 96, 209, 301, 424];
+            const int first = 28, pitch = 26;
+            int bottom = first + pitch * (contents.Length - 1);
+            using var image = new Bitmap(xs[^1] + 7, bottom + 5);
+            var hints = new List<TextLineRegion>();
+            using (var g = Graphics.FromImage(image))
+            {
+                g.Clear(Color.Black);
+                g.FillRectangle(Brushes.White, 1, 1, image.Width - 2, image.Height - 2);
+                g.FillRectangle(Brushes.DimGray, 1, 1, xs[^1], first);
+                g.FillRectangle(Brushes.White, 2, 2, xs[^1] - 2, first - 2);
+                g.FillRectangle(Brushes.MidnightBlue, 3, 3, xs[^1] - 3, first - 3);
+                foreach (int x in xs[1..^1])
+                {
+                    g.FillRectangle(Brushes.DimGray, x, 4, 1, first - 5);
+                    g.FillRectangle(Brushes.White, x + 1, 4, 1, first - 5);
+                }
+                const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+                for (int r = 0; r < contents.Length; r++)
+                {
+                    int top = r == 0 ? 1 : first + (r - 1) * pitch + 1;
+                    var bg = r == 0 ? Brushes.MidnightBlue : r % 2 == 0 ? Brushes.AliceBlue : Brushes.White;
+                    if (r != 0)
+                    {
+                        g.FillRectangle(bg, 1, top, xs[^1], pitch);
+                        if (vertical)
+                            foreach (int x in xs) g.FillRectangle(Brushes.SlateGray, x, top, 1, pitch);
+                        else g.FillRectangle(Brushes.SlateGray, 1, top + pitch - 1, xs[^1], 1);
+                    }
+                    for (int c = 0; c < contents[r].Length; c++)
+                    {
+                        string text = contents[r][c];
+                        if (text.Length == 0) continue;
+                        var origin = new Point(xs[c] + 9, top + 4);
+                        var face = c == 3 && r != 0 ? accent : font;
+                        var ink = r == 0 ? Color.White : c == 3 ? Color.SaddleBrown : Color.Black;
+                        TextRenderer.DrawText(g, text, face, origin, ink, ((SolidBrush)bg).Color, flags);
+                        if (r == 3 && c == 2) continue;
+                        int width = TextRenderer.MeasureText(g, text, face, Size.Empty, flags).Width;
+                        void Add(string value, int x, int span)
+                        {
+                            var b = new RectangleF(x, origin.Y + 2, span, 14);
+                            hints.Add(InterruptedLine(value, b, (value, b)));
+                        }
+                        if (r == 1 && c == 1)
+                        {
+                            Add(text[..^1], origin.X, width - 8);
+                            Add(text[^1..], origin.X + width - 8, 8);
+                        }
+                        else Add(r == 2 && c == 1 ? "385" : text, origin.X, width);
+                    }
+                }
+            }
+            bool Verify(out TextRecognitionResult result)
+            {
+                result = new TextRecognitionResult { Available = true };
+                result.Lines.AddRange(hints.OrderBy(l => l.Bounds.Left));
+                result.Text = result.RawText = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+                return OcrFontProof.TryReadNativeCells(result, image, TextRecognition.ReadPixels(image), CancellationToken.None);
+            }
+            Check(Verify(out var recovered) && recovered.Lines.Select(l => l.Text).SequenceEqual(
+                    contents.SelectMany(row => row).Where(s => s.Length > 0)) &&
+                recovered.Lines.Single(l => l.Text == "-3.7").Words.Count == 1,
+                $"Single-axis rules recover split decimals, missing codes, colored status text and blanks (vertical {vertical})");
+            image.SetPixel(xs[1], first + pitch, Color.Fuchsia);
+            Check(!Verify(out var untouched) && untouched.DetectedGrid == null && untouched.Text == untouched.RawText,
+                "A damaged rule blocks reconstruction without merging any original fragments");
         }
     }
 }

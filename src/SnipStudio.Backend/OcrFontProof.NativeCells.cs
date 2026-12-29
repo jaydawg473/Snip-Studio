@@ -26,6 +26,8 @@ internal static partial class OcrFontProof
         int frame = Pixel(0, 0);
         if ((frame >>> 24) != 255 || Enumerable.Range(0, w).Any(x =>
                 Pixel(x, 0) != frame || Pixel(x, h - 1) != frame)) return false;
+        if (NativeLattice(w, h, Pixel) is { } lattice)
+            return ReadNativeGrid(result, source, pixels, lattice, true, true, token);
         var rows = new List<List<TextLineRegion>>();
         foreach (var line in result.Lines.OrderBy(l => l.Bounds.Top))
         {
@@ -102,6 +104,15 @@ internal static partial class OcrFontProof
         var grid = new OcrGridRecovery.Grid(xs.ToArray(), ys);
         int bottom = ys[^1];
         if (h - bottom > pitch + 4) return false;
+        return ReadNativeGrid(result, source, pixels, grid, ruled, false, token);
+    }
+
+    private static bool ReadNativeGrid(TextRecognitionResult result, Bitmap source, byte[] pixels,
+        OcrGridRecovery.Grid grid, bool ruled, bool lattice, CancellationToken token)
+    {
+        int w = source.Width, h = source.Height;
+        int first = grid.Y[1], bottom = grid.Y[^1], last = grid.X[^1];
+        int Pixel(int x, int y) => BitConverter.ToInt32(pixels, 4 * (y * w + x));
         int margin = Pixel(w - 2, h - 2);
         for (int y = 1; y < h - 1; y++)
         {
@@ -111,16 +122,16 @@ internal static partial class OcrFontProof
         }
 
         var strips = new List<Strip>();
-        int matched = 0;
-        for (int row = 0; row < rows.Count; row++)
-        for (int col = 0; col + 1 < xs.Count; col++)
+        int matched = 0, missing = 0;
+        for (int row = 0; row + 1 < grid.Y.Length; row++)
+        for (int col = 0; col + 1 < grid.X.Length; col++)
         {
             var box = grid.Cell(col, row);
             if (ruled && row == 0) box.Inflate(-1, -2);
-            var native = rows[row].Where(l => l.Bounds.IntersectsWith(box)).Take(2).ToArray();
-            if (native.Length > 1 || native.Length == 1 && !((RectangleF)box).Contains(native[0].Bounds)) return false;
+            var native = result.Lines.Where(l => l.Bounds.IntersectsWith(box)).OrderBy(l => l.Bounds.Left).ToArray();
+            if (native.Length > (lattice ? 6 : 1) || native.Any(l => !((RectangleF)box).Contains(l.Bounds))) return false;
             matched += native.Length;
-            var line = new TextLineRegion { Text = native.FirstOrDefault()?.Text ?? "", RecognitionClipBounds = box };
+            var line = new TextLineRegion { Text = string.Join(" ", native.Select(l => l.Text)), RecognitionClipBounds = box };
             var strip = Crop(source, line, box);
             int bg = Pixel(box.Left, box.Top);
             if ((bg >>> 24) != 255) return false;
@@ -135,20 +146,23 @@ internal static partial class OcrFontProof
                 if (row == 0 || native.Length != 0) return false;
                 continue;
             }
-            if (strip.Area.Left < 2 || strip.W > 600 || native.Length != 0 &&
+            if (native.Length == 0) missing++;
+            if (strip.Area.Left < 2 || strip.W > 600 || !lattice && native.Length != 0 &&
                 !RectangleF.Inflate(native[0].Bounds, 3, 3).Contains(strip.Area)) return false;
             strips.Add(strip);
         }
-        if (matched != result.Lines.Count || strips.Count - matched > 5) return false;
+        if (matched != result.Lines.Count || missing > (lattice ? Math.Min(24, strips.Count / 3) : 5)) return false;
         using var canvas = new Bitmap(672, Cell);
         using var g = Graphics.FromImage(canvas);
         using var format = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         var budget = new WorkBudget();
         int changes = 0;
-        foreach (var group in strips.GroupBy(s => s.Area.Top < first))
+        var groups = strips.GroupBy(s => (s.Area.Top < first, lattice ? s.Pen : 0)).ToArray();
+        if (groups.Length > 8) return false;
+        foreach (var group in groups)
         {
             var seeds = group.Where(s => s.Row.Text.Length >= 3).Take(5).ToArray();
-            if (seeds.Length < 2) return false;
+            if (seeds.Length < (lattice ? 1 : 2)) return false;
             using var font = IdentifyBandedFont(seeds, canvas, g, token);
             if (font == null) return false;
             var maps = new Dictionary<(byte, byte), Atlas>();
@@ -163,7 +177,7 @@ internal static partial class OcrFontProof
                 string? text = s.Row.Text;
                 if (text.Length == 0 || !Matches(text))
                 {
-                    if (++changes > 12) return false;
+                    if (++changes > (lattice ? 32 : 12)) return false;
                     if (!maps.TryGetValue((s.Paper, s.Pen), out var atlas))
                     {
                         if (maps.Count >= 8) return false;

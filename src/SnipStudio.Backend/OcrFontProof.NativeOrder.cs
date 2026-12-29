@@ -22,7 +22,7 @@ internal static partial class OcrFontProof
         token.ThrowIfCancellationRequested();
         var frame = new RectangleF(0, 0, source.Width, source.Height);
         if (lines.Any(l => !frame.Contains(l.Bounds) || l.Bounds.Height is < 6 or > 56 ||
-            l.Bounds.Width < 1 || !l.RecognitionClipBounds.IsEmpty || l.Words.Count == 0 ||
+            l.Bounds.Width < 1 || l.Words.Count == 0 ||
             l.Words.Any(word => word.Footprint != null))) return;
 
         static float Center(TextLineRegion line) => line.Bounds.Top + line.Bounds.Height / 2;
@@ -43,6 +43,8 @@ internal static partial class OcrFontProof
             start = end;
         }
         if (rows.Count is < 4 or > 64) return;
+        if (OrderDetailsIcons(result, source, rows, token)) return;
+        if (lines.Any(l => !l.RecognitionClipBounds.IsEmpty)) return;
         bool grid = rows[0].Length >= 3 && rows.All(row => row.Length <= rows[0].Length) &&
             result.ProtectedGraphics.Count == 0 && lines.All(l => l.ExcludedGraphicBounds.IsEmpty);
         bool form = rows.Count <= 24 && rows[0].Length <= 8 && rows[^1].Length <= 6 &&

@@ -89,6 +89,7 @@ internal static partial class OcrFontProof
             RecoverFieldLabels(result, source, token);
             RecoverPathList(result, source, token);
             RecoverNativePaths(result, source, token);
+            RecoverTreeLabels(result, source, token);
             ProtectStatusIndicators(result, source, token);
             ProtectStatusPills(result, source, token);
             ProtectFormChoices(result, source, token);
@@ -105,8 +106,10 @@ internal static partial class OcrFontProof
             RecoverViewerHeader(result, source, token);
             RecoverMonoColumns(result, source, token);
             RecoverWordSpacing(result, source, token);
+            RecoverItalicRuns(result, source, token);
             SeparateRepeatedRowIcons(result, source, token);
             RecoverCounts(result, source, token);
+            RecoverNumericControls(result, source, token);
             OrderNativeControls(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)

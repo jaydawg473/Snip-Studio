@@ -197,6 +197,10 @@ internal static partial class Program
         CheckNativeCells();
         CheckNativeFiles();
         CheckNativePaths();
+        CheckTreeLabels();
+        CheckTextPane();
+        CheckNumericControls();
+        CheckItalicRuns();
         CheckMailHeader();
         CheckTaggedLabels();
         CheckOcrFieldLabels();

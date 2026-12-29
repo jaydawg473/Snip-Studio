@@ -154,6 +154,7 @@ internal static partial class OfflineOcrEngine
         EditorSession.OrderDenseTableRows(primary);
         OcrFieldLayout.Separate(primary, snapshot, token);
         OcrBinaryGlyphs.Recover(primary, snapshot, token);
+        OcrFontProof.RecoverTextPane(primary, snapshot, token);
     }
 
     private static void ApplyCode(NativeResult primary, List<NativeLine> code)

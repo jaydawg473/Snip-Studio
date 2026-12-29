@@ -99,5 +99,71 @@ internal static partial class Program
         image.SetPixel(left + 3 * cell.Width + cell.Width / 2, top + cell.Height / 2, Color.White);
         Reject(altered, "Reject unexplained ink inside the space between two native tokens");
         Reject(Render(columns: true), "Do not convert wide table gutters into literal code spaces");
+
+        var margin = Render();
+        var exclusion = new Rectangle(0, top + cell.Height, 10, cell.Height);
+        margin.Lines[1].ExcludedGraphicBounds = exclusion;
+        margin.ProtectedGraphics.Add(exclusion);
+        margin.Lines[2].RecognitionClipBounds = margin.Lines[2].Bounds;
+        Check(OcrFontProof.TryReadMonoRows(margin, image, default) &&
+            margin.Lines.Select(l => l.Text).SequenceEqual(rows) && margin.Lines[1].ExcludedGraphicBounds == exclusion &&
+            margin.Lines[2].RecognitionClipBounds == margin.Lines[2].Bounds,
+            "Preserve empty margin exclusions and rebind a clipped fragment to its fully verified console row");
+
+        var padded = Render();
+        var prior = read.Lines[1].Bounds;
+        var padding = RectangleF.FromLTRB(0, prior.Bottom - 1, prior.Left + 1, top + cell.Height * 3);
+        padded.Lines[2].ExcludedGraphicBounds = padding;
+        padded.ProtectedGraphics.Add(padding);
+        Check(OcrFontProof.TryReadMonoRows(padded, image, default) &&
+            padded.Lines.Select(l => l.Text).SequenceEqual(rows) && padded.ProtectedGraphics.Count == 1 &&
+            padded.Lines[2].ExcludedGraphicBounds == padded.ProtectedGraphics[0] &&
+            !padded.ProtectedGraphics[0].IsEmpty && padding.Contains(padded.ProtectedGraphics[0]) &&
+            !padded.Lines.Any(l => l.Bounds.IntersectsWith(padded.ProtectedGraphics[0])),
+            "Constrain blank margin padding that reaches into the preceding line to its verified row");
+        var marked = Render();
+        marked.Lines[2].ExcludedGraphicBounds = padding;
+        marked.ProtectedGraphics.Add(padding);
+        image.SetPixel((int)prior.Left, (int)prior.Bottom - 1, Color.Wheat);
+        Reject(marked, "A margin with visible ink in the overlapping corner cannot be reduced to recover text");
+        Check(marked.ProtectedGraphics.Single() == padding && marked.Lines[2].ExcludedGraphicBounds == padding,
+            "A rejected margin change leaves all original protection intact");
+
+        var editor = Render();
+        const int paneTop = 26;
+        using var window = new Bitmap(image.Width + 20, image.Height + 54);
+        using var ui = new Font("Segoe UI", 12, GraphicsUnit.Pixel);
+        foreach (var line in editor.Lines)
+        {
+            var box = line.Bounds;
+            box.Offset(2, paneTop);
+            line.Bounds = box;
+            line.Words[0].Bounds = box;
+        }
+        using (var g = Graphics.FromImage(window))
+        {
+            g.Clear(Color.Gainsboro);
+            g.FillRectangle(Brushes.Gray, 0, paneTop - 2, window.Width, image.Height + 3);
+            g.FillRectangle(Brushes.DimGray, 1, paneTop - 1, window.Width - 2, image.Height + 1);
+            g.FillRectangle(Brushes.Silver, 1, paneTop + image.Height, window.Width - 2, 1);
+            g.FillRectangle(Brushes.LightGray, 2 + image.Width, paneTop, 16, image.Height);
+            g.DrawImageUnscaled(image, 2, paneTop);
+            Rectangle Label(string text, int x, int y)
+            {
+                TextRenderer.DrawText(g, text, ui, new Point(x, y), Color.Black, Color.Gainsboro, flags);
+                return new Rectangle(new Point(x, y), TextRenderer.MeasureText(g, text, ui, Size.Empty, flags));
+            }
+            var open = Label("Open", 14, 4);
+            var zoom = Label("Zoom", 83, 4);
+            editor.Lines.Add(InterruptedLine("Open Zoom", Rectangle.Union(open, zoom), ("Open", open), ("Zoom", zoom)));
+            var ready = Label("Ready", 15, window.Height - 21);
+            var row = Label("Row 1", 126, window.Height - 21);
+            editor.Lines.Add(InterruptedLine("Ready", ready, ("Ready", ready)));
+            editor.Lines.Add(InterruptedLine("Row I", row, ("Row I", row)));
+        }
+        editor.Text = editor.RawText = string.Join(Environment.NewLine, editor.Lines.Select(l => l.Text));
+        Check(OcrFontProof.TryReadMonoRows(editor, window, default) && editor.Lines.Select(l => l.Text)
+            .SequenceEqual(new[] { "Open", "Zoom" }.Concat(rows).Concat(["Ready", "Row 1"])),
+            "Separate menu commands and verify the status-bar digit outside the editor and scrollbar");
     }
 }
