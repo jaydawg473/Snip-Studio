@@ -8,6 +8,29 @@ public sealed partial class MainWindow
     private void OnStrokeSizeStepClicked(object sender, RoutedEventArgs args) =>
         StepSize(StrokeWidthBox, sender, Viewport.InkWidth);
 
+    private void OnEraserStepClicked(object sender, RoutedEventArgs args) =>
+        StepSize(EraserSizeBox, sender, Viewport.EraserDiameterDip);
+
+    private void OnEraserSliderChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs args)
+    {
+        if (Viewport is not null && !closed && EraserSizeBox.Value != args.NewValue)
+            EraserSizeBox.Value = args.NewValue;
+    }
+
+    private void OnEraserSizeChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (Viewport is null || closed) return;
+        if (!double.IsFinite(args.NewValue))
+        {
+            RestoreSizeValue(sender, Viewport.EraserDiameterDip);
+            return;
+        }
+        double size = Math.Clamp(Math.Round(args.NewValue), sender.Minimum, sender.Maximum);
+        Viewport.EraserDiameterDip = size;
+        if (sender.Value != size) sender.Value = size;
+        if (EraserSizeSlider.Value != size) EraserSizeSlider.Value = size;
+    }
+
     private void OnTextSizeStepClicked(object sender, RoutedEventArgs args) =>
         StepSize(TextSizeBox, sender, textSizeFormatter.ExactValue);
 

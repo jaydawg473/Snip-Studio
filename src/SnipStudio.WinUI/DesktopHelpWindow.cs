@@ -94,7 +94,7 @@ internal sealed class DesktopHelpWindow : Window
 
             Drag the round handle or use Rotate left and Rotate right to turn a shape or sticker. The color picker previews the stroke width and opacity. Choose an emoji to add it to the snip.
 
-            Text creates or edits an annotation on the canvas. Select text in the editor to change font, size, color, bold, italic, or underline. Ctrl+Enter applies the draft and Escape cancels it. Crop starts with the entire image selected. Drag an edge or corner and choose Apply crop. Eraser removes annotations. Use Undo to restore an edit.
+            Text creates or edits an annotation on the canvas. Select text in the editor to change font, size, color, bold, italic, or underline. Ctrl+Enter applies the draft and Escape cancels it. Crop starts with the entire image selected. Drag an edge or corner and choose Apply crop. Use the Eraser Size slider, number, or − and + buttons to adjust its circle. Touching an annotation removes the whole annotation when you release. Use Undo to restore an edit.
             """);
         AddSection("Recognize and edit text", """
             1. Open Text actions to recognize the text. The light areas show where Snip Studio found text.

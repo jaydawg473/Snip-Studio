@@ -430,6 +430,21 @@ internal static partial class Program
         Check(!session.EraseAllAnnotations() && session.Revision == revision, "Repeated erase-all on an empty annotation set creates no history");
         session.Undo();
         Check(session.AnnotationCount == 3 && PixelHash((await session.RenderPreviewAsync()).PngBytes) == PixelHash(layered), "Single Undo restores all erased annotations");
+
+        // The same click lands ten pixels from the center of a two-pixel line.
+        Check(session.AddShape(AnnotationShape.Line, new(80, 190), new(250, 190), 0xFF000000, 2),
+            "Create an isolated line for eraser diameter checks");
+        ImagePoint[] nearLine = [new(160, 200)];
+        long beforeMiss = session.Revision;
+        var withLine = PixelHash((await session.RenderPreviewAsync()).PngBytes);
+        Check(!session.ErasePath(nearLine, 6) && session.Revision == beforeMiss && session.AnnotationCount == 4,
+            "A 12-pixel eraser misses the line without creating an undo entry");
+        Check(session.ErasePath(nearLine, 12) && session.AnnotationCount == 3 &&
+            PixelHash((await session.RenderPreviewAsync()).PngBytes) == PixelHash(layered),
+            "A 24-pixel eraser at the same point removes only the nearby line");
+        session.Undo();
+        Check(session.AnnotationCount == 4 && PixelHash((await session.RenderPreviewAsync()).PngBytes) == withLine,
+            "Undo restores the exact pixels before the larger eraser click");
     }
 
     private static void CheckOcrDtoOwnership()

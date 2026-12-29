@@ -47,7 +47,8 @@ internal sealed class DrawGestureEventArgs(PreviewTool tool, IReadOnlyList<Image
 public sealed partial class EditorViewport : UserControl
 {
     private const int MaximumPreviewPoints = 16_384;
-    private const double EraserDiameterDip = 12;
+    internal double EraserDiameterDip { get; set; } = 12;
+    private float EraserImageDiameter => (float)Math.Min(EraserDiameterDip / view.Scale, 2048);
     private readonly ViewportState view = new();
     private readonly List<ImagePoint> gesturePoints = [];
     private readonly RichTextEditorPresentation textPresentation;
@@ -612,7 +613,7 @@ public sealed partial class EditorViewport : UserControl
         previousPan = position;
         gestureArgb = InkArgb;
         gestureWidth = tool == PreviewTool.Eraser && !pan
-            ? (float)Math.Min(EraserDiameterDip / view.Scale, 2048)
+            ? EraserImageDiameter
             : Math.Clamp(InkWidth, 1, 100);
         gestureFreehand = (args.KeyModifiers & VirtualKeyModifiers.Shift) != 0;
         // Capture the choice and tolerance once so the preview and the
@@ -704,7 +705,12 @@ public sealed partial class EditorViewport : UserControl
         CanvasPoint position = new(current.Position.X, current.Position.Y);
         if (!gestureActive)
         {
-            if (args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse) UpdateObjectCursor(position);
+            if (args.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse)
+            {
+                UpdateObjectCursor(position);
+                if (tool == PreviewTool.Eraser && view.Contains(position)) ShowEraserPreview(position);
+                else EraserPreview.Visibility = Visibility.Collapsed;
+            }
             return;
         }
         if (args.Pointer.PointerId != pointerId) return;
@@ -802,7 +808,7 @@ public sealed partial class EditorViewport : UserControl
 
     private void ShowEraserPreview(CanvasPoint center)
     {
-        double diameter = gestureWidth * view.Scale;
+        double diameter = (gestureActive ? gestureWidth : EraserImageDiameter) * view.Scale;
         EraserPreview.Width = diameter;
         EraserPreview.Height = diameter;
         Canvas.SetLeft(EraserPreview, center.X - diameter / 2);

@@ -316,6 +316,19 @@
                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                         </Canvas>
                     </AppBarElementContainer>
+                    <AppBarElementContainer x:Name="EraserSizeContainer" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0,12,0" VerticalAlignment="Center">
+                            <TextBlock Text="Size" FontSize="12" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <NumberBox x:Name="EraserSizeBox" Minimum="4" Maximum="100" Value="12" SmallChange="1" LargeChange="5"
+                                       SpinButtonPlacementMode="Hidden" Width="62" MinWidth="0" Height="30" MinHeight="30"
+                                       ValueChanged="OnEraserSizeChanged" AutomationProperties.Name="Eraser diameter in screen pixels"/>
+                            <RepeatButton Content="−" Tag="Down" Click="OnEraserStepClicked" Style="{StaticResource StudioSizeStepStyle}" AutomationProperties.Name="Decrease eraser size"/>
+                            <RepeatButton Content="+" Tag="Up" Click="OnEraserStepClicked" Style="{StaticResource StudioSizeStepStyle}" AutomationProperties.Name="Increase eraser size"/>
+                            <TextBlock Text="px" FontSize="12" VerticalAlignment="Center"/>
+                            <Slider x:Name="EraserSizeSlider" Minimum="4" Maximum="100" StepFrequency="1" Value="12" Width="136" Margin="8,0,0,0"
+                                    VerticalAlignment="Center" AutomationProperties.Name="Eraser size" ValueChanged="OnEraserSliderChanged"/>
+                        </StackPanel>
+                    </AppBarElementContainer>
                     <AppBarElementContainer x:Name="EraseAllContainer" Visibility="Collapsed"><Button x:Name="EraseAllButton" Content="Erase all annotations" Style="{StaticResource StudioCaptureActionStyle}" Click="OnEraseAllClicked"/></AppBarElementContainer>
                 </CommandBar>
                 <CommandBar x:Name="ContextBar" Grid.Column="1" Visibility="Collapsed" DefaultLabelPosition="Right" ClosedDisplayMode="Compact" IsOpen="False" IsDynamicOverflowEnabled="True" OverflowButtonVisibility="Auto" HorizontalAlignment="Left" Background="Transparent" Padding="0">

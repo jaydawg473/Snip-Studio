@@ -608,7 +608,7 @@ public sealed partial class MainWindow : Window
         ShowLinePattern(DrawLinePatternButton, drawingLinePattern);
         SnapHighlighterContainer.Visibility = ink && selectedTool == PreviewTool.Highlighter ? Visibility.Visible : Visibility.Collapsed;
         InlineStrokePreviewContainer.Visibility = ink && selectedTool is (PreviewTool.Pen or PreviewTool.Highlighter) ? Visibility.Visible : Visibility.Collapsed;
-        EraseAllContainer.Visibility = eraser ? Visibility.Visible : Visibility.Collapsed;
+        EraserSizeContainer.Visibility = EraseAllContainer.Visibility = eraser ? Visibility.Visible : Visibility.Collapsed;
         ContextRow.Visibility = session.HasImage && !contextDismissed && (ink || text || eraser || textActions || objectControls || crop) ? Visibility.Visible : Visibility.Collapsed;
         string closeLabel = textActions ? "Close text actions" : crop ? "Cancel crop" : "Close tool options";
         AutomationProperties.SetName(ContextCloseButton, closeLabel);
@@ -644,7 +644,7 @@ public sealed partial class MainWindow : Window
         PreviewTool.Rectangle => "Rectangle: drag between two corners. Escape cancels; Ctrl+Z undoes.",
         PreviewTool.Select => "Move: grab an object at the four-way arrow. Drag a corner to resize or the round handle to rotate. Arrow keys nudge.",
         PreviewTool.Text => TextNavigationInstruction(),
-        PreviewTool.Eraser => "Eraser: click or drag over annotations to remove them. Release to apply. Ctrl+Z undoes the gesture.",
+        PreviewTool.Eraser => "Eraser: adjust Size, then click or drag to remove whole annotations. Ctrl+Z to undo.",
         PreviewTool.Crop => "Crop: drag the edges or corners inward, then choose Apply crop. Escape cancels.",
         PreviewTool.RemoveArea => "Remove image area: drag a rectangle and choose its replacement color before applying.",
         PreviewTool.Line => "Line: drag between the endpoints. Select and Object properties can change the endpoints.",

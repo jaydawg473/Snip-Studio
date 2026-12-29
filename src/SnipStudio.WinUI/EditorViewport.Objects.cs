@@ -496,7 +496,11 @@ public sealed partial class EditorViewport
     private void OnPointerExitedCanvas(object sender, PointerRoutedEventArgs args)
     {
         ClearTextNavigationHover();
-        if (!gestureActive) SetObjectCursor(null);
+        if (!gestureActive)
+        {
+            EraserPreview.Visibility = Visibility.Collapsed;
+            SetObjectCursor(null);
+        }
     }
 
     private bool TryNudgeObject(KeyRoutedEventArgs args)
