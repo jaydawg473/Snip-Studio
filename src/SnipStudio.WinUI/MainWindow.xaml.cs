@@ -500,14 +500,13 @@ public sealed partial class MainWindow : Window
         ErrorNotice.Title = session.HasImage && !PreviewIsCurrent ? "Preview unavailable" : "The action could not finish";
         ErrorNotice.IsOpen = false;
         SetStatus(message);
-        UpdateCommands();
         try
         {
-            if (commitDraft && Viewport.IsTextEditing)
-            {
-                CommitTextDraft();
-                if (!PreviewIsCurrent) await RefreshPreviewAsync(resetView: false);
-            }
+            // Read the live draft before disabling RichEdit changes focus and formatting.
+            bool committing = commitDraft && Viewport.IsTextEditing;
+            if (committing) CommitTextDraft();
+            UpdateCommands();
+            if (committing && !PreviewIsCurrent) await RefreshPreviewAsync(resetView: false);
             return await action();
         }
         catch (OperationCanceledException) { if (!closed) SetStatus("Canceled. Your current work is kept."); return false; }
