@@ -52,7 +52,7 @@ public static partial class CaptureCoordinator
         {
             using var windows = await HiddenCaptureWindows.HideAsync(request, token);
             if (!await WaitForDelayAsync(request.DelaySeconds, token)) return null;
-            await SettleCompositorAsync(token);
+            await SettleCompositorAsync(token, windows.WaitForTransition);
             using var options = new CaptureOptionScope(request, token);
             ValidateDesktopSize();
             Rectangle? bounds = initialRegion is { } selected
@@ -78,7 +78,7 @@ public static partial class CaptureCoordinator
         {
             using var windows = await HiddenCaptureWindows.HideAsync(request, token);
             if (!await WaitForDelayAsync(request.DelaySeconds, token)) return null;
-            await SettleCompositorAsync(token);
+            await SettleCompositorAsync(token, windows.WaitForTransition);
             using var options = new CaptureOptionScope(request, token);
             ValidateDesktopSize();
             token.ThrowIfCancellationRequested();
@@ -341,10 +341,17 @@ public static partial class CaptureCoordinator
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
-    private static async Task SettleCompositorAsync(CancellationToken token)
+    // A visible editor can be hidden without an animation. Shell menus and
+    // the countdown HUD have their own transitions that we cannot suppress.
+    internal static bool NeedsTransitionWait(CaptureRequest request, bool hidVisibleOwner, bool transitionsSuppressed) =>
+        request.DelaySeconds != 0 || request.KeepOwnerVisible || request.OwnerWindow == 0 ||
+        !hidVisibleOwner || !transitionsSuppressed;
+
+    internal static async Task SettleCompositorAsync(CancellationToken token, bool waitForTransition)
     {
-        // Hidden popup shadows/animations must settle before the frozen read.
-        await Task.Delay(220, token);
+        const int animationGraceMs = 220;
+        token.ThrowIfCancellationRequested();
+        if (waitForTransition) await Task.Delay(animationGraceMs, token);
         Task<int> pending;
         lock (flushGate)
         {
@@ -352,8 +359,12 @@ public static partial class CaptureCoordinator
                 compositorFlush = Task.Run(FlushComposition);
             pending = compositorFlush;
         }
-        try { _ = await pending.WaitAsync(TimeSpan.FromSeconds(2), token); }
+        int result;
+        try { result = await pending.WaitAsync(TimeSpan.FromSeconds(2), token); }
         catch (TimeoutException) { throw new TimeoutException("The Windows compositor did not settle within two seconds. Your previous image is kept."); }
+        // If composition was unavailable, retain the old conservative delay.
+        if (result < 0 && !waitForTransition) await Task.Delay(animationGraceMs, token);
+        token.ThrowIfCancellationRequested();
     }
 
     private static int FlushComposition()
@@ -410,16 +421,40 @@ public static partial class CaptureCoordinator
     {
         private readonly List<HiddenCaptureOwner> windows = new();
 
+        internal bool WaitForTransition { get; private set; } = true;
+
         internal static async Task<HiddenCaptureWindows> HideAsync(CaptureRequest request, CancellationToken token)
         {
             var scope = new HiddenCaptureWindows();
             try
             {
+                token.ThrowIfCancellationRequested();
+                bool hidOwner = false;
                 if (!request.KeepOwnerVisible && request.OwnerWindow != 0)
-                    scope.windows.Add(await HiddenCaptureOwner.HideAsync(request.OwnerWindow, token));
+                {
+                    var owner = HiddenCaptureOwner.BeginHide(request.OwnerWindow);
+                    scope.windows.Add(owner);
+                    hidOwner = owner.WasVisible;
+                }
+                // Queue the hides together. Waiting once per editor otherwise
+                // costs a timer tick for every open snip, even on the same STA.
                 var seen = new HashSet<nint> { 0, request.OwnerWindow };
                 foreach (nint window in request.AdditionalWindowsToHide)
-                    if (seen.Add(window)) scope.windows.Add(await HiddenCaptureOwner.HideAsync(window, token));
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (seen.Add(window)) scope.windows.Add(HiddenCaptureOwner.BeginHide(window));
+                }
+                var timer = Stopwatch.StartNew();
+                while (scope.windows.Exists(window => window.StillVisible))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (timer.ElapsedMilliseconds >= 750)
+                        throw new InvalidOperationException("Snip Studio did not finish hiding. Your previous image is kept; try capture again.");
+                    await Task.Delay(10, token);
+                }
+                token.ThrowIfCancellationRequested();
+                scope.WaitForTransition = NeedsTransitionWait(request, hidOwner,
+                    scope.windows.TrueForAll(window => window.TransitionSuppressed));
                 return scope;
             }
             catch { scope.Dispose(); throw; }
@@ -459,25 +494,16 @@ public static partial class CaptureCoordinator
             if (!IsWindow(handle) || GetWindowThreadProcessId(handle, out uint process) == 0 || process != Environment.ProcessId)
                 throw new ArgumentException("The capture owner must be an existing Snip Studio window.", nameof(handle));
         }
-        internal static async Task<HiddenCaptureOwner> HideAsync(nint handle, CancellationToken token)
+        internal bool WasVisible => wasVisible;
+        internal bool StillVisible => IsSameWindow && IsWindowVisible(window);
+        internal bool TransitionSuppressed => !wasVisible || changedTransitions;
+
+        internal static HiddenCaptureOwner BeginHide(nint handle)
         {
             ValidateWindow(handle);
-            var scope = new HiddenCaptureOwner(handle);
-            try
-            {
-                var timer = Stopwatch.StartNew();
-                while (handle != 0 && scope.IsSameWindow && IsWindowVisible(handle))
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (timer.ElapsedMilliseconds >= 750)
-                        throw new InvalidOperationException("Snip Studio did not finish hiding. Your previous image is kept; try capture again.");
-                    await Task.Delay(10, token);
-                }
-                token.ThrowIfCancellationRequested();
-                return scope;
-            }
-            catch { scope.Dispose(); throw; }
+            return new HiddenCaptureOwner(handle);
         }
+
         private bool IsSameWindow => window != 0 && IsWindow(window) && GetWindowThreadProcessId(window, out uint actual) == thread && actual == process;
         public void Dispose()
         {

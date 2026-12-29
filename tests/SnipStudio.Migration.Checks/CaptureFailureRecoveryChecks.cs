@@ -97,6 +97,7 @@ internal static partial class Program
         await CheckScrollingPreviewJoinRowsAsync();
         await CheckLongScrollStepsAsync();
         await CheckTallChatScrollAsync();
+        CheckTaskbarCompositorWaits();
         CheckTaskbarRestorationWarning(rejectRestoreRequest: true, observeRestoredTaskbar: false);
         CheckTaskbarRestorationWarning(rejectRestoreRequest: false, observeRestoredTaskbar: false);
         CheckTaskbarRestorationWarning(rejectRestoreRequest: false, observeRestoredTaskbar: true);
@@ -565,12 +566,48 @@ internal static partial class Program
             "Cancellation discards accepted scrolling pixels instead of returning a partial result");
     }
 
+    private static void CheckTaskbarCompositorWaits()
+    {
+        var primary = new IntPtr(101);
+        bool visible = true;
+        int changes = 0, flushes = 0;
+        long clock = 0;
+        var operations = new TaskbarVisibilityScope.Operations
+        {
+            Enumerate = () => [primary],
+            Exists = window => window == primary,
+            Visible = window => window == primary && visible,
+            Primary = window => window == primary,
+            Process = _ => 123u,
+            ClassName = _ => "Shell_TrayWnd",
+            Show = (_, command) => { changes++; visible = command != 0; return true; },
+            EnumerationError = () => 0,
+            Clock = () => clock,
+            Delay = milliseconds => clock += milliseconds,
+            Flush = () => flushes++
+        };
+        foreach (bool bestEffort in new[] { true, false })
+        {
+            using var scope = TaskbarVisibilityScope.HideWithOperations(keepPrimaryVisible: true, bestEffort, operations);
+            scope.VerifyHidden();
+            Check(scope.HideConfirmed && scope.Warning.Length == 0 && scope.RestoreAfterCapture().Length == 0 &&
+                visible && changes == 0 && flushes == 0 && clock == 0,
+                "Keeping the only visible taskbar incurs no shell transitions or compositor waits");
+        }
+        using var active = TaskbarVisibilityScope.HideWithOperations(keepPrimaryVisible: false, bestEffort: true, operations);
+        Check(!visible && changes == 1 && flushes == 1 && active.HideConfirmed,
+            "A screenshot that hides the primary taskbar waits for the compositor before reading pixels");
+        active.VerifyHidden();
+        Check(active.RestoreAfterCapture().Length == 0 && visible && changes == 2 && flushes == 2,
+            "A hidden primary taskbar is still restored and flushed exactly once");
+    }
+
     private static void CheckTaskbarRestorationWarning(bool rejectRestoreRequest, bool observeRestoredTaskbar)
     {
         var handle = new IntPtr(202);
         bool visible = true;
         long clock = 0;
-        int restorationAttempts = 0;
+        int restorationAttempts = 0, flushes = 0;
         var operations = new TaskbarVisibilityScope.Operations
         {
             Enumerate = () => [handle],
@@ -590,7 +627,7 @@ internal static partial class Program
             EnumerationError = () => 0,
             Clock = () => clock,
             Delay = milliseconds => clock += milliseconds,
-            Flush = () => { }
+            Flush = () => flushes++
         };
         using var scope = TaskbarVisibilityScope.HideWithOperations(keepPrimaryVisible: true, bestEffort: false, operations);
         Check(!visible && scope.HideConfirmed, "The taskbar fixture entered capture with its secondary taskbar hidden");
@@ -605,5 +642,7 @@ internal static partial class Program
         int attempts = restorationAttempts;
         scope.Dispose();
         Check(restorationAttempts == attempts, "Disposing a completed taskbar restoration does not retry or override its capture result");
+        Check(flushes == (observeRestoredTaskbar ? 2 : 1),
+            "A secondary taskbar flushes after hiding and once after confirmed restoration");
     }
 }

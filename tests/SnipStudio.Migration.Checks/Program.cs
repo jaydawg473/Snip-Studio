@@ -65,6 +65,9 @@ internal static partial class Program
         if (args.Length == 3 && args[0] == "--settings-recovery" && args[1] == "--output") return RunSettingsRecoveryChecks(args[2]);
         if (args.Length == 4 && args[0] == "--translation-smoke" && args[2] == "--output") return RunTranslationSmoke(args[1], args[3]);
         if (args.Length == 3 && args[0] == "--recording-media" && args[1] == "--output") return RunRecordingMediaChecks(args[2]);
+        if (args.Length == 3 && args[0] == "--recording-export-speed" && args[1] == "--output") return RunRecordingExportSpeedChecks(args[2]);
+        if (args.Length == 3 && args[0] == "--capture-paint-speed" && args[1] == "--output") return RunCapturePaintSpeedChecks(args[2]);
+        if (args.Length == 3 && args[0] == "--capture-ready-speed" && args[1] == "--output") return RunCaptureReadySpeedChecks(args[2]);
         if (args is ["--explorer-line-edit", "--output", var folder])
         {
             string path = Path.GetFullPath(folder);
@@ -183,6 +186,7 @@ internal static partial class Program
         completedGroups.Add("Horizontal/vertical line and partially cropped object properties preserve geometry");
         await CheckEndpointPropertiesAsync();
         completedGroups.Add("Line and arrow endpoints plus styling commit as one undoable edit");
+        await CheckCaptureReadyAsync();
         CheckOcrDtoOwnership();
         CheckOcrVerticalReadingOrder();
         CheckOcrProgressReadingOrder();

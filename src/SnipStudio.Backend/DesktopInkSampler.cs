@@ -15,7 +15,7 @@ public static partial class CaptureCoordinator
     public static Task<uint?> PickDesktopInkAsync(CancellationToken cancellationToken = default) =>
         RunOnCaptureThreadAsync<uint?>(async token =>
         {
-            await SettleCompositorAsync(token);
+            await SettleCompositorAsync(token, waitForTransition: true);
             ValidateDesktopSize();
             Rectangle desktop = SystemInformation.VirtualScreen;
             if ((long)desktop.Width * desktop.Height > 64_000_000)

@@ -415,7 +415,9 @@ namespace SnipStudio
                         if (scaler != null) { scaler.InterpolationMode = InterpolationMode.HighQualityBicubic; scaler.PixelOffsetMode = PixelOffsetMode.HighQuality; }
                         bool videoDone = false, audioDone = !metadata.HasAudio;
                         int emptySamples = 0;
-                        long nextVideoTime = 0, outputFrameDuration = TimeSpan.TicksPerSecond / outputFps;
+                        // Carry fractional ticks so the nth output position is ceil(n * ticks / fps).
+                        // Repeating a truncated interval samples just before a frame boundary.
+                        long nextVideoTime = 0, intervalRemainder = outputFps - 1;
                         double lastProgress = -1;
                         Dictionary<int, bool> streamKinds = new Dictionary<int, bool>();
                         while (!videoDone || !audioDone)
@@ -452,18 +454,26 @@ namespace SnipStudio
                                     }
                                     else if (video && !videoDone && timestamp + duration > start)
                                     {
-                                        reader.CopyVideo(sample, frame);
                                         long effectiveStart = Math.Max(timestamp, start);
                                         long effectiveEnd = Math.Min(timestamp + duration, end);
-                                        if (effectiveEnd > effectiveStart)
+                                        // At a lower output rate some decoded samples end before the next
+                                        // output frame. Keep reading them, but skip the RGB copy and resize.
+                                        if (effectiveEnd > effectiveStart && (export == null || nextVideoTime < effectiveEnd - start))
                                         {
+                                            reader.CopyVideo(sample, frame);
                                             if (export == null) writer.WriteVideo(frame, effectiveStart - start, effectiveEnd - effectiveStart);
                                             else
                                             {
                                                 scaler.DrawImage(frame, new Rectangle(0, 0, outputWidth, outputHeight), 0, 0, frame.Width, frame.Height, GraphicsUnit.Pixel);
-                                                if (nextVideoTime < effectiveStart - start) nextVideoTime = effectiveStart - start;
+                                                if (nextVideoTime < effectiveStart - start)
+                                                {
+                                                    nextVideoTime = effectiveStart - start;
+                                                    intervalRemainder = outputFps - 1;
+                                                }
                                                 while (nextVideoTime < effectiveEnd - start)
                                                 {
+                                                    long outputFrameDuration = Math.DivRem(TimeSpan.TicksPerSecond + intervalRemainder,
+                                                        outputFps, out intervalRemainder);
                                                     long outputDuration = Math.Min(outputFrameDuration, end - start - nextVideoTime);
                                                     if (outputDuration <= 0) break;
                                                     writer.WriteVideo(resized, nextVideoTime, outputDuration);

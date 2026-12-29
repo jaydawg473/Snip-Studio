@@ -112,7 +112,10 @@ namespace SnipStudio
                         throw new InvalidOperationException("A taskbar did not hide in time. Try again or turn off Hide taskbars during capture.");
                     scope.SetWarning();
                 }
-                operations.Flush();
+                // A primary-only desktop with Keep Primary enabled has no
+                // taskbar transitions to wait for. Owner hiding is settled
+                // independently by the capture coordinator.
+                if (scope.taskbars.Count != 0) operations.Flush();
                 return scope;
             }
             catch (Exception hideFailure)
@@ -309,7 +312,7 @@ namespace SnipStudio
                     if (!WaitForVisibility(true, 180))
                         throw new TaskbarRestorationException("Windows did not confirm that all taskbars were restored.");
                 }
-                operations.Flush();
+                if (taskbars.Count != 0) operations.Flush();
             }
             finally
             {
