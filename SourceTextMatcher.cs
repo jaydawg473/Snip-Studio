@@ -195,9 +195,10 @@ namespace SnipStudio
             // model at three nearby actual pixel sizes before the native
             // shortlist is formed. This remains background-only GDI work:
             // at most 52 templates plus 156 actual-size comparisons.
-            // Prime the only lazy source descriptor used by this pass, so
+            // Prime the lazy source descriptors used by this pass, so
             // physical-size comparisons share strictly read-only source data.
             SlantState(original, cancellationToken);
+            SourcePrefixInkMass(original);
             Parallel.For(0, matches.Count, workers, i =>
                 CompareActualSizes(matches[i], text, original, foreground, background, cancellationToken));
             Match physicalBest = null;
@@ -318,8 +319,10 @@ namespace SnipStudio
             try
             {
                 using (FontFamily family = new FontFamily(match.Family))
-                using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
+                using (StringFormat format = StringFormat.GenericTypographic)
                 using (SolidBrush brush = new SolidBrush(foreground))
+                using (Bitmap measure = new Bitmap(1, 1))
+                using (Graphics measuring = Graphics.FromImage(measure))
                 {
                     format.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
                     format.Trimming = StringTrimming.None;
@@ -333,10 +336,7 @@ namespace SnipStudio
                         if (size < 8 || size > 160) continue;
                         using (Font font = new Font(family, size, match.Style, GraphicsUnit.Pixel))
                         {
-                            SizeF measured;
-                            using (Bitmap measure = new Bitmap(1, 1))
-                            using (Graphics graphics = Graphics.FromImage(measure))
-                                measured = graphics.MeasureString(text, font, Int32.MaxValue, format);
+                            SizeF measured = measuring.MeasureString(text, font, Int32.MaxValue, format);
                             int width = (int)Math.Ceiling(measured.Width) + 20;
                             int height = (int)Math.Ceiling(font.GetHeight()) + 20;
                             if (width < 4 || width > 8192 || height < 4 || height > 512) continue;
@@ -374,7 +374,7 @@ namespace SnipStudio
         private static Match Compare(FontFamily family, FontStyle style, string text, Coverage original, byte[] observed, int width, int height, CancellationToken token)
         {
             using (Font font = new Font(family, TemplateFontSize, style, GraphicsUnit.Pixel))
-            using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
+            using (StringFormat format = StringFormat.GenericTypographic)
             {
                 format.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
                 format.Trimming = StringTrimming.None;
@@ -678,7 +678,7 @@ namespace SnipStudio
 
         private static NativeMatch PhysicalFitCore(Coverage original, Coverage predicted, float size, CancellationToken token, bool validateStroke)
         {
-            double sourceMass = PrefixInkMass(original, Math.Min(128, original.Ink.Width));
+            double sourceMass = SourcePrefixInkMass(original);
             double massRatio = PrefixInkMass(predicted, Math.Min(128, original.Ink.Width)) / Math.Max(1, sourceMass);
             int sourceSlant = SlantState(original, token);
             int predictedSlant = sourceSlant < 0 ? -1 : SlantState(predicted, token);
@@ -843,8 +843,10 @@ namespace SnipStudio
         // Null means unknown; each bounded coverage prefix is analyzed once.
         private static void MeasureStrokeFit(Coverage source, Coverage predicted, NativeMatch match, CancellationToken token)
         {
-            double[] original = StrokeWidths(source, token), candidate = StrokeWidths(predicted, token);
-            if (original == null || candidate == null) return;
+            double[] original = StrokeWidths(source, token);
+            if (original == null) return;
+            double[] candidate = StrokeWidths(predicted, token);
+            if (candidate == null) return;
             double horizontal = candidate[0] / original[0], vertical = candidate[1] / original[1];
             match.StrokeMismatch = (horizontal < .75 && vertical < .75) || (horizontal > 4.0 / 3 && vertical > 4.0 / 3);
             match.StrokesThicker = horizontal > 1 && vertical > 1;
@@ -941,6 +943,15 @@ namespace SnipStudio
             }
             coverage.Slant = agreed; coverage.SlantAnalyzed = true;
             return agreed;
+        }
+
+        // The source prefix is fixed for the lifetime of this raster. The
+        // candidate prefix still uses the source width, even for wider text.
+        private static double SourcePrefixInkMass(Coverage source)
+        {
+            if (!source.PrefixMass.HasValue)
+                source.PrefixMass = PrefixInkMass(source, Math.Min(128, source.Ink.Width));
+            return source.PrefixMass.Value;
         }
 
         private static double PrefixInkMass(Coverage coverage, int width)
@@ -1088,6 +1099,7 @@ namespace SnipStudio
             internal byte[] Values;
             internal Rectangle Ink;
             internal double Energy;
+            internal double? PrefixMass;
             internal bool SlantAnalyzed;
             internal int Slant;
             internal bool StrokeAnalyzed;

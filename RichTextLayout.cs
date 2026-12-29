@@ -212,8 +212,8 @@ namespace SnipStudio
             LayoutKey key = new LayoutKey(rtf, width <= 0 ? 0 : layoutWidth);
             LayoutEntry entry;
             if (remember && layouts.TryGetValue(key, out entry)) { entry.Used = ++clock; return entry; }
-            ValidateRtf(rtf);
 
+            // Load validates the RTF before accessing the editor.
             // A matching Rtf property can skip stream-in on a reused control.
             // Measure the saved RTF so an evicted layout renders the same way.
             RichTextBox box = Load(rtf, forceStreamIn: true, remember: remember);
@@ -376,16 +376,23 @@ namespace SnipStudio
                 light = white.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 dark = black.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 output = result.LockBits(area, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-                int bytes = checked(white.Width * 4);
+                int bytes = checked(area.Width * 4);
                 byte[] a = new byte[bytes], b = new byte[bytes], row = new byte[bytes];
                 bool uniform = !foreground.IsEmpty;
                 byte fgBlue = foreground.B, fgGreen = foreground.G, fgRed = foreground.R;
-                for (int y = 0; y < white.Height; y++)
+                for (int y = 0; y < area.Height; y++)
                 {
                     Marshal.Copy(IntPtr.Add(light.Scan0, y * light.Stride), a, 0, bytes);
                     Marshal.Copy(IntPtr.Add(dark.Scan0, y * dark.Stride), b, 0, bytes);
                     for (int x = 0; x < bytes; x += 4)
                     {
+                        // Untouched white and black mattes imply zero coverage
+                        // in every channel. Clear the entire reused pixel.
+                        if ((a[x] & a[x + 1] & a[x + 2]) == 255 && (b[x] | b[x + 1] | b[x + 2]) == 0)
+                        {
+                            row[x] = row[x + 1] = row[x + 2] = row[x + 3] = 0;
+                            continue;
+                        }
                         int blue = 255 - Math.Max(0, Math.Min(255, a[x] - b[x]));
                         int green = 255 - Math.Max(0, Math.Min(255, a[x + 1] - b[x + 1]));
                         int red = 255 - Math.Max(0, Math.Min(255, a[x + 2] - b[x + 2]));
@@ -452,12 +459,12 @@ namespace SnipStudio
             BitmapData data = bitmap.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             try
             {
-                int left = bitmap.Width, top = bitmap.Height, right = -1, bottom = -1;
-                byte[] row = new byte[checked(bitmap.Width * 4)];
-                for (int y = 0; y < bitmap.Height; y++)
+                int left = area.Width, top = area.Height, right = -1, bottom = -1;
+                byte[] row = new byte[checked(area.Width * 4)];
+                for (int y = 0; y < area.Height; y++)
                 {
                     Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, row.Length);
-                    for (int x = 0; x < bitmap.Width; x++) if (row[x * 4 + 3] > 0)
+                    for (int x = 0; x < area.Width; x++) if (row[x * 4 + 3] > 0)
                     { left = Math.Min(left, x); top = Math.Min(top, y); right = Math.Max(right, x); bottom = y; }
                 }
                 return right < left ? Rectangle.Empty : Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
