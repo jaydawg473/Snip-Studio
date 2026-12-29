@@ -619,14 +619,69 @@ public sealed partial class MainWindow
             var outlineColor = new ColorPicker { Color = Windows.UI.Color.FromArgb((byte)(colorArgb >> 24), (byte)(colorArgb >> 16), (byte)(colorArgb >> 8), (byte)colorArgb), IsAlphaEnabled = true };
             uint fillArgb = item.Shape?.FillArgb ?? 0x400078D4u;
             var fillColor = new ColorPicker { Color = Windows.UI.Color.FromArgb((byte)(fillArgb >> 24), (byte)(fillArgb >> 16), (byte)(fillArgb >> 8), (byte)fillArgb), IsAlphaEnabled = true };
-            var panel = new StackPanel { Spacing = 8 };
-            if (hasEndpoints) { panel.Children.Add(tailX); panel.Children.Add(tailY); panel.Children.Add(headX); panel.Children.Add(headY); }
-            else { panel.Children.Add(x); panel.Children.Add(y); panel.Children.Add(width); panel.Children.Add(height); }
-            if (supportsFrameRotation) panel.Children.Add(rotation);
-            if (item.Shape is not null) { panel.Children.Add(outline); panel.Children.Add(linePattern); panel.Children.Add(outlineWidth); panel.Children.Add(outlineOpacity); panel.Children.Add(new TextBlock { Text = "Outline color" }); panel.Children.Add(outlineColor); if (item.Shape.Shape is AnnotationShape.Rectangle or AnnotationShape.Ellipse) { panel.Children.Add(fill); panel.Children.Add(fillOpacity); panel.Children.Add(new TextBlock { Text = "Fill color" }); panel.Children.Add(fillColor); } }
+            var root = Root.XamlRoot;
+            double dialogWidth = Math.Clamp(root.Size.Width - 32, 300, 776);
+            int columns = dialogWidth >= 720 ? 4 : dialogWidth >= 424 ? 2 : 1;
+            var panel = new StackPanel { Spacing = 14, Width = dialogWidth - 68 };
+            void AddRow(params FrameworkElement[] fields)
+            {
+                var grid = new Grid { ColumnSpacing = 12, RowSpacing = 10 };
+                int count = columns;
+                for (int i = 0; i < count; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    if (i % count == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    Grid.SetColumn(fields[i], i % count);
+                    Grid.SetRow(fields[i], i / count);
+                    fields[i].VerticalAlignment = VerticalAlignment.Bottom;
+                    grid.Children.Add(fields[i]);
+                }
+                panel.Children.Add(grid);
+            }
+
+            Button ColorAction(string label, ColorPicker picker, CheckBox toggle)
+            {
+                var chip = new Border { Width = 18, Height = 18, BorderThickness = new Thickness(1),
+                    BorderBrush = SelectionColorChip.BorderBrush,
+                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(picker.Color) };
+                var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                content.Children.Add(chip);
+                content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+                var button = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Flyout = new Flyout { ShouldConstrainToRootBounds = false, Content = new ScrollViewer
+                    {
+                        Content = picker, MaxHeight = TryGetWindowSizingWorkArea(out var area)
+                            ? Math.Clamp(area.Height / WindowSizingRasterScale() - 80, 100, 660) : 660
+                    } } };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label);
+                picker.ColorChanged += (_, change) =>
+                {
+                    chip.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(change.NewColor);
+                    toggle.IsChecked = true;
+                };
+                return button;
+            }
+
+            if (hasEndpoints) AddRow(tailX, tailY, headX, headY);
+            else AddRow(x, y, width, height);
+            if (item.Shape is not null)
+            {
+                AddRow(outline, ColorAction("Outline color", outlineColor, outline), outlineWidth, outlineOpacity);
+                if (item.Shape.Shape is AnnotationShape.Rectangle or AnnotationShape.Ellipse)
+                    AddRow(fill, ColorAction("Fill color", fillColor, fill), fillOpacity);
+                if (supportsFrameRotation) AddRow(linePattern, rotation);
+                else AddRow(linePattern);
+            }
+            else if (supportsFrameRotation) AddRow(rotation);
             var error = new InfoBar { Severity = InfoBarSeverity.Error, IsOpen = false, IsClosable = false };
             panel.Children.Add(error);
-            var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "Object properties", Content = new ScrollViewer { Content = panel, MaxHeight = 460 }, PrimaryButtonText = "Apply", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = root, Title = "Object properties",
+                Content = new ScrollViewer { Content = panel, MaxHeight = Math.Clamp(root.Size.Height - 176, 100, 520) },
+                PrimaryButtonText = "Apply", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary
+            };
+            dialog.Resources["ContentDialogMaxWidth"] = dialogWidth;
             dialog.PrimaryButtonClick += (_, args) =>
             {
                 if (supportsFrameRotation && (!double.IsFinite(rotation.Value) || rotation.Value is < -360 or > 360))
