@@ -6,7 +6,7 @@ Snip Studio brings capture, image editing, text extraction, recording and video 
 
 ## Current release source
 
-The source version is **0.7.2** (file version **0.7.2.0**). **Check for updates** offers releases from the original Snip Studio update channel. Use the validation and release notes alongside a signed package to identify its verified source and test results.
+The source version is **0.7.13** (file version **0.7.13.0**). **Check for updates** offers releases from the original Snip Studio update channel. Use the validation and release notes alongside a signed package to identify its verified source and test results.
 
 ## Preview.4 reference
 
@@ -18,10 +18,10 @@ The layout reference preserves the product's existing controls and workflows. Co
 
 | Area | Controls and behavior |
 | --- | --- |
-| Capture | Rectangle, freeform, window, monitor, all monitors and scrolling capture; configurable delay, original-capture saving and clipboard copy. Partial scrolling results require a Keep/Discard choice. |
+| Capture | Rectangle, freeform, window, monitor, all monitors and scrolling capture. Select Scrolling capture, then use New or Ctrl+N. Review the joins and any additional visible text before choosing Use capture or Discard. |
 | Image editing | Open/Paste, multiple editor windows, Select and Move view, Pen, Highlighter, Line, Arrow, Rectangle, Ellipse and emoji. Choose Freehand, Snap to text or Block for highlights. Click a highlight to restyle it or resize a block. Right-click an annotation for Properties, Duplicate, Arrange or Delete. Also supports partial or whole annotation erasing, crop, source-area removal, Undo and Redo. |
 | Editable text | On-canvas text drafts, font family, image-pixel size, color, bold, italic and underline. Apply/Cancel retains a clear draft boundary. |
-| OCR and translation | Local Windows OCR, original recognition output, selectable rows, source-style conversion and recognized-word selection. Conversion selects Text. Translation offers local processing or an explicitly chosen HTTPS server, with reviewed rows before applying. Font recovery remains approximate; review identifiers, leading zeros and duplicate rows. |
+| OCR and translation | Recognize text locally, click a row to edit it, select individual words or copy a table. Text boxes can grow into empty space as you type. Translation offers local processing or an explicitly chosen HTTPS server, with reviewed rows before applying. Font recovery remains approximate. Review identifiers, leading zeros and duplicate rows. |
 | View | Fit, zoom presets, pan, full screen and toolbar overflow. Resize to snip is enabled by default with a Settings choice. Source sizing preserves manual window sizing and clamps automatic sizing/minimums to the work area. |
 | Recording and video | Camera and video modes share New/Ctrl+N. In video mode, choose a rectangle or window, adjust the area and audio, then select Start. The recording bar keeps Stop available and positions the controls outside the recorded area when space permits. Stop and save opens the MP4 for review, trimming or export. Open video is also available from the file menu. |
 | Files and Windows | Flattened PNG/JPEG/BMP/PDF Save As, image/text clipboard actions, Windows Share, printing, recent snips/recordings, external-editor working copies, keyboard shortcuts and Help. Settings offer tray, startup and global-shortcut choices. |
@@ -44,7 +44,7 @@ The signed local package includes `VALIDATION.md` for the exact tests, hardware 
 ## Source and development
 
 - [Migration design and remaining work](MIGRATION.md)
-- [Snip Studio 0.7.2 candidate notes](release-notes-0.7.2.md) and [0.7.1 release notes](release-notes-0.7.1.md)
+- [Snip Studio 0.7.13 release notes](release-notes-0.7.13.md) and [0.7.12 release notes](release-notes-0.7.12.md)
 - [Snip Studio 0.7.0 release notes](release-notes-0.7.0.md)
 - [Preview.4 release notes](release-notes-0.7.0-preview.4.md)
 - [Native WinUI frontend](src/SnipStudio.WinUI)
