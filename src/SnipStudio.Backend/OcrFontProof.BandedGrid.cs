@@ -266,7 +266,15 @@ internal static partial class OcrFontProof
                     var dot=StatusDot(box,first,last,b.Color);
                     if(!dot.IsEmpty)
                     {
-                        icons.Add(dot);
+                        // If native OCR skipped a row's label, its dot may
+                        // pass the raster test but not LeadingGridBadge.
+                        // Count the two proofs in the same column. Every
+                        // row must still have the same badge footprint and
+                        // the text beside it must be independently decoded.
+                        if(!badges.TryGetValue(col,out var dots)) badges.Add(col,dots=new List<Rectangle>());
+                        if(dots.Count>0 && (dots[0].Left!=dot.Left || dots[0].Size!=dot.Size)) return false;
+                        dots.Add(dot);
+                        badge=dot;
                         box=Rectangle.FromLTRB(dot.Right+1,box.Top,box.Right,box.Bottom);
                     }
                     else if(side>=12 && side<=box.Height-2)
@@ -352,7 +360,8 @@ internal static partial class OcrFontProof
                         rows[i].Row.Words.AddRange(decoded[i].Words);
                     }
                 }
-                else if(samples.Length==0 || !ReadProportionalCells(rows.ToArray(),samples,canvas,g,fmt,budget,token)) return false;
+                else if(samples.Length==0 || !ReadProportionalCells(rows.ToArray(),samples,canvas,g,fmt,budget,token,
+                    scaledGrid:bands.Skip(1).Select(b=>b.Bottom-b.Top).Distinct().Skip(1).Any())) return false;
                 continue;
             }
             var maps=new Dictionary<(byte,byte),Atlas>();
@@ -725,19 +734,25 @@ internal static partial class OcrFontProof
     }
 
     private static bool ReadProportionalCells(Strip[] group, Strip[] samples, Bitmap canvas, Graphics g,
-        StringFormat format, WorkBudget budget, CancellationToken token)
+        StringFormat format, WorkBudget budget, CancellationToken token, bool scaledGrid=false)
     {
         foreach(var hint in new[]{TextRenderingHint.ClearTypeGridFit,TextRenderingHint.AntiAliasGridFit})
         {
             g.TextRenderingHint=hint;
             if(MatchGridTypeface(group,samples,canvas,g,format,budget,token)) return true;
             if(budget.Exhausted) break;
+            // At fractional desktop scale both row heights and em sizes
+            // can fall between the usual increments. Probe the intervening
+            // eighths only after the standard grid search failed. Keep the
+            // same verification and shared search budget.
+            if(scaledGrid && hint==TextRenderingHint.AntiAliasGridFit &&
+                MatchGridTypeface(group,samples,canvas,g,format,budget,token,interleaved:true)) return true;
         }
         return false;
     }
 
     private static bool MatchGridTypeface(Strip[] group, Strip[] samples, Bitmap canvas, Graphics g,
-        StringFormat format, WorkBudget budget, CancellationToken token)
+        StringFormat format, WorkBudget budget, CancellationToken token, bool interleaved=false)
     {
         var faces=new List<(string Name,float Size,FontStyle Style,float Offset)>();
         float baselineOffset=0;
@@ -787,7 +802,7 @@ internal static partial class OcrFontProof
         foreach(var sample in samples)
         {
             if(faces.Count>0) break;
-            foreach(float px in Enumerable.Range(40,73).Select(n=>n/4f).OrderBy(n=>Math.Abs(n-guess)))
+            foreach(float px in Enumerable.Range(40,73).Select(n=>n/4f+(interleaved ? .125f : 0)).OrderBy(n=>Math.Abs(n-guess)))
             {
                 if(Math.Abs(px-guess)>5) break;
                 foreach(string name in new[]{"Segoe UI","Tahoma","Consolas","Calibri","Arial"})
@@ -811,7 +826,12 @@ internal static partial class OcrFontProof
         foreach(var family in faces.GroupBy(f=>(f.Name,f.Style)))
         {
             var verified=new Dictionary<Rectangle,(string Text,List<TextWordRegion> Words)>();
-            foreach(var face in family.OrderByDescending(f=>f.Size%1==0))
+            // A fractional row pitch shifts the baseline across rows.
+            // The first matching row establishes the font, not the phase
+            // of every later row. Verify every alternate phase separately.
+            var fontCandidates=interleaved ? family.SelectMany(f=>Enumerable.Range(0,phases)
+                .Select(p=>(f.Name,f.Size,f.Style,Offset:p/4f))).Distinct() : family.AsEnumerable();
+            foreach(var face in fontCandidates.OrderByDescending(f=>f.Size%1==0))
             {
                 using var font=new Font(face.Name,face.Size,face.Style,GraphicsUnit.Pixel);
                 baselineOffset=face.Offset;

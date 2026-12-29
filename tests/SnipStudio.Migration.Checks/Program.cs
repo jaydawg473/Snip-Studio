@@ -920,6 +920,20 @@ internal static partial class Program
         Check(!Snapshot(source).HasFormControls, "Form grouping cannot override code layout");
         source.IsCodeLayout = false;
         source.Lines.Clear();
+        var file = Row("Manual_v2.1.docx", 60, 92);
+        var reply = Row("Reply below", 30, 138);
+        var bytes = Row("1,032 KB", 400, 93, 56);
+        source.Lines.AddRange([heading, file, reply, bytes]);
+        var attachment = Snapshot(source);
+        Check(attachment.Text == "First in the image\r\nManual_v2.1.docx\r\n1,032 KB\r\nReply below" &&
+            session.PrepareRecognizedTextForCopy(attachment) == attachment.Text &&
+            source.Lines[2] == reply, "One detached attachment size precedes the reply without mutating source order");
+        source.Lines[1] = Row("An unrelated note", 60, 92);
+        Check(Snapshot(source).Lines[2].Text == reply.Text, "A body line alone is insufficient to relocate an isolated size");
+        source.Lines[1] = file;
+        source.Lines[3] = Row("1,032 KB", 400, 119, 56);
+        Check(Snapshot(source).Lines[2].Text == reply.Text, "Keep unaligned sizes in provider order");
+        source.Lines.Clear();
         source.Lines.AddRange([next, body, last]);
         source.TextAngle = 15;
         Check(Snapshot(source).Text == "Next row\r\nDetails  0008\r\nEnd",

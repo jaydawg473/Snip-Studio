@@ -25,7 +25,7 @@ internal static partial class OcrFontProof
     private static int CellWidth(Graphics g, string value, Font font) =>
         TextRenderer.MeasureText(g, value, font, Size.Empty, CellFlags).Width;
 
-    private static readonly Regex StorageSize = new(@"\A\d[\d,.]*\s?(?:[KMGTPE]i?B|bytes)\z",
+    internal static readonly Regex StorageSize = new(@"\A\d[\d,.]*\s?(?:[KMGTPE]i?B|bytes)\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static bool DrivePath(string value) => value.Length > 3 && char.IsAsciiLetter(value[0])
@@ -345,6 +345,118 @@ internal static partial class OcrFontProof
         }
     }
 
+    // A borderless list can drop small, right-aligned fields and return
+    // repeated leading icons as words. Require a regular row pitch, several
+    // size labels and a full header. Use geometry only to find the crops.
+    private static void ReviewListRows(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        var lines = result.Lines;
+        if (lines.Count < 18 || lines.Count(l => StorageSize.IsMatch(l.Text)) < 4 ||
+            lines.Any(l => l.Words.Count == 0 || l.Words.Any(w => w.Footprint != null))) return;
+        float Middle(TextLineRegion l) => l.Bounds.Top + l.Bounds.Height/2;
+        var rows = new List<List<TextLineRegion>>();
+        foreach (var line in lines.OrderBy(Middle))
+        {
+            if (rows.Count == 0 || Middle(line)-Middle(rows[^1][0]) > 5)
+                rows.Add(new List<TextLineRegion>());
+            rows[^1].Add(line);
+        }
+        if (rows.Count < 6 || rows[0].Count is < 3 or > 10 ||
+            rows[0].Any(l => !l.Text.Any(char.IsLetter))) return;
+        foreach (var row in rows) row.Sort((a,b) => a.Bounds.Left.CompareTo(b.Bounds.Left));
+        var body = rows.Skip(1).ToArray();
+        int columns = rows[0].Count;
+        float pitch = (Middle(body[^1][0])-Middle(body[0][0]))/(body.Length-1);
+        if (pitch is < 15 or > 56 || body.Where((row,i) => row.Count < columns-1 || row.Count > columns ||
+            Math.Abs(Middle(row[0])-Middle(body[0][0])-i*pitch) > pitch*.2 ||
+            Math.Abs(row[1].Bounds.Left-body[0][1].Bounds.Left) > 4).Any()) return;
+        float start = body.Select(row => row[0].Bounds.Left).Order().ElementAt(body.Length/2);
+        var aligned = body.Select(row => row[0]).Where(l => Math.Abs(l.Bounds.Left-start) < 3).ToArray();
+        if (aligned.Length < 4) return;
+        var frame = new Rectangle(Point.Empty,source.Size);
+        foreach (var row in body)
+        {
+            token.ThrowIfCancellationRequested();
+            var name = row[0];
+            var word = name.Words[0];
+            if (name.Words.Count < 2 || !name.ExcludedGraphicBounds.IsEmpty ||
+                !name.RecognitionClipBounds.IsEmpty || word.Text.Length > 3 ||
+                !name.Text.StartsWith(word.Text+" ",StringComparison.Ordinal) ||
+                Math.Abs(name.Words[1].Bounds.Left-start) > 3 || word.Bounds.Right > start-4 ||
+                word.Bounds.Width is < 10 or > 32 || Math.Abs(word.Bounds.Width-word.Bounds.Height)>3) continue;
+            var area = Rectangle.Ceiling(RectangleF.Inflate(word.Bounds,1,1));
+            if (!frame.Contains(area) || lines.Any(l => l != name && l.Bounds.IntersectsWith(area))) continue;
+            // At least two rows with no recognized prefix must contain
+            // the same saturated core, independent of the row background.
+            var colors = new List<(int X,int Y,Color Ink)>();
+            var paper = source.GetPixel(area.Left,area.Top);
+            for (int y=area.Top;y<area.Bottom;y++)
+            for (int x=area.Left;x<area.Right;x++)
+            {
+                var c=source.GetPixel(x,y);
+                if (Math.Abs(c.R-c.B)>70 && Math.Abs(c.B-paper.B)+Math.Abs(c.R-paper.R)>60)
+                    colors.Add((x,y,c));
+            }
+            if (colors.Count < area.Width*area.Height*.16) continue;
+            int matches=0;
+            foreach(var peer in aligned.Take(12))
+            {
+                int dy=(int)Math.Round(Middle(peer)-Middle(name));
+                if (Enumerable.Range(dy-3,7).Any(offset => area.Top+offset>=0 && area.Bottom+offset<=source.Height &&
+                    colors.Count(p => {
+                        var c=source.GetPixel(p.X,p.Y+offset);
+                        return Math.Abs(c.R-p.Ink.R)+Math.Abs(c.G-p.Ink.G)+Math.Abs(c.B-p.Ink.B)<24;
+                    }) >= colors.Count*.85)) matches++;
+                if (matches==2) break;
+            }
+            if (matches<2) continue;
+            name.Words.RemoveAt(0);
+            name.Text=name.Text[(word.Text.Length+1)..];
+            name.Bounds=name.Words.Select(w=>w.Bounds).Aggregate(RectangleF.Union);
+            name.ExcludedGraphicBounds=area;
+            result.ProtectedGraphics.Add(area);
+            result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
+        }
+
+        var existing = body.Where(row=>row.Count==columns).Select(row=>row[^1]).ToArray();
+        var missing = body.Where(row=>row.Count==columns-1).ToArray();
+        bool sizes = existing.All(l=>StorageSize.IsMatch(l.Text));
+        if (existing.Length < 4 || missing.Length is 0 or > 6 ||
+            !sizes && !existing.All(l=>l.Text.All(char.IsAsciiDigit))) return;
+        int right=(int)Math.Ceiling(existing.Max(l=>l.Bounds.Right));
+        int left=(int)existing.Min(l=>l.Bounds.Left)-6;
+        if (left<2 || right-left>180 || existing.Any(l=>right-l.Bounds.Right>4) ||
+            missing.Any(row=>row[^1].Bounds.Right+6>=left)) return;
+        var samples = new List<Strip>();
+        foreach (var item in existing.Take(8))
+        {
+            var box=Rectangle.Ceiling(RectangleF.Inflate(item.Bounds,3,3));
+            if (frame.Contains(box) && Crop(source,item,box) is { } strip) samples.Add(strip);
+        }
+        if (samples.Count<3) return;
+        using var canvas=new Bitmap(256,Cell);
+        using var g=Graphics.FromImage(canvas);
+        using var format=StringFormat.GenericTypographic;
+        format.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
+        var budget=new WorkBudget();
+        foreach(var row in missing)
+        {
+            token.ThrowIfCancellationRequested();
+            int y=(int)Math.Round(row.Average(Middle));
+            int half=(int)(pitch*.43);
+            var box=Rectangle.FromLTRB(left,y-half,right+4,y+half);
+            var line=new TextLineRegion { Text="" };
+            if (!frame.Contains(box) || result.ProtectedGraphics.Any(p=>p.IntersectsWith(box)) ||
+                lines.Any(l=>l.Bounds.IntersectsWith(box) || l.ExcludedGraphicBounds.IntersectsWith(box)) ||
+                Crop(source,line,box) is not { } strip || Math.Abs(strip.Area.Right-right)>4 ||
+                !ReadProportionalCells(new[]{strip},samples.Take(3).ToArray(),canvas,g,format,budget,token) ||
+                (sizes ? !StorageSize.IsMatch(line.Text) : !line.Text.All(char.IsAsciiDigit))) continue;
+            line.RecognitionClipBounds=Rectangle.Inflate(strip.Area,1,1);
+            lines.Insert(lines.IndexOf(row[^1])+1,line);
+            result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
+        }
+    }
+
     // In a details list, OCR may stop at a GUID, or omit a whole selected cell.
     // Use repeated column geometry only to locate the ink. A neighboring value
     // is never evidence for the contents of a missing cell.
@@ -355,6 +467,7 @@ internal static partial class OcrFontProof
         if (paths.Length == 0)
         {
             ReviewFileExtensions(result,source,token);
+            ReviewListRows(result,source,token);
             return;
         }
         int start = (int)paths.Select(l => l.Bounds.Left).Order().ElementAt(paths.Length / 2);

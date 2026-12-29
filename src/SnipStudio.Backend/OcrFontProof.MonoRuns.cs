@@ -250,17 +250,25 @@ internal static partial class OcrFontProof
         if (first.H<10 || levels>17) return false;
         double center=body.Select(s=>s.H).Order().ElementAt(body.Length/2)+1;
         g.TextRenderingHint=TextRenderingHint.AntiAlias;
-        foreach (int size in Enumerable.Range(13,15).OrderBy(n=>Math.Abs(n-center)).Take(5))
+        // Scaling can put both the font size and the editor margin between
+        // device pixels. Probe the nearest half sizes alongside integral
+        // faces under the same raster budget. Preserve the fractional origin
+        // in both the character rulers and the final full-string comparison.
+        var sizes=Enumerable.Range(13,15).OrderBy(n=>Math.Abs(n-center)).Take(5)
+            .Select(n=>(float)n).Concat(new[]{(float)center-.5f,(float)center+.5f})
+            .Where(n=>n>=12 && n<=28).OrderBy(n=>Math.Abs(n-center));
+        foreach (float size in sizes)
         foreach (string family in new[] { "Consolas","Cascadia Mono","Lucida Console" })
         {
             using var font=new Font(family,size,GraphicsUnit.Pixel);
             if (font.Name!=family) continue;
             float pitch=g.MeasureString("M",font,4096,fmt).Width;
             var atlas=new Atlas([],pitch);
+            foreach (float dx in size==MathF.Truncate(size) ? new[]{0f} : new[]{.5f,0f})
             for (int phase=0;phase<4;phase++)
             {
                 float dy=phase*.25f;
-                var glyphs=PhaseAlphabet(first,font,fmt,raster,token,dy);
+                var glyphs=PhaseAlphabet(first,font,fmt,raster,token,dy,dx);
                 if (glyphs==null) return false;
                 // Determine the shared origin from a complete first glyph.
                 int ink=0;
@@ -277,7 +285,7 @@ internal static partial class OcrFontProof
                     for (int y=0;y<glyph.Height && match;y++)
                         match=first.Ink.AsSpan((y+y0)*first.W,glyph.Width)
                             .SequenceEqual(glyph.Ink.AsSpan(y*glyph.Width,glyph.Width));
-                    if (match) margins.Add(first.Area.Left-(int)glyph.Bearing);
+                    if (match) margins.Add(first.Area.Left-(int)(glyph.Bearing+dx));
                 }
                 foreach (int margin in margins)
                 {
@@ -286,7 +294,7 @@ internal static partial class OcrFontProof
                     {
                         using var brush=new SolidBrush(Gray(run.Pen));
                         string? value=FractionalRow(run,atlas,font,fmt,canvas,g,brush,[],raster,token,
-                            margin-run.Area.Left,dy);
+                            margin-run.Area.Left,dy,dx);
                         if (value==null || Words(run,value.TrimStart(' '),font,g,fmt) is not { Count:>0 } words) break;
                         var line=new TextLineRegion { Text=value,Bounds=run.Area };
                         line.Words.AddRange(words);
@@ -374,7 +382,7 @@ internal static partial class OcrFontProof
     private sealed record PhaseGlyph(char Value,float Bearing,int Top,int Width,int Height,byte[] Ink);
     private readonly record struct EdgeShade(char Letter,int X,int Y,float Bearing,int Direction,int Column);
     private static List<PhaseGlyph>? PhaseAlphabet(Strip s,Font font,StringFormat format,MonoRaster raster,
-        CancellationToken token,float? baseline=null)
+        CancellationToken token,float? baseline=null,float horizontal=0)
     {
         const int width=94*Cell;
         using var canvas=new Bitmap(width,Cell);
@@ -386,7 +394,7 @@ internal static partial class OcrFontProof
         {
             token.ThrowIfCancellationRequested();
             if (!raster.Reserve(width)) return null;
-            float offset=phase/8f;
+            float offset=horizontal+phase/8f;
             g.Clear(Gray(s.Paper));
             for (int i=0;i<94;i++)
                 g.DrawString(((char)(i+33)).ToString(),font,brush,i*Cell+Pad+offset,Pad+(baseline??0),format);
@@ -826,9 +834,9 @@ internal static partial class OcrFontProof
     // the candidate pitch, then verify the winning string including edges.
     private static string? FractionalRow(Strip run, Atlas atlas, Font font, StringFormat format,
         Bitmap canvas, Graphics g, SolidBrush brush, List<MonoGuide> guides, MonoRaster raster, CancellationToken token,
-        int? sharedX=null,float baseline=0)
+        int? sharedX=null,float baseline=0,float horizontal=0)
     {
-        int X(int col) => (int)Math.Round(col*atlas.Space);
+        int X(int col) => (int)Math.Round(col*atlas.Space+horizontal);
         int count = (int)Math.Ceiling((run.W-(sharedX??0))/atlas.Space)+2;
         if (count > 200) return null;
         int width = X(count)+Pad*2;
@@ -842,7 +850,7 @@ internal static partial class OcrFontProof
                 using var shade = new SolidBrush(Gray(guide.Shade));
                 g.FillRectangle(shade,Pad-x0+guide.X,Pad-y0,1,guide.Height);
             }
-            g.DrawString(value,font,brush,Pad,Pad+baseline,format);
+            g.DrawString(value,font,brush,Pad+horizontal,Pad+baseline,format);
             g.Flush();
         }
         byte At(int x,int y) => (uint)x < run.W && (uint)y < run.H ?
@@ -867,7 +875,7 @@ internal static partial class OcrFontProof
         {
             token.ThrowIfCancellationRequested();
             if (guides.Count != 0) rulers.Clear();
-            int n=(int)Math.Ceiling((run.W-x0-1)/atlas.Space);
+            int n=(int)Math.Ceiling((run.W-x0-horizontal-1)/atlas.Space);
             if (n<1 || n>=count || y0>Pad || Pad-y0+run.H>Cell) continue;
             var chars = new char[n];
             bool complete=true;

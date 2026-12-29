@@ -28,6 +28,24 @@ internal static partial class OcrFontProof
             if (y>=16 && y<=Math.Min(120,h/4)) top=y;
             if (y>=h-Math.Min(64,h/6) && h-y>=16) bottom=y;
         }
+        // A log viewer can use the same paper for its title and output.
+        // Recognize an isolated, inset horizontal rule between them.
+        // It only proposes a split. Every output row still needs proof.
+        if (top==0 && result.Lines.Count(l=>l.Text.Contains(':'))>=3)
+        {
+            for (int y=16;y<Math.Min(120,h/4);y++)
+            {
+                byte paper=At(0,y), shade=At(w/2,y);
+                if (shade==paper || At(w-1,y)!=paper ||
+                    pixels.AsSpan((y-1)*w,w).IndexOfAnyExcept(paper)>=0 ||
+                    pixels.AsSpan((y+1)*w,w).IndexOfAnyExcept(paper)>=0) continue;
+                var row=pixels.AsSpan(y*w,w);
+                int ruleStart=row.IndexOfAnyExcept(paper), ruleEnd=row.LastIndexOfAnyExcept(paper);
+                if (ruleEnd-ruleStart<w*.85 || row.Slice(ruleStart,ruleEnd-ruleStart+1).IndexOfAnyExcept(shade)>=0) continue;
+                top=y+1;
+                break;
+            }
+        }
         if (top==0 || bottom-top<80) return false;
         var headers=result.Lines.Where(l=>l.Bounds.Bottom<=top).OrderBy(l=>(int)(l.Bounds.Top/8))
             .ThenBy(l=>l.Bounds.Left).ToArray();

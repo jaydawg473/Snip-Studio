@@ -179,6 +179,8 @@ public sealed class OcrSnapshot
             }
         }
         if (!inverted) return lines;
+        if (!result.IsCodeLayout && result.DetectedGrid is null &&
+            TryAttachDetachedSize(lines, out var paired)) return paired;
         if (!HasSingleVerticalFlow(lines))
         {
             // Preserve the provider's reading order for prose columns and wrapped cells.
@@ -197,6 +199,43 @@ public sealed class OcrSnapshot
             start = end;
         }
         return order.Select(index => lines[index]);
+    }
+
+    // A single attachment's size can be read as a separate column after the reply
+    // field. Move only that value, preserving provider order for all other lines.
+    private static bool TryAttachDetachedSize(List<NativeLine> lines, out NativeLine[] paired)
+    {
+        paired = [];
+        if (lines.Count is < 3 or > 256) return false;
+        int size = -1;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (!global::SnipStudio.OcrFontProof.StorageSize.IsMatch(lines[i].Text)) continue;
+            if (size != -1) return false; // Multiple sizes may belong to a file list.
+            size = i;
+        }
+        if (size < 2) return false;
+        var bounds = lines[size].Bounds;
+        int file = -1;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (i == size || !SameTextRow(lines[i].Bounds, bounds)) continue;
+            if (file >= 0 || i >= size - 1 || lines[i].Bounds.Right >= bounds.Left ||
+                Math.Abs(MidpointY(lines[i].Bounds) - MidpointY(bounds)) > bounds.Height * .4) return false;
+            string name = lines[i].Text.TrimEnd();
+            int dot = name.LastIndexOf('.');
+            if (dot < 1 || name.Length - dot is < 2 or > 11 ||
+                !name[(dot + 1)..].All(char.IsAsciiLetterOrDigit)) return false;
+            file = i;
+        }
+        if (file < 0) return false;
+        float bottom = Math.Max(bounds.Bottom, lines[file].Bounds.Bottom);
+        for (int i = file + 1; i < size; i++)
+            if (lines[i].Bounds.Top < bottom || lines[i].Bounds.Right > bounds.Left) return false;
+        paired = lines.ToArray();
+        Array.Copy(paired, file + 1, paired, file + 2, size - file - 1);
+        paired[file + 1] = lines[size];
+        return true;
     }
 
     // Forms can have a title and status, an instruction, aligned fields, then
