@@ -115,6 +115,8 @@ internal static partial class Program
         completedGroups.Add("Round and square partial erasing, history, editable projects and movement");
         await CheckPenEditingAsync(output);
         completedGroups.Add("Pen color, size, tip geometry, preserved cutouts and project round trips");
+        await CheckHighlightBlockAsync(output);
+        completedGroups.Add("Single rectangular highlight across multiple rows without OCR, undo and persistence");
         CheckEmojiClickPlacement();
         completedGroups.Add("Emoji artwork, topmost erasing, delete and erase-all history");
         await CheckSelectionOwnershipAndContinuousEraseAsync();
@@ -597,6 +599,55 @@ internal static partial class Program
         Expect<ArgumentException>(() => editor.UpdatePenStyle(highlight, green, 20), "Pen style cannot change a highlight");
         Expect<ArgumentException>(() => editor.AddStroke(path, blue, 20, true, tip: PenTip.Chisel),
             "Highlighter rejects a nonround pen tip");
+    }
+
+    private static async Task CheckHighlightBlockAsync(string output)
+    {
+        // Two opaque black rows separated by white space. A 40% yellow overlay
+        // produces (102,102,0) on black and (255,255,153) on white.
+        using Bitmap bitmap = new(180, 120, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(Color.White);
+            graphics.FillRectangle(Brushes.Black, 10, 25, 160, 10);
+            graphics.FillRectangle(Brushes.Black, 10, 75, 160, 10);
+        }
+        using MemoryStream encoded = new();
+        bitmap.Save(encoded, ImageFormat.Png);
+        byte[] source = encoded.ToArray();
+        const uint yellow = 0x66FFFF00;
+        ImagePoint start = new(30, 15), end = new(150, 95);
+        using EditorSession editor = new();
+        editor.OpenImageBytes(source);
+        long revision = editor.Revision;
+        Check(!editor.AddHighlightBlock(start, new(30, 95), yellow) &&
+              !editor.AddHighlightBlock(start, new(150, 15), yellow) &&
+              !editor.AddHighlightBlock(start, end, 0x00FFFF00),
+            "Zero-width, zero-height and transparent highlight blocks are ignored");
+        Expect<ArgumentOutOfRangeException>(() => editor.AddHighlightBlock(new(-5, 15), end, yellow),
+            "An out-of-bounds highlight block is rejected");
+        Check(editor.Revision == revision && editor.AnnotationCount == 0, "Invalid blocks leave no history or annotations");
+        Check(editor.AddHighlightBlock(end, start, yellow) && editor.AnnotationCount == 1,
+            "A reverse drag creates a single highlight block without text recognition");
+        byte[] block = (await editor.RenderPreviewAsync()).PngBytes;
+        Check(Pixel(block, 50, 30) == 0xFF666600 && Pixel(block, 135, 80) == 0xFF666600 &&
+              Pixel(block, 90, 50) == 0xFFFFFF99, "The translucent highlight spans both rows and the white gap");
+        Check(Pixel(block, 15, 30) == 0xFF000000 && Pixel(block, 160, 80) == 0xFF000000 &&
+              Pixel(block, 90, 10) == 0xFFFFFFFF && Pixel(block, 90, 100) == 0xFFFFFFFF,
+            "All four sides of the block preserve outside pixels");
+        editor.Undo();
+        Check(editor.AnnotationCount == 0 && PixelHash((await editor.RenderPreviewAsync()).PngBytes) == PixelHash(source),
+            "A single Undo clears the entire block and restores the original pixels");
+        Check(editor.AddHighlightBlock(start, end, yellow) &&
+              PixelHash((await editor.RenderPreviewAsync()).PngBytes) == PixelHash(block),
+            "Forward and reverse drags produce the same block");
+        string file = Path.Combine(output, $"highlight-block{EditorSession.EditableProjectExtension}");
+        await editor.SaveEditableProjectAsync(editor.PrepareEditableProjectSaveTarget(file));
+        using EditorSession reopened = new();
+        await reopened.OpenEditableProjectAsync(file);
+        Check(reopened.AnnotationCount == 1 && reopened.HitTest(new(90, 50), 1) == 0 &&
+              PixelHash((await reopened.RenderPreviewAsync()).PngBytes) == PixelHash(block),
+            "The reopened block retains its alpha, editable gap and exact pixels");
     }
 
     private static void CheckOcrDtoOwnership()

@@ -63,7 +63,7 @@ public sealed partial class EditorViewport
 
     private AnnotationSnapshot? PickDrawingOutline(CanvasPoint pointer)
     {
-        if (IsTextEditing || tool is not (PreviewTool.Pen or PreviewTool.Highlighter or PreviewTool.Line or
+        if ((tool == PreviewTool.Highlighter && BlockHighlighter) || IsTextEditing || tool is not (PreviewTool.Pen or PreviewTool.Highlighter or PreviewTool.Line or
             PreviewTool.Arrow or PreviewTool.Rectangle or PreviewTool.Ellipse)) return null;
         return ProbeObjectAt(pointer, ProbeAnnotationOutline);
     }

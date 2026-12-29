@@ -606,13 +606,14 @@ public sealed partial class MainWindow : Window
         if (showPenTips) ShowPenTip(selection?.Pen?.Tip ?? Viewport.PenTip);
         InkContextBar.Visibility = drawShape || ink || eraser || editingPen ? Visibility.Visible : Visibility.Collapsed;
         InkColorContainer.Visibility = StrokeEyedropperButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
-        StrokeWidthContainer.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
+        bool block = selectedTool == PreviewTool.Highlighter && Viewport.BlockHighlighter;
+        StrokeWidthContainer.Visibility = ink && !block ? Visibility.Visible : Visibility.Collapsed;
         RectangleButton.Visibility = EllipseButton.Visibility = LineButton.Visibility = ArrowButton.Visibility =
                 drawShape ? Visibility.Visible : Visibility.Collapsed;
         DrawLinePatternContainer.Visibility = drawShape && !editingShape ? Visibility.Visible : Visibility.Collapsed;
         ShowLinePattern(DrawLinePatternButton, drawingLinePattern);
         SnapHighlighterContainer.Visibility = ink && selectedTool == PreviewTool.Highlighter ? Visibility.Visible : Visibility.Collapsed;
-        InlineStrokePreviewContainer.Visibility = ink && selectedTool is (PreviewTool.Pen or PreviewTool.Highlighter) ? Visibility.Visible : Visibility.Collapsed;
+        InlineStrokePreviewContainer.Visibility = ink && !block && selectedTool is (PreviewTool.Pen or PreviewTool.Highlighter) ? Visibility.Visible : Visibility.Collapsed;
         EraserSizeContainer.Visibility = EraseAllContainer.Visibility = eraser ? Visibility.Visible : Visibility.Collapsed;
         ContextRow.Visibility = session.HasImage && !contextDismissed && (ink || text || eraser || textActions || objectControls || crop) ? Visibility.Visible : Visibility.Collapsed;
         string closeLabel = textActions ? "Close text actions" : crop ? "Cancel crop" : "Close tool options";
@@ -645,7 +646,8 @@ public sealed partial class MainWindow : Window
     private string ToolInstruction() => selectedTool switch
     {
         PreviewTool.Pan => "Move view: drag to pan. Ctrl+wheel zooms; Fit restores the view.",
-        PreviewTool.Highlighter => "Highlighter: drag over the image. Escape cancels; Ctrl+Z undoes.",
+        PreviewTool.Highlighter when Viewport.BlockHighlighter => "Drag from corner to corner to highlight a block. Hold Shift for freehand.",
+        PreviewTool.Highlighter => "Choose Block to highlight several rows at once. Hold Shift for freehand.",
         PreviewTool.Rectangle => "Rectangle: drag between two corners. Escape cancels; Ctrl+Z undoes.",
         PreviewTool.Select => "Move: grab an object at the four-way arrow. Drag a corner to resize or the round handle to rotate. Arrow keys nudge.",
         PreviewTool.Text => TextNavigationInstruction(),

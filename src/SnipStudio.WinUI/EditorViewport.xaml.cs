@@ -32,7 +32,7 @@ internal sealed record SelectionTransformEventArgs(AnnotationSnapshot Selection,
 
 internal sealed class DrawGestureEventArgs(PreviewTool tool, IReadOnlyList<ImagePoint> points,
     uint argb, float width, bool reachedPointLimit = false, bool freehand = false, bool isDrag = false,
-    double snapTolerance = 0, bool squareEraser = false, bool partialEraser = false, PenTip penTip = PenTip.Round) : EventArgs
+    double snapTolerance = 0, bool squareEraser = false, bool partialEraser = false, PenTip penTip = PenTip.Round, bool blockHighlight = false) : EventArgs
 {
     internal PreviewTool Tool { get; } = tool;
     internal IReadOnlyList<ImagePoint> Points { get; } = points;
@@ -42,6 +42,7 @@ internal sealed class DrawGestureEventArgs(PreviewTool tool, IReadOnlyList<Image
     internal bool Freehand { get; } = freehand;
     internal bool IsDrag { get; } = isDrag;
     internal double SnapTolerance { get; } = snapTolerance;
+    internal bool BlockHighlight { get; } = blockHighlight;
     internal PenTip PenTip { get; } = penTip;
     internal bool PartialEraser { get; } = partialEraser;
     internal bool SquareEraser { get; } = squareEraser;
@@ -110,6 +111,8 @@ public sealed partial class EditorViewport : UserControl
     internal double ZoomPercent => view.ZoomPercent;
     internal uint InkArgb { get; set; } = 0xFFE24046;
     internal float InkWidth { get; set; } = 3;
+    internal bool BlockHighlighter { get; set; }
+    private bool gestureBlock;
     internal bool SnapHighlighterToText { get; set; }
     internal global::SnipStudio.ShapeOutlinePattern ShapeLinePattern { get; set; }
     internal bool RequireCtrlForWheelZoom { get; set; } = true;
@@ -632,7 +635,8 @@ public sealed partial class EditorViewport : UserControl
         gestureFreehand = (args.KeyModifiers & VirtualKeyModifiers.Shift) != 0;
         // Capture the choice and tolerance once so the preview and the
         // committed stroke use the same image-space hit test.
-        gestureSnapTolerance = !pan && tool == PreviewTool.Highlighter && SnapHighlighterToText && !gestureFreehand
+        gestureBlock = !pan && tool == PreviewTool.Highlighter && BlockHighlighter && !gestureFreehand;
+        gestureSnapTolerance = !gestureBlock && !pan && tool == PreviewTool.Highlighter && SnapHighlighterToText && !gestureFreehand
             ? Math.Min(20, 8 / view.Scale)
             : 0;
         if (cropping)
@@ -666,7 +670,7 @@ public sealed partial class EditorViewport : UserControl
                 AppendNibPreview(gesturePoints[0], gesturePoints[0]);
                 NibPreview.Visibility = Visibility.Visible;
             }
-            else if (gestureSnapTolerance > 0)
+            else if (gestureBlock || gestureSnapTolerance > 0)
             {
                 SnappedHighlighterPreview.Fill = new SolidColorBrush(color);
                 UpdateSnappedHighlight(gesturePoints[0]);
@@ -755,7 +759,7 @@ public sealed partial class EditorViewport : UserControl
     {
         CanvasPoint image = view.ClampedImageAt(position);
         ImagePoint next = new(image.X, image.Y);
-        if (gestureSnapTolerance > 0)
+        if (gestureBlock || gestureSnapTolerance > 0)
         {
             if (gesturePoints.Count == 1) gesturePoints.Add(next);
             else gesturePoints[1] = next;
@@ -811,13 +815,16 @@ public sealed partial class EditorViewport : UserControl
     {
         GeometryCollection geometry = SnappedHighlighterGeometry.Children;
         geometry.Clear();
-        if (SnappedHighlightPreview is not { } preview) return;
+        ImagePoint start = gesturePoints[0];
+        IReadOnlyList<OcrBounds> bands = gestureBlock
+            ? [new(Math.Min(start.X, end.X), Math.Min(start.Y, end.Y), Math.Abs(end.X - start.X), Math.Abs(end.Y - start.Y))]
+            : SnappedHighlightPreview?.Invoke(start, end, gestureSnapTolerance) ?? [];
 
         CanvasPoint image = view.DisplayOrigin;
         double visibleLeft = Math.Max(0, image.X), visibleTop = Math.Max(0, image.Y);
         double visibleRight = Math.Min(view.Width, image.X + view.DisplayWidth);
         double visibleBottom = Math.Min(view.Height, image.Y + view.DisplayHeight);
-        foreach (OcrBounds band in preview(gesturePoints[0], end, gestureSnapTolerance))
+        foreach (OcrBounds band in bands)
         {
             CanvasPoint origin = view.ViewportAt(new CanvasPoint(band.X, band.Y));
             double left = Math.Max(visibleLeft, origin.X), top = Math.Max(visibleTop, origin.Y);
@@ -948,10 +955,11 @@ public sealed partial class EditorViewport : UserControl
         bool freehand = gestureFreehand;
         bool dragged = gestureDragged;
         double snapTolerance = gestureSnapTolerance;
+        bool block = gestureBlock;
         CancelGesture();
         if (commit && points.Length > 0 && (!IsAreaTool(completedTool) ||
             (points.Length > 1 && Math.Abs(points[0].X - points[1].X) >= 0.5 && Math.Abs(points[0].Y - points[1].Y) >= 0.5)))
-            GestureCommitted?.Invoke(this, new DrawGestureEventArgs(completedTool, points, argb, width, reachedPointLimit, freehand, dragged, snapTolerance, gestureSquareEraser, gesturePartialEraser, gestureTip));
+            GestureCommitted?.Invoke(this, new DrawGestureEventArgs(completedTool, points, argb, width, reachedPointLimit, freehand, dragged, snapTolerance, gestureSquareEraser, gesturePartialEraser, gestureTip, block));
     }
 
     private static bool IsBoxTool(PreviewTool value) => value is PreviewTool.Rectangle or PreviewTool.Ellipse or PreviewTool.RemoveArea or PreviewTool.Emoji or PreviewTool.OcrSelect or PreviewTool.Text;

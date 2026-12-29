@@ -198,6 +198,20 @@ public sealed partial class EditorSession : IDisposable
         document.AddStroke(copy, Color.FromArgb(unchecked((int)argb)), width, highlighter, highlighterAlpha, tip);
     }
 
+    /// <summary>Highlight a dragged image rectangle using the supplied color and opacity.</summary>
+    public bool AddHighlightBlock(ImagePoint start, ImagePoint end, uint argb)
+    {
+        VerifyCanMutate();
+        RequireImage();
+        PointF first = ConvertPoint(start, nameof(start)), last = ConvertPoint(end, nameof(end));
+        RectangleF area = RectangleF.FromLTRB(Math.Min(first.X, last.X), Math.Min(first.Y, last.Y),
+            Math.Max(first.X, last.X), Math.Max(first.Y, last.Y));
+        Color ink = FromArgb(argb);
+        if (area.Width < 1 || area.Height < 1 || ink.A == 0) return false;
+        document.AddHighlightBands([area], ink, ink.A);
+        return true;
+    }
+
     public void AddRectangle(ImagePoint start, ImagePoint end, uint argb, float width)
     {
         VerifyCanMutate();

@@ -52,13 +52,24 @@ public sealed partial class MainWindow
         string ink = $"#{rgb:X6}";
         string rim = dark ? "#F1F5FC" : "#17253A";
         string body = dark ? "#273344" : "#F8FAFC";
-        string outline = marker ? "M4 2H16V10L14.5 12V15.5L5.5 18V12L4 10Z" : "M3.4 2H16.6L14.4 10.7L10 18L5.6 10.7Z";
-        string band = marker ? "M4.9 3H15.1V8.5H4.9Z" : "M4.55 3H15.45L14.05 8.5H5.95Z";
-        string tip = marker ? "M6.4 13L13.6 11.1V14.8L6.4 16.85Z" : "M7.6 13.1H12.4L10 17Z";
+        string detail = marker ? $"""
+            <path fill="{ink}" d="M2 20L3 16L7 12L12 17L8 21H2Z"/>
+            <path fill="{body}" d="M3 15L5 11L9 7L17 15L13 19L9 21Z"/>
+            <path fill="{ink}" d="M5 11L14 2Q15 1 16 2L22 8Q23 9 22 10L13 19Z"/>
+            <path fill="none" stroke="#FFFFFF" stroke-opacity=".7" d="M9 10L15 4"/>
+            <path fill="none" d="M2 22H15"/>
+            """ : $"""
+            <path fill="{body}" d="M2 22L4 14L11 7L17 13L10 20Z"/>
+            <path fill="{ink}" d="M4 14L16 2Q17 1 18 2L22 6Q23 7 22 8L10 20Z"/>
+            <path fill="none" stroke="#FFFFFF" stroke-opacity=".72" d="M8 13L15 6"/>
+            <path fill="none" d="M14 4L20 10M6 12L12 18"/>
+            <path fill="{rim}" d="M2 22L3 18L6 21Z"/>
+            """;
         string artwork = $"""
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
-              <path d="{outline}" fill="{body}" stroke="{rim}" stroke-width="1.5" stroke-linejoin="round"/>
-              <path d="{band} {tip}" fill="{ink}"/>
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24">
+              <g stroke="{rim}" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+                {detail}
+              </g>
             </svg>
             """;
         return LoadToolIconAsync(artwork);

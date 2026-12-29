@@ -329,7 +329,7 @@
                             </MenuFlyout></DropDownButton.Flyout>
                         </DropDownButton>
                     </AppBarElementContainer>
-                    <AppBarElementContainer x:Name="SnapHighlighterContainer" Visibility="Collapsed"><CheckBox x:Name="SnapHighlighterButton" Content="Snap to text" IsChecked="True" MinHeight="30" FontSize="12" Margin="8,0" ToolTipService.ToolTip="Recognize touched words. Hold Shift while dragging for freehand."/></AppBarElementContainer>
+                    <AppBarElementContainer x:Name="SnapHighlighterContainer" Visibility="Collapsed"><StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"><ToggleButton x:Name="BlockHighlighterButton" Content="Block" FontSize="12" Height="30" MinHeight="0" Padding="10,0" Click="OnBlockHighlighterClicked" AutomationProperties.Name="Highlight a rectangular block" ToolTipService.ToolTip="Drag across multiple rows to highlight a rectangle. Hold Shift for freehand."/><CheckBox x:Name="SnapHighlighterButton" Content="Snap to text" IsChecked="True" MinHeight="30" FontSize="12" Margin="8,0" ToolTipService.ToolTip="Recognize touched words. Hold Shift while dragging for freehand."/></StackPanel></AppBarElementContainer>
                     <AppBarElementContainer x:Name="InlineStrokePreviewContainer" Visibility="Collapsed" IsHitTestVisible="False">
                         <Canvas Width="108" Height="30" Margin="8,0,4,0" VerticalAlignment="Center"
                                 AutomationProperties.Name="Freehand stroke preview">

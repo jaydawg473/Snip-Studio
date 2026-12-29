@@ -169,6 +169,16 @@ public sealed partial class MainWindow
         if (next == PreviewTool.Highlighter) await PrepareHighlighterRecognitionAsync();
     }
 
+    private async void OnBlockHighlighterClicked(object sender, RoutedEventArgs args)
+    {
+        Viewport.CancelGesture();
+        Viewport.BlockHighlighter = BlockHighlighterButton.IsChecked == true;
+        SnapHighlighterButton.Visibility = Viewport.BlockHighlighter ? Visibility.Collapsed : Visibility.Visible;
+        UpdateToolContext();
+        SetStatus(ToolInstruction());
+        if (!Viewport.BlockHighlighter) await PrepareHighlighterRecognitionAsync();
+    }
+
     private async void OnSnapHighlighterChanged(object sender, RoutedEventArgs args)
     {
         Viewport.SnapHighlighterToText = SnapHighlighterButton.IsChecked == true;
@@ -177,7 +187,7 @@ public sealed partial class MainWindow
 
     private Task PrepareHighlighterRecognitionAsync()
     {
-        if (!Viewport.SnapHighlighterToText || !session.HasImage ||
+        if (Viewport.BlockHighlighter || !Viewport.SnapHighlighterToText || !session.HasImage ||
             (ocrSnapshot is { } cached && session.IsOcrSnapshotCurrent(cached))) return Task.CompletedTask;
 
         return RunActionAsync("Finding text for the highlighter…", async () =>
@@ -256,6 +266,10 @@ public sealed partial class MainWindow
                 }, first, last, args.Argb | 0xFF000000u, args.Width, outlinePattern: drawingLinePattern,
                     outlineOpacity: penOpacity)) return;
                 selectedAnnotationIndex = session.AnnotationCount - 1;
+                break;
+            case PreviewTool.Highlighter when args.BlockHighlight:
+                if (!session.AddHighlightBlock(first, last, args.Argb)) return;
+                selectedAnnotationIndex = -1;
                 break;
             case PreviewTool.Highlighter when args.SnapTolerance > 0:
                 if (ocrSnapshot is null || !session.IsOcrSnapshotCurrent(ocrSnapshot)) ocrSnapshot = await session.RecognizeTextAsync(ActionToken);
