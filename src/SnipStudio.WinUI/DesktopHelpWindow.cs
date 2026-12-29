@@ -107,7 +107,7 @@ internal sealed class DesktopHelpWindow : Window
 
             Open Text actions again to select or copy recognized words. Drag across words and choose Copy selection, or use Copy all text to copy in reading order. Copy as table uses aligned text from at least two rows. Review identifiers, quantities, and duplicate rows against the image.
 
-            The Text actions menu offers Convert to text, Edit text together, and Review recognized text. Edit text together lets you correct selected or all recognized rows and apply them in place. Translation runs offline by default. If you configure a translation server, text is sent to it when you select the server and choose Translate. Review the translated rows before applying them.
+            Choose Review recognized text to inspect the OCR results. Use Edit text together to correct selected rows or all recognized text and apply the changes to your snip. Translation runs offline by default. If you configure a translation server, text is sent to it when you select the server and choose Translate. Review the translated rows before applying them.
             """, ("ocr-reveal.png", "Recognized file names, dates, types, and sizes show as light highlights in a sample file list."));
         AddSection("Save, redact, and share", """
             Use Save editable snip to reopen the cropped image with its annotations. Standard PNG, JPEG, BMP, and PDF exports flatten annotations.

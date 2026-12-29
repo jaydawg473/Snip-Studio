@@ -463,7 +463,6 @@
                     <AppBarButton Style="{StaticResource OcrActionStyle}" Padding="6,0,14,0" Label="Translate" Click="OnTranslateOcrClicked" />
                     <AppBarButton Style="{StaticResource OcrActionStyle}" x:Name="DeleteSelectedOcrButton" Label="Delete selection" Icon="Delete" Click="OnDeleteObjectClicked" />
                     <CommandBar.SecondaryCommands>
-                        <AppBarButton Label="Convert to text…" Click="OnConvertOcrClicked" />
                         <AppBarButton Label="Review recognized text…" Click="OnReviewOcrClicked" />
                         <AppBarButton x:Name="EditOcrSelectionButton" Label="Edit text together" Icon="Edit" Click="OnEditOcrSelectionClicked" />
                         <AppBarButton Label="Done" Icon="Accept" Click="OnCloseOcrClicked" />

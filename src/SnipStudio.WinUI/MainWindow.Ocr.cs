@@ -155,26 +155,6 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private async void OnConvertOcrClicked(object sender, RoutedEventArgs args) =>
-        await RunActionAsync("Matching source text color, size and position…", async () =>
-        {
-            OcrTextReview review = await GetRecognitionReviewAsync();
-            bool hasSelection = ocrSelection is { Text.Length: > 0 };
-            var confirm = new ContentDialog
-            {
-                XamlRoot = Root.XamlRoot,
-                Title = hasSelection ? "Convert selected text?" : "Convert all recognized text?",
-                Content = "The recognized strings become editable on the image. Review any misreads. Snip Studio estimates the original font and color. Undo restores the original image.",
-                PrimaryButtonText = "Convert", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close
-            };
-            if (await confirm.ShowAsync() != ContentDialogResult.Primary) { SetStatus(ToolInstruction()); return false; }
-            SetStatus("Matching source text color, size and position…");
-            OcrConversionResult converted = await session.ConvertRecognizedTextReviewAsync(review, ActionToken);
-            if (!converted.Applied) throw new InvalidOperationException(converted.Message);
-            await ShowAppliedOcrReviewAsync(converted);
-            return true;
-        });
-
     private async void OnTranslateOcrClicked(object sender, RoutedEventArgs args) =>
         await RunActionAsync("Opening text translation…", async () =>
         {

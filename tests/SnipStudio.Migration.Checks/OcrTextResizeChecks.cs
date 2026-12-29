@@ -8,6 +8,12 @@ internal static partial class Program
 {
     private static async Task CheckOcrTextResizeAsync()
     {
+        var smallLine = new OcrBounds(12, 28, 110, 10);
+        var outline = ObjectTransformGeometry.TextEditVerticalBounds(25, 34, smallLine);
+        Check(outline == (25d, 16d) && outline.Top + outline.Height < 58,
+            "A small OCR row keeps centered handles and clears the following row despite a taller hidden editor.");
+        Check(ObjectTransformGeometry.TextEditVerticalBounds(25, 56, null) == (24d, 56d),
+            "Typing or wrapping restores the full measured editor frame.");
         var frame = new ImageRectangle(100, 30, 65, 1);
         ImageRectangle growLeft = ObjectTransformGeometry.ResizeTextWidth(frame, ObjectGrip.Left, -18.2, 80, 188);
         ImageRectangle growRight = ObjectTransformGeometry.ResizeTextWidth(frame, ObjectGrip.Right, 18.2, 80, 188);

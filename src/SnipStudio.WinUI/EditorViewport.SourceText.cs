@@ -68,11 +68,13 @@ public sealed partial class EditorViewport
 
     private void ShowOriginalSourceText(bool value)
     {
+        bool changed = showOriginalSourceText != value;
         showOriginalSourceText = value;
         // The native editor retains focus, IME, undo and keyboard selection.
         // Its reconstructed glyphs and border stay hidden until the draft changes.
         TextEditorFrame.Opacity = value ? 0 : 1;
         TextEditorFrame.IsHitTestVisible = !value || sourceCarets.Length == 0;
+        if (changed) PositionTextWidthGrip();
         UpdateSourceTextVisual();
     }
 

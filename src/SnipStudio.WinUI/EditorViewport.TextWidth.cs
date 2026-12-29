@@ -24,11 +24,13 @@ public sealed partial class EditorViewport
             return;
         }
 
-        CanvasPoint origin = view.ViewportAt(new CanvasPoint(draft.Location.X, draft.Location.Y));
+        var bounds = ObjectTransformGeometry.TextEditVerticalBounds(draft.Location.Y, TextEditorFrame.ActualHeight,
+            showOriginalSourceText && sourceCarets.Length > 0 ? sourceTextBounds : null);
+        CanvasPoint origin = view.ViewportAt(new CanvasPoint(draft.Location.X, bounds.Top));
         double left = origin.X - view.Scale;
         double right = left + TextEditorFrame.Width * view.Scale;
-        double frameTop = origin.Y - view.Scale;
-        double frameBottom = frameTop + TextEditorFrame.ActualHeight * view.Scale;
+        double frameTop = origin.Y;
+        double frameBottom = frameTop + bounds.Height * view.Scale;
         Canvas.SetLeft(TextEditOutline, left);
         Canvas.SetTop(TextEditOutline, frameTop);
         TextEditOutline.Width = right - left;

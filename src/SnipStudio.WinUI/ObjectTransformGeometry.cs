@@ -50,6 +50,15 @@ internal static class ObjectTransformGeometry
 
     internal static bool IsTextWidthGrip(ObjectGrip grip) => grip is ObjectGrip.Left or ObjectGrip.Right;
 
+    internal static (double Top, double Height) TextEditVerticalBounds(double draftY, double editorHeight, OcrBounds? visibleSource)
+    {
+        // The native editor is transparent until typing starts. Frame the visible ink instead.
+        const double padding = 3;
+        return visibleSource is { Height: > 0 } line
+            ? (line.Y - padding, line.Height + 2 * padding)
+            : (draftY - 1, editorHeight);
+    }
+
     internal static (ImagePoint Left, ImagePoint Right) TextWidthHandles(ImageRectangle frame) =>
         (new(frame.Left, Center(frame).Y), new(frame.Right, Center(frame).Y));
 
