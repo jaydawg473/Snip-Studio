@@ -100,6 +100,7 @@ internal static partial class Program
         var options = new ScreenRecordingOptions { RecordMicrophone = true, RecordSystemAudio = false, IncludeCursor = false, FramesPerSecond = 10 };
         var region = new Rectangle(SystemInformation.VirtualScreen.Location, new Size(160, 96));
         var timeout = TimeSpan.FromSeconds(12);
+        await CheckFirstRecordingFrameAsync(directory, region, budget).ConfigureAwait(false);
         string original = Path.Combine(directory, "startup-canceled.mp4");
         File.WriteAllText(original, "preserve this file");
         var delayed = new ControlledRecordingAudio();
@@ -148,6 +149,74 @@ internal static partial class Program
         var metadata = await VideoReviewService.InspectAsync(destination, budget).ConfigureAwait(false);
         Check(metadata.HasAudio && metadata.Duration.TotalMilliseconds is >= 450 and <= 650,
             "Windows reads the finalized half-second MP4 without the synthetic 1.5-second audio tail");
+    }
+
+    private static async Task CheckFirstRecordingFrameAsync(string directory, Rectangle region, CancellationToken budget)
+    {
+        var options = new ScreenRecordingOptions { RecordMicrophone = false, RecordSystemAudio = false, IncludeCursor = false, FramesPerSecond = 5 };
+        var timeout = TimeSpan.FromSeconds(12);
+        string original = Path.Combine(directory, "cancel-first-frame.mp4");
+        byte[] preserve = [6, 3, 8, 7];
+        File.WriteAllBytes(original, preserve);
+        foreach (bool duringCapture in new[] { false, true })
+        {
+            int prepared = 0, captured = 0, announcements = 0;
+            Action stop = null!;
+            using var recorder = new ScreenRecorder((_, _, _) =>
+            {
+                captured++;
+                if (duringCapture) stop();
+            });
+            stop = () => { _ = recorder.StopAsync(); };
+            options.BeforeFrameCapture = () =>
+            {
+                prepared++;
+                if (!duringCapture) stop();
+            };
+            recorder.StatusChanged += (_, _) => announcements++;
+            Task startup = recorder.StartAsync(region, original, options);
+            await ExpectAsync<OperationCanceledException>(() => startup.WaitAsync(timeout, budget),
+                "Stop before first-frame acceptance cancels startup").ConfigureAwait(false);
+            await recorder.StopAsync().WaitAsync(timeout, budget).ConfigureAwait(false);
+            Check(prepared == 1 && captured == (duringCapture ? 1 : 0) && announcements == 0,
+                "Stopping in frame preparation prevents acquisition and stopping during acquisition prevents publication");
+            Check(startup.IsCanceled && recorder.DestinationPath == null && recorder.Duration == TimeSpan.Zero &&
+                File.ReadAllBytes(original).SequenceEqual(preserve) && !Directory.EnumerateFiles(directory, ".snip-recording-*").Any(),
+                "Canceled first-frame work leaves no elapsed time, staging file, or changes to an approved destination");
+        }
+
+        options.BeforeFrameCapture = null;
+        foreach (bool stopOnStatus in new[] { false, true })
+        {
+            string path = Path.Combine(directory, stopOnStatus ? "stop-on-status.mp4" : "stop-on-ready.mp4");
+            int captured = 0, firstAnnouncement = -1;
+            using var recorder = new ScreenRecorder((frame, _, _) =>
+            {
+                using Graphics g = Graphics.FromImage(frame);
+                g.Clear(Color.Blue);
+                captured++;
+            });
+            recorder.StatusChanged += (sender, status) =>
+            {
+                if (!status.IsRecording || firstAnnouncement != -1) return;
+                firstAnnouncement = captured;
+                if (stopOnStatus) _ = recorder.StopAsync();
+            };
+            await recorder.StartAsync(region, path, options).WaitAsync(timeout, budget).ConfigureAwait(false);
+            int onReady = Volatile.Read(ref captured);
+            await recorder.StopAsync().WaitAsync(timeout, budget).ConfigureAwait(false);
+            Check(onReady >= 1 && firstAnnouncement == 1 && (!stopOnStatus || captured == 1),
+                "Successful startup and the first active notification both require an accepted frame");
+            var metadata = await VideoReviewService.InspectAsync(path, budget).ConfigureAwait(false);
+            Check(metadata.Duration > TimeSpan.Zero && !metadata.HasAudio &&
+                metadata.Width == region.Width && metadata.Height == region.Height,
+                "An immediate stop after a successful start still produces a readable synthetic MP4");
+            using var decoded = await VideoTrimService.ReadPreviewFrameInfoAsync(path, TimeSpan.Zero, region.Size, budget)
+                .ConfigureAwait(false);
+            Color center = decoded.Image.GetPixel(decoded.Image.Width / 2, decoded.Image.Height / 2);
+            Check(center.B > 180 && center.R < 70 && center.G < 70,
+                "Windows decodes the frame captured before the stop notification");
+        }
     }
 
     private sealed class ControlledRecordingAudio : IRecordingAudio

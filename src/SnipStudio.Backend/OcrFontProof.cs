@@ -67,10 +67,12 @@ internal static partial class OcrFontProof
             RecoverButtonLabels(result, source, token);
             OrderDialogFooter(result, source.Size);
             RecoverWindowCaption(result, source, token);
+            RecoverMoneyRuns(result, source, token);
             RecoverNativeAlternates(result,source,token);
             RecoverPrintedSymbols(result,source,token);
             RecoverVerticalBars(result,source,token);
             RecoverAlignedClocks(result,source,token);
+            RecoverFieldLabels(result, source, token);
             OrderAttachmentHeader(result);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
@@ -190,9 +192,9 @@ internal static partial class OcrFontProof
             if (TryReadLightGrid(result, source, token)) return;
             if (TryReadBandedGrid(result, source, token)) return;
             if (TryReadFlatText(result, source, token)) return;
-            SeparateFileBadges(result, source, token);
             RecoverFileColumns(result, source, token);
             RecoverDesktopRuns(result, source, token);
+            SeparateFileBadges(result, source, token);
             var strips = new List<Strip>();
             foreach (var line in result.Lines)
             {

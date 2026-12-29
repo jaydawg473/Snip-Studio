@@ -184,12 +184,20 @@ internal static partial class Program
             using var face = terminal ? new Font("Cascadia Mono", 14, GraphicsUnit.Pixel) :
                 new Font("Consolas", 18.75f, GraphicsUnit.Pixel);
             Color paper = Color.FromArgb(25, 29, 36);
+            Color activePaper = Color.FromArgb(38, 46, 61);
+            int activeRow = terminal ? -1 : 3;
             using (var g = Graphics.FromImage(image))
             {
                 g.Clear(paper);
                 g.FillRectangle(Brushes.DimGray, 0, 0, image.Width, 34);
                 g.TextRenderingHint = terminal ? TextRenderingHint.ClearTypeGridFit : TextRenderingHint.AntiAlias;
                 g.DrawString(heading, title, Brushes.WhiteSmoke, 12, 6, format);
+                if (!terminal)
+                {
+                    using var active = new SolidBrush(activePaper);
+                    g.FillRectangle(active, 12, (int)(top + activeRow * step), image.Width - 12, (int)step);
+                    g.FillRectangle(Brushes.SlateGray, 6, top, 2, image.Height - top - 4);
+                }
                 for (int i = 0; i < rows.Length; i++)
                     g.DrawString(rows[i], face, Brushes.WhiteSmoke, left, top + i * step, format);
             }
@@ -198,9 +206,9 @@ internal static partial class Program
             {
                 int y0 = (int)(top + i * step), x0 = image.Width, right = 0, first = image.Height, last = 0;
                 for (int y = y0; y < y0 + (int)step; y++)
-                for (int x = 0; x < image.Width; x++)
+                for (int x = 12; x < image.Width; x++)
                 {
-                    if (image.GetPixel(x, y).G == paper.G) continue;
+                    if (image.GetPixel(x, y).G == (i == activeRow ? activePaper.G : paper.G)) continue;
                     x0 = Math.Min(x0, x);
                     right = Math.Max(right, x + 1);
                     first = Math.Min(first, y);

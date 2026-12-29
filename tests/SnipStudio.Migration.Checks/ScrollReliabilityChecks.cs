@@ -125,6 +125,54 @@ internal static partial class Program
                 Check(result.StoppedEarly && result.Detail.Contains("bottom is not confirmed", StringComparison.OrdinalIgnoreCase),
                     "A single unchanged viewport must not claim the document is complete");
         }
+
+        // Without an expanded viewport a failed read ordinarily returns a
+        // partial capture. Cancellation during either callback must win.
+        foreach (string stage in new[] { "initial", "second", "margin" })
+        {
+            using var stop = new CancellationTokenSource();
+            int reads = 0, wheelRequests = 0, marginChecks = 0;
+            long clock = 0;
+            var driver = new ScrollingCaptureDriver
+            {
+                ReadFrame = () =>
+                {
+                    reads++;
+                    if (stage == "initial" || (stage == "second" && reads == 2))
+                    {
+                        stop.Cancel();
+                        throw new InvalidOperationException("Test canceled screen read");
+                    }
+                    return ledger.Clone(box, ledger.PixelFormat);
+                },
+                ReadVisiblePane = () => ledger.Clone(new Rectangle(0, 0, box.Width, 720), ledger.PixelFormat),
+                ScrollWheel = _ => { wheelRequests++; return true; },
+                CheckInterruption = () => null!,
+                DelayAsync = (ms, _) => { clock += ms; return Task.CompletedTask; },
+                ElapsedMilliseconds = () => clock
+            };
+            var service = new ScrollingCaptureService
+            {
+                FindVisibleBottom = (_, _) =>
+                {
+                    marginChecks++;
+                    stop.Cancel();
+                    throw new TimeoutException("Test canceled margin check");
+                }
+            };
+            try
+            {
+                using var unexpected = await service.CaptureSessionAsync(box, driver, null!, stop.Token);
+                throw new InvalidOperationException($"A canceled {stage} read returned {unexpected.FrameCount} view(s)");
+            }
+            catch (OperationCanceledException error)
+            {
+                Check(stop.IsCancellationRequested && error.CancellationToken == stop.Token &&
+                    (stage == "margin" ? marginChecks == 1 && wheelRequests >= 4 :
+                        marginChecks == 0 && reads == (stage == "initial" ? 1 : 2) && wheelRequests == reads - 1),
+                    $"The original token cancels the selection-only {stage} path without publishing a partial capture");
+            }
+        }
         completedGroups.Add("Scrolling across short timestamps, overshoot, partial reads and canceled margin detection");
     }
 

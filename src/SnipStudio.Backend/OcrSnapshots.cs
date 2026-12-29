@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using NativeLine = global::SnipStudio.TextLineRegion;
 using NativeOcrResult = global::SnipStudio.TextRecognitionResult;
@@ -210,7 +212,7 @@ public sealed class OcrSnapshot
         int size = -1;
         for (int i = 0; i < lines.Count; i++)
         {
-            if (!global::SnipStudio.OcrFontProof.StorageSize.IsMatch(lines[i].Text)) continue;
+            if (!global::SnipStudio.OcrFontProof.StorageSize.IsMatch(lines[i].Text ?? "")) continue;
             if (size != -1) return false; // Multiple sizes may belong to a file list.
             size = i;
         }
@@ -222,10 +224,7 @@ public sealed class OcrSnapshot
             if (i == size || !SameTextRow(lines[i].Bounds, bounds)) continue;
             if (file >= 0 || i >= size - 1 || lines[i].Bounds.Right >= bounds.Left ||
                 Math.Abs(MidpointY(lines[i].Bounds) - MidpointY(bounds)) > bounds.Height * .4) return false;
-            string name = lines[i].Text.TrimEnd();
-            int dot = name.LastIndexOf('.');
-            if (dot < 1 || name.Length - dot is < 2 or > 11 ||
-                !name[(dot + 1)..].All(char.IsAsciiLetterOrDigit)) return false;
+            if (!HasFileExtension(lines[i].Text)) return false;
             file = i;
         }
         if (file < 0) return false;
@@ -236,6 +235,14 @@ public sealed class OcrSnapshot
         Array.Copy(paired, file + 1, paired, file + 2, size - file - 1);
         paired[file + 1] = lines[size];
         return true;
+    }
+
+    private static bool HasFileExtension(string? text)
+    {
+        string name = text?.TrimEnd() ?? "";
+        int dot = name.LastIndexOf('.');
+        return dot >= 1 && name.Length - dot is >= 2 and <= 11 &&
+            name[(dot + 1)..].All(char.IsAsciiLetterOrDigit);
     }
 
     // Forms can have a title and status, an instruction, aligned fields, then
@@ -262,8 +269,10 @@ public sealed class OcrSnapshot
             previousBottom = row.Max(r => r.Bottom);
             start = end;
         }
-        if (rows.Count < 5 || rows[^1].Length < 2) return false;
-        if (HasProgressActions(lines, order, rows, height)) return true;
+        if (rows.Count < 5) return false;
+        if (rows[^1].Length == 1)
+            return HasLabeledFields(rows, height) || HasMessageMetadata(lines, order, rows, height);
+        if (HasInlineControl(lines, order, rows, height)) return true;
         if (order.Length < 10 || rows[0].Length != 2 || rows[1].Length != 1 || rows[^2].Length < 2)
             return false;
 
@@ -289,13 +298,13 @@ public sealed class OcrSnapshot
         return true;
     }
 
-    // A progress value and the last button often occupy the same right-hand
-    // lane. Require one progress row, a single column of details and a detached
-    // pair of compact actions before overriding the provider's column order.
-    private static bool HasProgressActions(List<NativeLine> lines, int[] order, List<RectangleF[]> rows, float height)
+    // A progress value or a path picker can share a column with the final
+    // action. Require one such row, a single body lane and a detached footer.
+    private static bool HasInlineControl(List<NativeLine> lines, int[] order, List<RectangleF[]> rows, float height)
     {
-        int progress = rows[0].Length == 1 ? 1 : 0; // optional title
-        var header = rows[progress];
+        int field = rows.FindIndex(row => row.Length > 1);
+        if (field < 0 || field > rows.Count - 4) return false;
+        var header = rows[field];
         var footer = rows[^1];
         if (header.Length != 2 || header[1].Width > 8 * height ||
             header[1].Left - header[0].Right < 6 * height ||
@@ -305,15 +314,79 @@ public sealed class OcrSnapshot
             footer.Min(r => r.Top) - rows[^2].Max(r => r.Bottom) < height)
             return false;
 
-        string value = lines[order[progress + 1]].Text?.Trim() ?? "";
-        if (!value.EndsWith('%') || !decimal.TryParse(value[..^1].TrimEnd().Replace(',', '.'),
-                System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture,
-                out decimal percent) || percent > 100)
-            return false;
-        for (int i = progress + 1; i < rows.Count - 1; i++)
+        // All rows above this one contain exactly one line.
+        string value = lines[order[field + 1]].Text?.Trim() ?? "";
+        bool progress = value.EndsWith('%') && decimal.TryParse(value[..^1].TrimEnd().Replace(',', '.'),
+            NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal percent) && percent <= 100;
+        bool picker = (value.EndsWith('…') || value.EndsWith("...", StringComparison.Ordinal)) &&
+            value.Any(char.IsLetter) && Path.IsPathFullyQualified(lines[order[field]].Text ?? "");
+        if (!progress && !picker) return false;
+        for (int i = field + 1; i < rows.Count - 1; i++)
             if (rows[i].Length != 1 || Math.Abs(rows[i][0].Left - header[0].Left) > 2 * height)
                 return false;
         return true;
+    }
+
+    // A block of aligned label/value pairs needs a distinct heading or action
+    // strip above and a return to single-column text below. A regular pair of
+    // prose columns or a table with just a missing value is insufficient.
+    private static bool HasLabeledFields(List<RectangleF[]> rows, float height)
+    {
+        var top = rows[0];
+        bool toolbar = top.Length == 3 && top.All(r => r.Width < 10 * height);
+        bool title = top.Length == 1 && top[0].Height >= 1.25f * height;
+        if (!title && !toolbar) return false;
+        int first = rows.FindIndex(1, row => row.Length == 2);
+        int last = rows.FindLastIndex(row => row.Length == 2);
+        if (first < 1 || last > rows.Count - 3 || last - first < 2) return false;
+        var columns = rows[first];
+        if (title && (columns[0].Left - top[0].Left < .5f * height ||
+            Math.Abs(rows[^1][0].Left - top[0].Left) > height)) return false;
+        if (toolbar && (first != 1 || Math.Abs(top[1].Left - columns[1].Left) < height ||
+            top[2].Left - columns[1].Right < 4 * height)) return false;
+
+        int pairs = 0;
+        for (int i = 1; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.Length == 1)
+            {
+                if (Math.Abs(row[0].Left - columns[0].Left) > 2 * height &&
+                    !(toolbar && i < last && Math.Abs(row[0].Left - columns[1].Left) <= height)) return false;
+                continue;
+            }
+            if (row.Length != 2 || Math.Abs(row[0].Left - columns[0].Left) > height ||
+                Math.Abs(row[1].Left - columns[1].Left) > height) return false;
+            pairs++;
+        }
+        return pairs >= 3 || toolbar && pairs == 2;
+    }
+
+    // A sender and time followed by a wider message can repeat around an
+    // attachment. Move the separate clock and file size with their own rows.
+    private static bool HasMessageMetadata(List<NativeLine> lines, int[] order, List<RectangleF[]> rows, float height)
+    {
+        int clocks = 0, attachments = 0, start = 0;
+        for (int i = 0; i < rows.Count - 1; i++)
+        {
+            var row = rows[i];
+            start += row.Length;
+            if (row.Length == 1) continue;
+            if (row.Length != 2) return false;
+            string value = lines[order[start - 1]].Text ?? "";
+            if (global::SnipStudio.OcrFontProof.StorageSize.IsMatch(value) &&
+                HasFileExtension(lines[order[start - 2]].Text))
+            {
+                attachments++;
+                continue;
+            }
+            if (rows[i + 1].Length != 1 || Math.Abs(rows[i + 1][0].Left - row[0].Left) > height ||
+                rows[i + 1][0].Right < row[1].Right ||
+                !DateTime.TryParseExact(value, "h:mm tt", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                return false;
+            clocks++;
+        }
+        return clocks >= 2 && attachments == 1;
     }
 
     // A dialog or conversation can have a narrow set of controls returned

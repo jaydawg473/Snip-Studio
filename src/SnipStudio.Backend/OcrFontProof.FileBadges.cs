@@ -32,11 +32,12 @@ internal static partial class OcrFontProof
             if (mark.Width is < 9 or > 36 || mark.Height is < 10 or > 40) continue;
             bool joined = row.Words.Count > 1;
             if (joined && (!Filename(row.Text) || !row.Text.StartsWith(prefix.Text + " ", StringComparison.Ordinal))) continue;
+            float tolerance = Math.Max(5, mark.Height * .32f);
             var label = joined ? row : files.FirstOrDefault(f => f.Bounds.Left - mark.Right is >= 2 and <= 32 &&
-                Math.Abs(Mid(f.Bounds) - Mid(mark)) < 5);
+                Math.Abs(Mid(f.Bounds) - Mid(mark)) <= tolerance);
             if (label == null) continue;
             var start = label.Words[joined ? 1 : 0].Bounds;
-            if (start.Left - mark.Right is < 2 or > 32 || Math.Abs(Mid(start) - Mid(mark)) > 5 ||
+            if (start.Left - mark.Right is < 2 or > 32 || Math.Abs(Mid(start) - Mid(mark)) > tolerance ||
                 start.Height * .8 > mark.Height || mark.Height > start.Height * 2.3) continue;
             Rectangle probe = Rectangle.Intersect(frame, Rectangle.FromLTRB((int)Math.Floor(mark.Left) - 2,
                 (int)Math.Floor(mark.Top) - 2, Math.Min((int)start.Left, (int)Math.Ceiling(mark.Right) + 2),
@@ -46,10 +47,12 @@ internal static partial class OcrFontProof
                 result.Lines.Any(l => l != row && l.Bounds.IntersectsWith(icon.Area))) continue;
             var area = icon.Area;
             byte[] pixels = TextRecognition.ReadPixels(image, area);
-            if (!RepeatedAppTile(image, area, pixels, files, start, frame) &&
-                !(HasDocumentBadge(area, pixels) && result.Lines.Any(other =>
-                    other.Bounds.Left > label.Bounds.Right && Math.Abs(Mid(other.Bounds) - Mid(start)) < 5 &&
-                    StorageSize.IsMatch(other.Text)))) continue;
+            bool sheet = HasDocumentBadge(area, pixels);
+            bool besideSize = sheet && result.Lines.Any(other =>
+                other.Bounds.Left > label.Bounds.Right && Math.Abs(Mid(other.Bounds) - Mid(start)) < 5 &&
+                StorageSize.IsMatch(other.Text));
+            if (!besideSize && (!(sheet || IsAppTile(area, pixels)) ||
+                !RepeatedBadgeCore(image, area, files, start, frame, sheet))) continue;
 
             if (!result.ProtectedGraphics.Contains(area)) result.ProtectedGraphics.Add(area);
             if (joined)
@@ -65,15 +68,19 @@ internal static partial class OcrFontProof
         if (changed) result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
     }
 
-    private static bool RepeatedAppTile(Bitmap image, Rectangle area, byte[] pixels, TextLineRegion[] files,
-        RectangleF start, Rectangle frame)
+    private static bool IsAppTile(Rectangle area, byte[] pixels)
     {
         if (area.Width < 11 || Math.Abs(area.Width - area.Height) > 2) return false;
         int solid = 0;
         for (int i = 0; i < pixels.Length; i += 4)
             if (Math.Max(pixels[i], Math.Max(pixels[i+1], pixels[i+2])) -
                 Math.Min(pixels[i], Math.Min(pixels[i+1], pixels[i+2])) >= 55) solid++;
-        if (solid * 2 < area.Width * area.Height) return false;
+        return solid * 2 >= area.Width * area.Height;
+    }
+
+    private static bool RepeatedBadgeCore(Bitmap image, Rectangle area, TextLineRegion[] files,
+        RectangleF start, Rectangle frame, bool sheet)
+    {
         // Ignore only the outer antialiased border blended into the selected row.
         Rectangle core = Rectangle.Inflate(area, -2, -2);
         var sample = TextRecognition.ReadPixels(image, core);
@@ -83,6 +90,13 @@ internal static partial class OcrFontProof
             var word = file.Words.Take(2).FirstOrDefault(w => Math.Abs(w.Bounds.Left - start.Left) <= 3);
             if (word == null || Math.Abs(word.Bounds.Top - start.Top) < area.Height) continue;
             if (++examined > 12) break;
+            // Fractional scaling can change the thickness of a page border.
+            // Accept a second independently verified page at this indentation.
+            var other = Rectangle.Round(file.ExcludedGraphicBounds);
+            if (sheet && !other.IsEmpty && !area.IntersectsWith(other) && frame.Contains(other) &&
+                Math.Abs(other.Left - area.Left) <= 1 && Math.Abs(other.Width - area.Width) <= 1 &&
+                Math.Abs(other.Height - area.Height) <= 1 &&
+                HasDocumentBadge(other, TextRecognition.ReadPixels(image, other))) return true;
             var copy = core;
             copy.Y += (int)Math.Round(word.Bounds.Top + word.Bounds.Height/2 - start.Top - start.Height/2);
             for (int offset = -2; offset <= 2; offset++)
@@ -110,7 +124,14 @@ internal static partial class OcrFontProof
         int heightOfBand = 0, color = 0;
         for (int y = 1; y < height - 1; y++)
         {
-            if (At(width - 1, y) != border || At(width - 3, y) != page) return false;
+            if (At(width - 1, y) != border) return false;
+            if (At(width - 3, y) != page)
+            {
+                // At fractional DPI one horizontal rule can occupy two rows.
+                if (y != 1 && y != height - 2 || At(0, y) != At(0, 0)) return false;
+                for (int x = 2; x < width; x++) if (At(x, y) != border) return false;
+                continue;
+            }
             if (At(0, y) == At(0, 0)) continue;
             if (heightOfBand == 0) color = At(0, y);
             if (y < height / 3 || At(0, y) != color || color == page || color == border) return false;

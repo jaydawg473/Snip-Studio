@@ -187,6 +187,8 @@ internal static partial class Program
         CheckOcrVerticalReadingOrder();
         CheckOcrProgressReadingOrder();
         CheckNativeAlternates();
+        CheckOcrFieldLabels();
+        CheckMoneyRuns();
         CheckOcrFieldLayout();
         CheckOcrChatGraphics();
         completedGroups.Add("Public OCR line and word ownership and exact strings");
@@ -244,6 +246,7 @@ internal static partial class Program
         CheckCorroboratedFilenameLetters();
         CheckClippedTableLabelRecovery();
         await CheckOcrTextResizeAsync();
+        await CheckOcrBatchStylesAsync();
         await CheckOcrNavigationAfterLineEditAsync();
         CheckCorroboratedInteriorOcrRecovery();
         CheckGraphicAdjacentOcrRecovery();

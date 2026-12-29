@@ -227,15 +227,11 @@ namespace SnipStudio
                         if (stop.WaitOne(0)) return;
                         activeAudio = audio;
                         clock.Start();
-                        recording = true;
-                        starting = false;
                     }
-                    ready.TrySetResult(true);
-                    Notify(true, withAudio ? audio.Status : "Recording screen without audio", null);
                     long nextVideo = 0, lastStatus = 0, audioFrames = 0;
                     long frameDuration = TimeSpan.TicksPerSecond / fps;
                     bool firstFrame = true;
-                    while (firstFrame || !stop.WaitOne(0))
+                    while (!stop.WaitOne(0))
                     {
                         long now = ElapsedTicks(audio);
                         if (now >= nextVideo)
@@ -248,10 +244,25 @@ namespace SnipStudio
                                 // desktop compositor. Timestamp the actual frame.
                                 now = ElapsedTicks(audio);
                             }
-                            if (!firstFrame && stop.WaitOne(0)) break;
+                            if (stop.WaitOne(0)) break;
                             captureFrame(frame, region, options.IncludeCursor);
+                            if (firstFrame && stop.WaitOne(0)) return;
                             encoder.WriteVideo(frame, now, frameDuration);
-                            firstFrame = false;
+                            if (firstFrame)
+                            {
+                                // Stop during startup cancels the temporary file.
+                                // Once StartAsync succeeds, even an immediate Stop
+                                // has a frame already accepted by the encoder.
+                                lock (gate)
+                                {
+                                    if (stop.WaitOne(0)) return;
+                                    firstFrame = false;
+                                    recording = true;
+                                    starting = false;
+                                    ready.TrySetResult(true);
+                                }
+                                Notify(true, withAudio ? audio.Status : "Recording screen without audio", null);
+                            }
                             // No unbounded queue: slow capture/encoding drops a frame and keeps real timestamps.
                             nextVideo = Math.Max(nextVideo + frameDuration, ElapsedTicks(audio));
                         }
@@ -273,6 +284,7 @@ namespace SnipStudio
                         long wait = nextVideo - ElapsedTicks(audio);
                         if (wait > 0) stop.WaitOne((int)Math.Min(20, Math.Max(1, wait / TimeSpan.TicksPerMillisecond)));
                     }
+                    if (firstFrame) return;
                     long endTicks;
                     lock (gate)
                     {
@@ -344,6 +356,7 @@ namespace SnipStudio
                     if (!ready.Task.IsCompleted)
                     {
                         DestinationPath = null;
+                        stoppedAt = 0;
                         ready.TrySetCanceled();
                     }
                     if (failure == null) finished.TrySetResult(true);

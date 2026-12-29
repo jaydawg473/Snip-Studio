@@ -25,24 +25,40 @@ internal static partial class Program
             Verify(joined, spaced, "", alterPixel: true).Text == spaced &&
             Verify(joined, spaced, "", protect: true).Text == spaced,
             "The full source raster must support removing spaces and remain clear of protected pixels");
+        var duplicate = Verify("Speed", "Spex", "", repeated: true);
+        Check(duplicate.Lines.Count == 2 && duplicate.Lines.All(l => l.Text == "Speed" && l.Words.Single().Text == l.Text) &&
+            duplicate.Text == "Speed" + Environment.NewLine + "Speed",
+            "A repeated bold label preserves both rows and recovers a fused final pair");
+        Check(Verify("Spex", "Spex", "", repeated: true).Lines.All(l => l.Text == "Spex"),
+            "Repeated correctly spelled short labels win over a longer reading");
+        const string raw = "Change display options Manage display\r\ndisplav";
+        Check(Verify("Manage display", "Manage displav", raw, hyperlink: true).Text == "Manage display" &&
+            Verify("Manage displav", "Manage displav", raw, hyperlink: true).Text == "Manage displav",
+            "Fractional-size underlined text accepts a differing panel reading only on an exact pixel match");
 
         static TextRecognitionResult Verify(string source, string native, string recovery,
-            bool alterPixel = false, bool protect = false)
+            bool alterPixel = false, bool protect = false, bool repeated = false, bool hyperlink = false)
         {
-            using var page = new Bitmap(340, 56);
+            using var page = new Bitmap(340, repeated ? 100 : 56);
+            Color paper = hyperlink ? Color.FromArgb(25, 28, 34) : Color.White;
+            using var brush = new SolidBrush(hyperlink ? Color.FromArgb(122, 197, 255) : Color.Black);
             using (var draw = Graphics.FromImage(page))
-            using (var face = new Font("Arial", 15, GraphicsUnit.Pixel))
+            using (var face = hyperlink ? new Font("Segoe UI", 17.5f, FontStyle.Underline, GraphicsUnit.Pixel) :
+                repeated ? new Font("Segoe UI", 14, FontStyle.Bold, GraphicsUnit.Pixel) :
+                new Font("Arial", 15, GraphicsUnit.Pixel))
             using (var format = StringFormat.GenericTypographic)
             {
-                draw.Clear(Color.White);
-                draw.TextRenderingHint = TextRenderingHint.SingleBitPerPixelGridFit;
-                draw.DrawString(source, face, Brushes.Black, 12, 14, format);
+                draw.Clear(paper);
+                draw.TextRenderingHint = repeated || hyperlink ? TextRenderingHint.ClearTypeGridFit :
+                    TextRenderingHint.SingleBitPerPixelGridFit;
+                draw.DrawString(source, face, brush, 12, 14, format);
+                if (repeated) draw.DrawString(source, face, brush, 12, 62, format);
             }
             Rectangle ink = Rectangle.Empty;
-            for (int y = 0; y < page.Height; y++)
+            for (int y = 0; y < 56; y++)
             for (int x = 0; x < page.Width; x++)
             {
-                if (page.GetPixel(x, y).G == 255) continue;
+                if (page.GetPixel(x, y).G == paper.G) continue;
                 var pixel = new Rectangle(x, y, 1, 1);
                 ink = ink.IsEmpty ? pixel : Rectangle.Union(ink, pixel);
             }
@@ -59,6 +75,14 @@ internal static partial class Program
             }
             var read = new TextRecognitionResult { Available = true, RawText = native, RecoveryRawText = recovery, Text = native };
             read.Lines.Add(row);
+            if (repeated)
+            {
+                ink.Offset(0, 48);
+                var copy = new TextLineRegion { Text = native, Bounds = ink };
+                copy.Words.Add(new TextWordRegion { Text = native, Bounds = ink });
+                read.Lines.Add(copy);
+                read.Text = read.RawText = native + Environment.NewLine + native;
+            }
             if (protect) read.ProtectedGraphics.Add(row.Words[1].Bounds);
             OcrFontProof.FinishWindow(read, page, CancellationToken.None);
             return read;

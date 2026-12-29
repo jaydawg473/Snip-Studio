@@ -171,9 +171,15 @@ internal static partial class OcrFontProof
         // A cropped output pane can have no separate heading. Only extend
         // this path to uniformly painted grayscale editor rows.
         bool plain=runs[0].Paper==runs[1].Paper;
-        if (plain && runs.Any(s=>s.Paper!=runs[0].Paper ||
-            s.Ink.Distinct().Take(18).Count() is <9 or >17)) return false;
-        var body=runs.Skip(plain ? 0 : 1).TakeWhile(s=>s.Paper==runs[1].Paper).ToArray();
+        if (plain && runs.Any(s=>s.Ink.Distinct().Take(18).Count() is <9 or >17)) return false;
+        // The active editor line can have a different background. Include
+        // one such interior row only when the body paper resumes below it.
+        // Its glyphs must reproduce exactly against its own background on
+        // the same column grid as the rows above and below.
+        int offset=plain ? 0 : 1;
+        int last=runs.FindLastIndex(s=>s.Paper==runs[1].Paper);
+        var body=runs.GetRange(offset,last-offset+1).ToArray();
+        if (body.Count(s=>s.Paper!=runs[1].Paper)>1 || plain && last!=runs.Count-1) return false;
         if (body.Length<3 || body.Length<runs.Count-2 || body.Max(s=>s.W)<100) return false;
         int top=body[0].Area.Top,bottom=body[^1].Area.Bottom;
         var panels=result.Lines.Where(l=>l.Bounds.Bottom<=top || l.Bounds.Top>=bottom).ToArray();

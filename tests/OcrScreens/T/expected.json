@@ -1,0 +1,676 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "742EA518413A8C25E9E30EF62E1AA1851D2BB07E112A41C8BCAB32BAAD520855",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "Status",
+      "FieldOps.Client.dll",
+      "1/12/2027 8:51 AM",
+      "Application extension",
+      "750 KB",
+      "Synced",
+      "FieldOps.Core.dll",
+      "1/12/2027 8:51 AM",
+      "Application extension",
+      "730 KB",
+      "Synced",
+      "FieldOps.Core.dll.config",
+      "1/10/2027 2:18 PM",
+      "CONFIG File",
+      "1 KB",
+      "Synced",
+      "FieldOps.exe",
+      "1/12/2027 8:52 AM",
+      "Application",
+      "1,284 KB",
+      "Pending",
+      "MapRenderer.v2.7.dll",
+      "1/11/2027 2:43 PM",
+      "Application extension",
+      "990 KB",
+      "Synced",
+      "Maps_2026-11 (1).zip",
+      "1/08/2027 4:41 PM",
+      "Compressed folder",
+      "21,468 KB",
+      "NOTICE.txt",
+      "1/06/2027 9:05 AM",
+      "Text Document",
+      "80 KB",
+      "Synced",
+      "ReadMe.en-US.md",
+      "1/05/2027 6:05 AM",
+      "MD File",
+      "8 KB",
+      "Synced",
+      "restore_logs.cmd",
+      "1/12/2027 7:55 AM",
+      "Windows command",
+      "3 KB",
+      "Local",
+      "Setup_08B_x64.msi",
+      "1/12/2027 8:57 AM",
+      "Installer package",
+      "82,011 KB",
+      "Synced"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size",
+        "Status"
+      ],
+      [
+        "FieldOps.Client.dll",
+        "1/12/2027 8:51 AM",
+        "Application extension",
+        "750 KB",
+        "Synced"
+      ],
+      [
+        "FieldOps.Core.dll",
+        "1/12/2027 8:51 AM",
+        "Application extension",
+        "730 KB",
+        "Synced"
+      ],
+      [
+        "FieldOps.Core.dll.config",
+        "1/10/2027 2:18 PM",
+        "CONFIG File",
+        "1 KB",
+        "Synced"
+      ],
+      [
+        "FieldOps.exe",
+        "1/12/2027 8:52 AM",
+        "Application",
+        "1,284 KB",
+        "Pending"
+      ],
+      [
+        "MapRenderer.v2.7.dll",
+        "1/11/2027 2:43 PM",
+        "Application extension",
+        "990 KB",
+        "Synced"
+      ],
+      [
+        "Maps_2026-11 (1).zip",
+        "1/08/2027 4:41 PM",
+        "Compressed folder",
+        "21,468 KB",
+        ""
+      ],
+      [
+        "NOTICE.txt",
+        "1/06/2027 9:05 AM",
+        "Text Document",
+        "80 KB",
+        "Synced"
+      ],
+      [
+        "ReadMe.en-US.md",
+        "1/05/2027 6:05 AM",
+        "MD File",
+        "8 KB",
+        "Synced"
+      ],
+      [
+        "restore_logs.cmd",
+        "1/12/2027 7:55 AM",
+        "Windows command",
+        "3 KB",
+        "Local"
+      ],
+      [
+        "Setup_08B_x64.msi",
+        "1/12/2027 8:57 AM",
+        "Installer package",
+        "82,011 KB",
+        "Synced"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "D2A8CF410B8C894ADEA2F3061F76F7F24CE404818E526094296EF4689E922FB5",
+    "ExpectedLines": [
+      "Job",
+      "Part No.",
+      "Description",
+      "Order",
+      "Picked",
+      "Location",
+      "002437",
+      "PT-882-B",
+      "Cap screw, 1/4-20",
+      "150",
+      "128",
+      "C-004",
+      "002437",
+      "PT-917",
+      "Washer, stainless",
+      "150",
+      "150",
+      "C-012",
+      "002438",
+      "Q-84.02",
+      "Jam nut 3/8 in.",
+      "64",
+      "64",
+      "C-015",
+      "002440",
+      "CP-0012",
+      "Belt, 42\" L",
+      "4",
+      "0",
+      "002440",
+      "AX-410",
+      "Bushing kit",
+      "1",
+      "002441",
+      "RV-67B",
+      "Return line, 90 deg.",
+      "2",
+      "1",
+      "D-068",
+      "002442",
+      "SP-1020",
+      "Ring, 1.25 x 0.10",
+      "12",
+      "12",
+      "D-012",
+      "002442",
+      "SP-1020",
+      "Ring, 1.25 x 0.10",
+      "12",
+      "12",
+      "D-012",
+      "002444",
+      "FM-0007",
+      "Shim pack, 0.125\"",
+      "5",
+      "4",
+      "D-900"
+    ],
+    "Table": [
+      [
+        "Job",
+        "Part No.",
+        "Description",
+        "Order",
+        "Picked",
+        "Location"
+      ],
+      [
+        "002437",
+        "PT-882-B",
+        "Cap screw, 1/4-20",
+        "150",
+        "128",
+        "C-004"
+      ],
+      [
+        "002437",
+        "PT-917",
+        "Washer, stainless",
+        "150",
+        "150",
+        "C-012"
+      ],
+      [
+        "002438",
+        "Q-84.02",
+        "Jam nut 3/8 in.",
+        "64",
+        "64",
+        "C-015"
+      ],
+      [
+        "002440",
+        "CP-0012",
+        "Belt, 42\" L",
+        "4",
+        "0",
+        ""
+      ],
+      [
+        "002440",
+        "AX-410",
+        "Bushing kit",
+        "1",
+        "",
+        ""
+      ],
+      [
+        "002441",
+        "RV-67B",
+        "Return line, 90 deg.",
+        "2",
+        "1",
+        "D-068"
+      ],
+      [
+        "002442",
+        "SP-1020",
+        "Ring, 1.25 x 0.10",
+        "12",
+        "12",
+        "D-012"
+      ],
+      [
+        "002442",
+        "SP-1020",
+        "Ring, 1.25 x 0.10",
+        "12",
+        "12",
+        "D-012"
+      ],
+      [
+        "002444",
+        "FM-0007",
+        "Shim pack, 0.125\"",
+        "5",
+        "4",
+        "D-900"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "404E0913F0AB612F1D455B6E5DD3BD128F032AAB5261047B155C6F6A451A54A0",
+    "ExpectedLines": [
+      "Equipment",
+      "Task",
+      "Last run",
+      "Next due",
+      "Owner",
+      "State",
+      "LATHE-14",
+      "Replace filters",
+      "12/09/26",
+      "01/09/27",
+      "Shop 2",
+      "Overdue",
+      "PRESS-08",
+      "Test stops",
+      "01/08/27",
+      "01/15/27",
+      "Safety",
+      "Ready",
+      "HOIST-12",
+      "Check chain",
+      "01/10/27",
+      "02/10/27",
+      "Shop 8",
+      "Assigned",
+      "ROBOT-3",
+      "Grease pivot",
+      "01/07/27",
+      "04/07/27",
+      "Ready",
+      "FAN-B7",
+      "Check belt",
+      "01/07/27",
+      "02/07/27",
+      "Line 11",
+      "Ready",
+      "VAC-008",
+      "Clean tank",
+      "01/21/27",
+      "Pending",
+      "RACK-06",
+      "Inspect feet",
+      "12/01/26",
+      "03/01/27",
+      "Dock",
+      "Ready",
+      "BENDER-4",
+      "Adjust clamp",
+      "12/31/26",
+      "01/31/27",
+      "Shop 2",
+      "Assigned"
+    ],
+    "Table": [
+      [
+        "Equipment",
+        "Task",
+        "Last run",
+        "Next due",
+        "Owner",
+        "State"
+      ],
+      [
+        "LATHE-14",
+        "Replace filters",
+        "12/09/26",
+        "01/09/27",
+        "Shop 2",
+        "Overdue"
+      ],
+      [
+        "PRESS-08",
+        "Test stops",
+        "01/08/27",
+        "01/15/27",
+        "Safety",
+        "Ready"
+      ],
+      [
+        "HOIST-12",
+        "Check chain",
+        "01/10/27",
+        "02/10/27",
+        "Shop 8",
+        "Assigned"
+      ],
+      [
+        "ROBOT-3",
+        "Grease pivot",
+        "01/07/27",
+        "04/07/27",
+        "",
+        "Ready"
+      ],
+      [
+        "FAN-B7",
+        "Check belt",
+        "01/07/27",
+        "02/07/27",
+        "Line 11",
+        "Ready"
+      ],
+      [
+        "VAC-008",
+        "Clean tank",
+        "",
+        "01/21/27",
+        "",
+        "Pending"
+      ],
+      [
+        "RACK-06",
+        "Inspect feet",
+        "12/01/26",
+        "03/01/27",
+        "Dock",
+        "Ready"
+      ],
+      [
+        "BENDER-4",
+        "Adjust clamp",
+        "12/31/26",
+        "01/31/27",
+        "Shop 2",
+        "Assigned"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "B0C5493C3A79B203EED7038EEAA1C5030D2348691C03139C3834B0EEA2E1BEE4",
+    "ExpectedLines": [
+      "Claim",
+      "Date",
+      "Expense",
+      "Paid",
+      "Balance",
+      "CL-1089",
+      "01/03/2027",
+      "Ground freight",
+      "$75.00",
+      "$0.00",
+      "CL-1090",
+      "01/03/2027",
+      "Paint supplies",
+      "$166.52",
+      "$48.70",
+      "CL-1091",
+      "01/04/2027",
+      "Shop rent",
+      "$2,500.00",
+      "$0.00",
+      "CL-1092",
+      "01/05/2027",
+      "Bank transfer",
+      "$1,275.33",
+      "CL-1093",
+      "01/08/2027",
+      "Local shipping",
+      "$9.82",
+      "$0.00",
+      "CL-1094",
+      "01/10/2027",
+      "Refund",
+      "($25.00)",
+      "$0.00",
+      "CL-1095",
+      "01/10/2027",
+      "Truck fuel",
+      "$103.08",
+      "$33.18",
+      "CL-1096",
+      "01/11/2027",
+      "Freight credit",
+      "($50.80)"
+    ],
+    "Table": [
+      [
+        "Claim",
+        "Date",
+        "Expense",
+        "Paid",
+        "Balance"
+      ],
+      [
+        "CL-1089",
+        "01/03/2027",
+        "Ground freight",
+        "$75.00",
+        "$0.00"
+      ],
+      [
+        "CL-1090",
+        "01/03/2027",
+        "Paint supplies",
+        "$166.52",
+        "$48.70"
+      ],
+      [
+        "CL-1091",
+        "01/04/2027",
+        "Shop rent",
+        "$2,500.00",
+        "$0.00"
+      ],
+      [
+        "CL-1092",
+        "01/05/2027",
+        "Bank transfer",
+        "",
+        "$1,275.33"
+      ],
+      [
+        "CL-1093",
+        "01/08/2027",
+        "Local shipping",
+        "$9.82",
+        "$0.00"
+      ],
+      [
+        "CL-1094",
+        "01/10/2027",
+        "Refund",
+        "($25.00)",
+        "$0.00"
+      ],
+      [
+        "CL-1095",
+        "01/10/2027",
+        "Truck fuel",
+        "$103.08",
+        "$33.18"
+      ],
+      [
+        "CL-1096",
+        "01/11/2027",
+        "Freight credit",
+        "($50.80)",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "884C52C859488F9DC18D836C0730C1018FDEE02A319CB33C9B0DFBA3CE4879A2",
+    "ExpectedLines": [
+      "normalize.ts",
+      "export function joinCode(bin: string, tag: number) {",
+      "    const name = bin.trim().toUpperCase();",
+      "    if (!name || tag < 1) {",
+      "        throw new Error(\"Missing code\");",
+      "    }",
+      "    const id = String(tag).padStart(5, \"0\");",
+      "    return [name, id].join(\"-\");",
+      "}",
+      "const result = joinCode(\"A-08B\", 127);",
+      "console.log(result);"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "06",
+    "SHA256": "24BB57F079EA4C2A82B0327C70900CDB510C6F3216EC701C693CC2C19F231CA6",
+    "ExpectedLines": [
+      "Job console",
+      "PS C:\\Test Bench> .\\rebuild.ps1 -Mode Quick -Ref \"BH-09\"",
+      "09:04:10.138 [INFO] Loading map: C:\\staging\\zones_v8.csv",
+      "09:04:10.225 [INFO] Cache: 95 / 114 (83.3%)",
+      "09:04:11.542 [INFO] Start unit \"A-000714\"",
+      "09:04:13.003 [INFO] Reading: 4.870 V; target: 4.950 V",
+      "09:04:14.539 [WARN] Record #924: value out of range (+0.23 V)",
+      "09:04:15.001 [INFO] Repeating sample (2 of 3)",
+      "09:04:16.875 [INFO] Tolerance check OK",
+      "Completed in 6.737 s. Warnings: 1, errors: 0.",
+      "PS C:\\Test Bench>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "3F0147C92F59512250A775C2C3D57ECDFE04CEEC4B3302F4FA08CCAFA35D3CBE",
+    "ExpectedLines": [
+      "Receiving / job 8217",
+      "Warehouse",
+      "2:17 PM",
+      "We have 12 of 18 kits at Gate 3. Did the second box ship?",
+      "Open the shipping log",
+      "Planner",
+      "2:20 PM",
+      "Yes. Use tracking #8014-611, not 8014-661.",
+      "Packing slip B-714 (signed).pdf",
+      "86 KB",
+      "Warehouse",
+      "2:22 PM",
+      "Thanks! The driver just checked in at 2:21."
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "D0C35C59A9502083DBFCFD302F5A1C268C496080FC77D3731B136C2E45FD70A3",
+    "ExpectedLines": [
+      "New drawing package",
+      "All fields except Notes are required.",
+      "Package name",
+      "Revision",
+      "B-1274-C (final)",
+      "08",
+      "Save to",
+      "D:\\Projects\\2027\\Pump Station #6\\Quotes",
+      "Notes",
+      "Change gasket to type 86-B.",
+      "Create",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "25B3AC80437FC3BA4EA977889081CD2C1E2277D2AB92581781B89DDDF95F2F76",
+    "ExpectedLines": [
+      "Work instruction WI-0812",
+      "Fixture alignment checklist",
+      "1. Lock the gauge block in the center of the plate.",
+      "2. Locate the datum marked \"P-17\" on the drawing.",
+      "3. Enter the offset in the X field, including the minus sign.",
+      "4. Compare both readings to the 0.035 mm limit.",
+      "5. Repeat the check on the right side at position 08B.",
+      "6. File the completed report in the job folder.",
+      "Rev. 02, effective 01/15/2027",
+      "Page 3 of 8"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "0A2F66321AB1BABA4793FF8FF0F9BE78B10CC7FE2D4277B79513765F36F58051",
+    "ExpectedLines": [
+      "Quick access",
+      "Build tools",
+      "QA archive",
+      "Shipping labels",
+      "Budget tracker.xlsx",
+      "Controller_3.12.4-x64.exe",
+      "Routing Detail (Rev 8).pdf",
+      "Sizes-1_4in.csv",
+      "Wire Layout 00018.dwg",
+      "Draft [B-8] - Bay 7.txt",
+      "ServiceDesk.UI.dll"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "1CB34A019F877DB7D11CB99C068435A35B849C7D2DD6A9AA8DD950A82EE53AE2",
+    "ExpectedLines": [
+      "Backup to removable drive",
+      "Writing volume 2 of 3",
+      "66.7%",
+      "Source: E:\\JobFiles\\2026\\Packaging",
+      "Target: F:\\Daily\\pk_0016.zip",
+      "Written: 7.23 GB of 10.84 GB",
+      "Transfer rate: 412.5 MB/s",
+      "Time remaining: about 9 seconds",
+      "More details",
+      "Pause",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "2A1E56F65C9A05756313A0CA2375931FD9BCCF94870301437B6226A533D2AC32",
+    "ExpectedLines": [
+      "Cannot open the selected document",
+      "A more recent version was saved on the server.",
+      "Filename: Unit-09B_Rev.03.step",
+      "Local copy updated at 11:08 AM",
+      "Network copy updated at 11:18 AM",
+      "Keep your changes by saving a separate copy.",
+      "Remember this choice for this session",
+      "Save a copy",
+      "Reload",
+      "Cancel"
+    ],
+    "Table": []
+  }
+]

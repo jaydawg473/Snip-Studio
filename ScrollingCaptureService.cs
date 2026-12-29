@@ -225,7 +225,24 @@ namespace SnipStudio
             // throw away rows that were already visible when we started.
             Bitmap full = TryReadFullView(driver, region);
             if (full == null)
-                return await CaptureFramesAsync(region, driver, report, cancellationToken, ReadDriverFrame(driver, region));
+            {
+                // The optional full-view read may have failed during cancel.
+                // Do not issue a second read or publish a recoverable partial
+                // if cancellation won while reading the selection or its tail.
+                cancellationToken.ThrowIfCancellationRequested();
+                ScrollingCaptureResult selection;
+                try
+                {
+                    selection = await CaptureFramesAsync(region, driver, report, cancellationToken, ReadDriverFrame(driver, region));
+                }
+                catch (Exception error) when (cancellationToken.IsCancellationRequested && IsFrameReadFailure(error))
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+                if (!cancellationToken.IsCancellationRequested) return selection;
+                selection.Dispose();
+                throw new OperationCanceledException(cancellationToken);
+            }
             int extraRows = full.Height - region.Height;
             var expanded = new ScrollingCaptureDriver
             {

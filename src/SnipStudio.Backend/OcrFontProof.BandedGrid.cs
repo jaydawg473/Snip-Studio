@@ -243,7 +243,7 @@ internal static partial class OcrFontProof
             var box=Rectangle.FromLTRB(left,b.Top+1,right,b.Bottom-1);
             if(!borderless) box=ornaments.Trim(box,row);
             var badge=!borderless && row>0 && bands.Count>=5 ?
-                LeadingGridBadge(pixels,width,box,result) : Rectangle.Empty;
+                LeadingGridBadge(pixels,width,box,result,col==0) : Rectangle.Empty;
             if(!badge.IsEmpty)
             {
                 if(!badges.TryGetValue(col,out var column)) badges.Add(col,column=new List<Rectangle>());
@@ -629,7 +629,8 @@ internal static partial class OcrFontProof
     // A filled symbol beside a label can be antialiased, contain a cutout
     // or change color with status. Require an isolated saturated component,
     // a separate native label and the same footprint throughout its column.
-    private static Rectangle LeadingGridBadge(byte[] pixels,int width,Rectangle box,TextRecognitionResult result)
+    private static Rectangle LeadingGridBadge(byte[] pixels,int width,Rectangle box,TextRecognitionResult result,
+        bool firstColumn)
     {
         if(box.Width<44 || box.Height<12) return Rectangle.Empty;
         int Pixel(int x,int y) => BitConverter.ToInt32(pixels,4*(y*width+x));
@@ -663,12 +664,53 @@ internal static partial class OcrFontProof
             if(end>=0 && x-end>=3) break;
         }
         if(first<0 || end<0 || end+4>limit || end-first is <8 or >28 || bottom-top<8 ||
-            Math.Abs(end-first-bottom+top)>4 || Math.Abs(top+bottom-box.Top-box.Bottom)>5 ||
-            solid*5<(end-first)*(bottom-top)*2) return Rectangle.Empty;
+            Math.Abs(top+bottom-box.Top-box.Bottom)>5) return Rectangle.Empty;
         var badge=Rectangle.FromLTRB(first,top,end,bottom);
-        if(result.Lines.Any(l=>l.Bounds.IntersectsWith(badge)) ||
-            !result.Lines.Any(l=>l.Bounds.IntersectsWith(box) && l.Bounds.Left>=end+3 &&
+        if(!result.Lines.Any(l=>l.Bounds.IntersectsWith(box) && l.Bounds.Left>=end+3 &&
                 l.Bounds.Left<=end+box.Height && l.Text.Any(char.IsLetter))) return Rectangle.Empty;
+        var native=result.Lines.Where(l=>l.Bounds.IntersectsWith(badge)).ToArray();
+        // Document badges have a narrow coloured tab, not a solid square.
+        // Use the same outlined-page proof as file-list editing. Every data
+        // row must still have the identical footprint and a verified label.
+        if(firstColumn && badge.Height>badge.Width && solid>=badge.Width*3 && native.Length==0)
+        {
+            var tile=new byte[badge.Width*badge.Height*4];
+            for(int y=0;y<badge.Height;y++)
+                Buffer.BlockCopy(pixels,((top+y)*width+first)*4,tile,y*badge.Width*4,badge.Width*4);
+            if(HasDocumentBadge(badge,tile)) return badge;
+        }
+        if(Math.Abs(badge.Width-badge.Height)>4 || solid*5<badge.Width*badge.Height*2)
+            return Rectangle.Empty;
+        if(native.Length!=0)
+        {
+            // A filled indicator can be reported as a standalone letter.
+            // At fractional DPI the first and last scan lines need not be
+            // symmetric. Require one solid colour, a filled centre and
+            // contiguous, widening then narrowing spans. A printed O, a
+            // numeral or a mark connected to a label is not a filled disc.
+            if(native.Length!=1 || native[0].Text.Length!=1 || native[0].Words.Count!=1 ||
+                !native[0].ExcludedGraphicBounds.IsEmpty || !native[0].RecognitionClipBounds.IsEmpty ||
+                !RectangleF.Inflate(badge,1,1).Contains(native[0].Bounds) ||
+                Math.Abs(badge.Width-badge.Height)>1 || solid*3<badge.Width*badge.Height*2 ||
+                solid*10>badge.Width*badge.Height*9) return Rectangle.Empty;
+            int ink=colors.MaxBy(c=>c.Value).Key;
+            bool shrinking=false;
+            int previous=0;
+            for(int y=top;y<bottom;y++)
+            {
+                int a=first,b=end;
+                while(a<b && Pixel(a,y)==paper) a++;
+                while(b>a && Pixel(b-1,y)==paper) b--;
+                int span=b-a;
+                if(span==0 || Math.Abs(a+b-first-end)>2 ||
+                    (y==top || y==bottom-1) && span*3>badge.Width*2 ||
+                    y==top+badge.Height/2 && span<badge.Width-1 ||
+                    shrinking && span>previous) return Rectangle.Empty;
+                for(int x=a;x<b;x++) if(Pixel(x,y)!=ink) return Rectangle.Empty;
+                if(span<previous) shrinking=true;
+                previous=span;
+            }
+        }
         return badge;
     }
 
@@ -759,14 +801,15 @@ internal static partial class OcrFontProof
             if(scaledGrid && hint==TextRenderingHint.AntiAliasGridFit &&
                 MatchGridTypeface(group,samples,canvas,g,format,budget,token,interleaved:true)) return true;
             if(budget.Exhausted) break;
-            if(MatchGridTypeface(group,samples,canvas,g,format,budget,token)) return true;
+            if(MatchGridTypeface(group,samples,canvas,g,format,budget,token,variableBaseline:scaledGrid)) return true;
             if(budget.Exhausted) break;
         }
         return false;
     }
 
     private static bool MatchGridTypeface(Strip[] group, Strip[] samples, Bitmap canvas, Graphics g,
-        StringFormat format, WorkBudget budget, CancellationToken token, bool interleaved=false)
+        StringFormat format, WorkBudget budget, CancellationToken token, bool interleaved=false,
+        bool variableBaseline=false)
     {
         var faces=new List<(string Name,float Size,FontStyle Style,float Offset)>();
         float baselineOffset=0;
@@ -842,9 +885,13 @@ internal static partial class OcrFontProof
             var verified=new Dictionary<Rectangle,(string Text,List<TextWordRegion> Words)>();
             // A fractional row pitch shifts the baseline across rows.
             // The first matching row establishes the font, not the phase
-            // of every later row. Verify every alternate phase separately.
-            var fontCandidates=interleaved ? family.SelectMany(f=>Enumerable.Range(0,phases)
-                .Select(p=>(f.Name,f.Size,f.Style,Offset:p/4f))).Distinct() : family.AsEnumerable();
+            // of every later row. A half-pixel pitch also occurs with an
+            // integral em size. Try the observed phase and its opposite
+            // first, retaining only cells independently verified in full.
+            var fontCandidates=phases>1 && (interleaved || variableBaseline)
+                ? family.SelectMany(f=>new[]{0f,.5f,.25f,.75f}
+                    .Select(delta=>(f.Name,f.Size,f.Style,Offset:(f.Offset+delta)%1f))).Distinct()
+                : family.AsEnumerable();
             foreach(var face in fontCandidates.OrderByDescending(f=>f.Size%1==0))
             {
                 using var font=new Font(face.Name,face.Size,face.Style,GraphicsUnit.Pixel);

@@ -1,0 +1,676 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "96C8672CDA3FD96A1BEAD657C40066857C5E7908B5386568FB56E99525EA6945",
+    "ExpectedLines": [
+      "Host name",
+      "Address",
+      "Protocol",
+      "Uptime",
+      "Loss",
+      "Last seen",
+      "mill-east-01",
+      "10.42.4.127",
+      "TCP/443",
+      "2 d 15 h",
+      "0.02%",
+      "16:10:14",
+      "cam-bay2",
+      "10.42.8.16",
+      "UDP/554",
+      "18 d 3 h",
+      "1.18%",
+      "16:10:14",
+      "print-room",
+      "10.42.1.33",
+      "TCP/631",
+      "51 min",
+      "0.00%",
+      "16:09:57",
+      "packing-7",
+      "10.42.6.10",
+      "TCP/443",
+      "08:13:06",
+      "label-press",
+      "10.42.5.12",
+      "TCP/9100",
+      "3 d 1 h",
+      "0.01%",
+      "16:10:08",
+      "router-08B",
+      "10.42.1.8",
+      "ICMP",
+      "29 d 13 h",
+      "0.00%",
+      "16:10:12",
+      "ethernet-lab",
+      "10.42.2.134",
+      "TCP/502",
+      "59 s",
+      "4.85%",
+      "16:10:02",
+      "oven-west",
+      "10.42.4.28",
+      "TCP/443",
+      "2 d 6 h",
+      "0.00%",
+      "16:10:14"
+    ],
+    "Table": [
+      [
+        "Host name",
+        "Address",
+        "Protocol",
+        "Uptime",
+        "Loss",
+        "Last seen"
+      ],
+      [
+        "mill-east-01",
+        "10.42.4.127",
+        "TCP/443",
+        "2 d 15 h",
+        "0.02%",
+        "16:10:14"
+      ],
+      [
+        "cam-bay2",
+        "10.42.8.16",
+        "UDP/554",
+        "18 d 3 h",
+        "1.18%",
+        "16:10:14"
+      ],
+      [
+        "print-room",
+        "10.42.1.33",
+        "TCP/631",
+        "51 min",
+        "0.00%",
+        "16:09:57"
+      ],
+      [
+        "packing-7",
+        "10.42.6.10",
+        "TCP/443",
+        "",
+        "",
+        "08:13:06"
+      ],
+      [
+        "label-press",
+        "10.42.5.12",
+        "TCP/9100",
+        "3 d 1 h",
+        "0.01%",
+        "16:10:08"
+      ],
+      [
+        "router-08B",
+        "10.42.1.8",
+        "ICMP",
+        "29 d 13 h",
+        "0.00%",
+        "16:10:12"
+      ],
+      [
+        "ethernet-lab",
+        "10.42.2.134",
+        "TCP/502",
+        "59 s",
+        "4.85%",
+        "16:10:02"
+      ],
+      [
+        "oven-west",
+        "10.42.4.28",
+        "TCP/443",
+        "2 d 6 h",
+        "0.00%",
+        "16:10:14"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "BE4552E6ABB4E50CDF036A9C96D52C5DAD3E9FA5616B7984C9EB9C59A0BB324A",
+    "ExpectedLines": [
+      "Stock code",
+      "Item",
+      "Location",
+      "Book",
+      "Counted",
+      "Change",
+      "KV-83-10",
+      "Valve, brass, 1/2 in.",
+      "A-08",
+      "82",
+      "88",
+      "+6",
+      "CT-800",
+      "Motor cable kit",
+      "B-02",
+      "12",
+      "12",
+      "0",
+      "CT-800",
+      "Motor cable kit",
+      "D-04",
+      "7",
+      "5",
+      "-2",
+      "EL-0016",
+      "Reducer, 3/4 x 1/2",
+      "A-16",
+      "1,280",
+      "1,280",
+      "0",
+      "PLG-88A",
+      "Pipe plug",
+      "B-21",
+      "94",
+      "PLG-88B",
+      "Pipe plug, coated",
+      "B-22",
+      "10",
+      "12",
+      "+2",
+      "R-008",
+      "Spacer (0.025 in.)",
+      "D-06",
+      "115",
+      "110",
+      "-5",
+      "F-198-04",
+      "Right angle elbow",
+      "C-11",
+      "613",
+      "613",
+      "0",
+      "TM-14",
+      "Tape, 1\" x 30 yd",
+      "C-23",
+      "201",
+      "199",
+      "-2",
+      "TS-045",
+      "Screw, 8-32 x 3/8",
+      "C-26",
+      "2,400"
+    ],
+    "Table": [
+      [
+        "Stock code",
+        "Item",
+        "Location",
+        "Book",
+        "Counted",
+        "Change"
+      ],
+      [
+        "KV-83-10",
+        "Valve, brass, 1/2 in.",
+        "A-08",
+        "82",
+        "88",
+        "+6"
+      ],
+      [
+        "CT-800",
+        "Motor cable kit",
+        "B-02",
+        "12",
+        "12",
+        "0"
+      ],
+      [
+        "CT-800",
+        "Motor cable kit",
+        "D-04",
+        "7",
+        "5",
+        "-2"
+      ],
+      [
+        "EL-0016",
+        "Reducer, 3/4 x 1/2",
+        "A-16",
+        "1,280",
+        "1,280",
+        "0"
+      ],
+      [
+        "PLG-88A",
+        "Pipe plug",
+        "B-21",
+        "94",
+        "",
+        ""
+      ],
+      [
+        "PLG-88B",
+        "Pipe plug, coated",
+        "B-22",
+        "10",
+        "12",
+        "+2"
+      ],
+      [
+        "R-008",
+        "Spacer (0.025 in.)",
+        "D-06",
+        "115",
+        "110",
+        "-5"
+      ],
+      [
+        "F-198-04",
+        "Right angle elbow",
+        "C-11",
+        "613",
+        "613",
+        "0"
+      ],
+      [
+        "TM-14",
+        "Tape, 1\" x 30 yd",
+        "C-23",
+        "201",
+        "199",
+        "-2"
+      ],
+      [
+        "TS-045",
+        "Screw, 8-32 x 3/8",
+        "C-26",
+        "2,400",
+        "",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "F511D6B5ED6BCDF53C523B65CFC2D990C77EE915F501CD0B17CDD946278537E3",
+    "ExpectedLines": [
+      "File",
+      "Edited",
+      "Owner",
+      "Format",
+      "Size",
+      "Field Report (2).pdf",
+      "01/18/27 10:13",
+      "QC Desk",
+      "PDF",
+      "483 KB",
+      "Kit-Pick-0001.xlsx",
+      "01/18/27 10:07",
+      "Stores",
+      "Excel",
+      "55 KB",
+      "LabelSheet_A3.docx",
+      "01/17/27 15:56",
+      "Sales",
+      "Word",
+      "384 KB",
+      "Layout Rev 1.02.dwg",
+      "01/17/27 14:12",
+      "Drafting",
+      "DWG",
+      "2 MB",
+      "Map + distances.txt",
+      "01/16/27 09:55",
+      "Logistics",
+      "Text",
+      "1 KB",
+      "Readme.md",
+      "01/16/27 08:17",
+      "Markdown",
+      "11 KB",
+      "SensorParser.dll",
+      "01/15/27 12:30",
+      "Controls",
+      "Library",
+      "708 KB",
+      "Trace_x86.dll",
+      "01/15/27 12:30",
+      "Controls",
+      "Library",
+      "780 KB",
+      "Weld Rate-Q4.csv",
+      "01/15/27 11:32",
+      "Weld",
+      "CSV",
+      "3 KB"
+    ],
+    "Table": [
+      [
+        "File",
+        "Edited",
+        "Owner",
+        "Format",
+        "Size"
+      ],
+      [
+        "Field Report (2).pdf",
+        "01/18/27 10:13",
+        "QC Desk",
+        "PDF",
+        "483 KB"
+      ],
+      [
+        "Kit-Pick-0001.xlsx",
+        "01/18/27 10:07",
+        "Stores",
+        "Excel",
+        "55 KB"
+      ],
+      [
+        "LabelSheet_A3.docx",
+        "01/17/27 15:56",
+        "Sales",
+        "Word",
+        "384 KB"
+      ],
+      [
+        "Layout Rev 1.02.dwg",
+        "01/17/27 14:12",
+        "Drafting",
+        "DWG",
+        "2 MB"
+      ],
+      [
+        "Map + distances.txt",
+        "01/16/27 09:55",
+        "Logistics",
+        "Text",
+        "1 KB"
+      ],
+      [
+        "Readme.md",
+        "01/16/27 08:17",
+        "",
+        "Markdown",
+        "11 KB"
+      ],
+      [
+        "SensorParser.dll",
+        "01/15/27 12:30",
+        "Controls",
+        "Library",
+        "708 KB"
+      ],
+      [
+        "Trace_x86.dll",
+        "01/15/27 12:30",
+        "Controls",
+        "Library",
+        "780 KB"
+      ],
+      [
+        "Weld Rate-Q4.csv",
+        "01/15/27 11:32",
+        "Weld",
+        "CSV",
+        "3 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "E60573E3209B0F2D07A1E49C8325E0AF7B0217DBD0FA9CB8EC344D28AFD809F0",
+    "ExpectedLines": [
+      "Ref.",
+      "Posted",
+      "Account",
+      "Debit",
+      "Credit",
+      "JV-001449",
+      "02/01/27",
+      "Work in progress",
+      "$985.42",
+      "JV-001449",
+      "02/01/27",
+      "Steel purchases",
+      "$985.42",
+      "JV-001450",
+      "02/02/27",
+      "Shipping fees",
+      "$156.20",
+      "JV-001450",
+      "02/02/27",
+      "Cash clearing",
+      "$156.20",
+      "JV-001451",
+      "02/08/27",
+      "Tool hire",
+      "$1,310.00",
+      "JV-001451",
+      "02/08/27",
+      "Accrued tax",
+      "$78.60",
+      "JV-001451",
+      "02/08/27",
+      "Accounts payable",
+      "$1,388.60",
+      "Total",
+      "$2,530.22",
+      "$2,530.22"
+    ],
+    "Table": [
+      [
+        "Ref.",
+        "Posted",
+        "Account",
+        "Debit",
+        "Credit"
+      ],
+      [
+        "JV-001449",
+        "02/01/27",
+        "Work in progress",
+        "$985.42",
+        ""
+      ],
+      [
+        "JV-001449",
+        "02/01/27",
+        "Steel purchases",
+        "",
+        "$985.42"
+      ],
+      [
+        "JV-001450",
+        "02/02/27",
+        "Shipping fees",
+        "$156.20",
+        ""
+      ],
+      [
+        "JV-001450",
+        "02/02/27",
+        "Cash clearing",
+        "",
+        "$156.20"
+      ],
+      [
+        "JV-001451",
+        "02/08/27",
+        "Tool hire",
+        "$1,310.00",
+        ""
+      ],
+      [
+        "JV-001451",
+        "02/08/27",
+        "Accrued tax",
+        "$78.60",
+        ""
+      ],
+      [
+        "JV-001451",
+        "02/08/27",
+        "Accounts payable",
+        "",
+        "$1,388.60"
+      ],
+      [
+        "Total",
+        "",
+        "",
+        "$2,530.22",
+        "$2,530.22"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "13876DACD5D332CF704B48D6A31992D4527CF824F628C586190216D9C403B2C3",
+    "ExpectedLines": [
+      "Invoice.cs",
+      "public decimal LineTotal(int count, decimal price)",
+      "{",
+      "    if (count <= 0 || price < 0m)",
+      "    {",
+      "        throw new ArgumentException(\"Invalid entry.\");",
+      "    }",
+      "    var gross = count * price;",
+      "    var discount = count >= 20 ? 0.05m : 0m;",
+      "    var net = gross * (1m - discount);",
+      "    return Math.Round(net, 2);",
+      "}"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "06",
+    "SHA256": "3C64899B17DF04032BAB1867ED30E339BB01025CC1684157C6347F1DA2C97D08",
+    "ExpectedLines": [
+      "PowerShell 7",
+      "PS D:\\Demo> Set-Location \".\\Export Jobs\"",
+      "PS D:\\Demo\\Export Jobs> Get-ChildItem -Filter \"*.zip\" -Name",
+      "JobClose_000382-A.zip",
+      "JobClose_000383-B.zip",
+      "StorageReport_2027-02-08-001.zip",
+      "PS D:\\Demo\\Export Jobs> Test-Path \".\\JobClose_000384.zip\"",
+      "False",
+      "PS D:\\Demo\\Export Jobs> .\\report.ps1 -Batch 384 -Verbose",
+      "VERBOSE: 128 jobs processed in 1.76 s.",
+      "Saved D:\\Demo\\Export Jobs\\JobClose_000384.zip",
+      "PS D:\\Demo\\Export Jobs>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "EB3F47A36EF0B9695A659866E01D799143D53CA941B2D4DD74D5509F60D36755",
+    "ExpectedLines": [
+      "Engineering standup",
+      "Quality",
+      "9:26 AM",
+      "Need the final check on order #46628 before 11:00.",
+      "Is it Rev. B or Rev. D? The build ticket still says B.",
+      "View inspection record",
+      "9:28 AM",
+      "Use D. We updated step 7 and the drawing at 8:45 AM.",
+      "Fixture inspection #46628 (Rev D).pdf",
+      "180 KB",
+      "Quality",
+      "9:30 AM",
+      "Got it. I will update the ticket now."
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "2BA261039CCE3C6B8B9D76CEF53E29A13B772A1CE75CD02BD54B05E625FBC799",
+    "ExpectedLines": [
+      "Display & scaling",
+      "Select the settings for monitor 2 (USB-C).",
+      "Scale",
+      "125% (recommended)",
+      "Change the size of text, apps and other items.",
+      "Display resolution",
+      "2560 x 1440",
+      "Refresh rate",
+      "59.95 Hz",
+      "Use night light after sunset",
+      "Advanced display settings"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "5D7217FB8C9217C86E9EE8D97413B0AEF2873E7A9C0AB6E0937F4857A0BAA9CE",
+    "ExpectedLines": [
+      "Send",
+      "Attach file",
+      "Saved at 1:44 PM",
+      "To",
+      "receiving@example.org",
+      "Cc",
+      "freight.test@example.net",
+      "Subject",
+      "PO 0005821 - revised arrival (Dock 08)",
+      "Good afternoon,",
+      "Carrier 27 has a new ETA of 02/16 at 3:15 PM.",
+      "Please hold lane 8 for pallet IDs GX-0611 through GX-0618.",
+      "Only the arrival time changed. Keep the original count of 8.",
+      "Thanks,",
+      "Shipping desk"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "5B26952E8D8272D3023237A06CDFB4DBD8B4B1E780EC48F24CB090BCB6EFBC94",
+    "ExpectedLines": [
+      "Workspace files",
+      "D:\\Workspaces\\FanBench\\src",
+      "Diagnostics",
+      "Images",
+      "Templates",
+      "appsettings.local.json",
+      "Bench.Tests.csproj",
+      "FanBench.Core.dll",
+      "FanBench.Core.dll.config",
+      "IO_Map_v4.7.csv",
+      "Loader_v2 (old).ps1",
+      "Readme-EN.md"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "0D4C9B642262BF48B05EEE891D53DD2B5447A7AFC9B79EDB938AEF44800DE796",
+    "ExpectedLines": [
+      "Service estimate",
+      "EST-00871",
+      "Prepared on February 9, 2027 for Plant 8.",
+      "Replace the shaft seal on pump B-80 and test for leaks.",
+      "Parts (seal and collar): $186.30",
+      "Labor (2.5 hours at $84.00/hr): $210.00",
+      "Estimated subtotal: $396.30",
+      "Tax on parts only (5%): $9.32",
+      "Total estimate: $405.62",
+      "Valid through 03/11/2027. Scheduling is subject to approval."
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "348D3A81A7D5109BCB2E168B491FC723F0E2EC7A5A86164F0FC8630943821826",
+    "ExpectedLines": [
+      "Move reports to an archive",
+      "Destination folder",
+      "C:\\Archive\\Reports 2027\\Forecasts",
+      "Browse...",
+      "Keep file dates and permissions",
+      "Replace files with the same name",
+      "32 files selected (241.6 MB). Free space: 18.2 GB.",
+      "Move",
+      "Cancel"
+    ],
+    "Table": []
+  }
+]
