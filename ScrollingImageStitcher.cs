@@ -51,11 +51,6 @@ namespace SnipStudio
         internal int ScrollableHeight { get; private set; }
         internal Rectangle LatestStrip { get; private set; }
         internal int PredictedOffset { get; set; }
-        // Nonzero only when the driver supplied the visible continuation
-        // below the box. Keep the original box as the minimum output extent.
-        internal int SelectionHeight { get; set; }
-        internal int FixedFooterHeight { get; private set; }
-        private int previousFooterHeight;
 
         internal ScrollingStitchSession(Bitmap firstFrame)
         {
@@ -137,14 +132,19 @@ namespace SnipStudio
             {
                 // Sparse conversations may have just one unique line above
                 // the controls. Require the same full-resolution RGB proof.
-                if (SelectionHeight <= 0) return failure;
                 var next = SampleFrame.Read(nextFrame);
                 int stationary = StableEdge(previous, next, false);
-                int footer = FixedFooter(previous, next, stationary);
-                if (footer == 0) return failure;
-                int guard = FooterGuard(height, footer);
-                if (guard <= stationary ||
-                    !TryTextOverlap(lastFrame, nextFrame, height - guard, out offset, out top, out bottom)) return failure;
+                int guard = FooterGuard(previous, next, stationary);
+                if (guard <= stationary) return failure;
+                if (!TryTextOverlap(lastFrame, nextFrame, height - guard, out offset, out top, out bottom))
+                {
+                    // A lone line just above the button can fall inside the
+                    // margin. Recover it only if all exposed rows agree.
+                    int narrow = stationary + Math.Max(1, height / 20);
+                    if (narrow >= guard ||
+                        !TryTextOverlap(lastFrame, nextFrame, height - narrow, out offset, out top, out bottom)) return failure;
+                    guard = narrow;
+                }
                 bottom += guard;
                 if (offset > MaximumOffset(height, height - top - bottom)) return failure;
             }
@@ -172,32 +172,27 @@ namespace SnipStudio
                     return Result(ScrollingAppendStatus.Unchanged, 0, 0, 1, "No further movement was detected.");
 
                 int top = verifiedTop, bottom = verifiedBottom;
-                int stationary = StableEdge(previous, next, false);
-                int footer = FixedFooter(previous, next, stationary);
                 Match best;
                 if (verifiedOffset > 0 && verifiedOffset <= MaximumOffset(next.Height, next.Height - top - bottom))
                     best = new Match(verifiedOffset, 0) { Confidence = 1 };
                 else
                 {
                     top = StableEdge(previous, next, true);
-                    bottom = stationary;
+                    bottom = StableEdge(previous, next, false);
                     best = null;
-                    if (footer > 0)
+                    int guard = FooterGuard(previous, next, bottom);
+                    if (guard > bottom)
                     {
                         // A floating button immediately above a composer hides
                         // different glyphs in each view. Verify translation on
                         // the unobstructed body, then replace the covered rows
                         // from the new frame. No pixels are scaled or skipped.
-                        int guard = FooterGuard(next.Height, footer);
-                        if (guard > stationary)
+                        var candidate = FindMatch(previous, next, top, guard, false,
+                            MeasureDisplacement(previous, next, top, guard, PredictedOffset));
+                        if (candidate != null && candidate.Confidence >= .90)
                         {
-                            var candidate = FindMatch(previous, next, top, guard, false,
-                                MeasureDisplacement(previous, next, top, guard, PredictedOffset));
-                            if (candidate != null && candidate.Confidence >= .90)
-                            {
-                                best = candidate;
-                                bottom = guard;
-                            }
+                            best = candidate;
+                            bottom = guard;
                         }
                     }
                     if (best == null)
@@ -255,10 +250,6 @@ namespace SnipStudio
                 previous = next;
                 Height = (int)proposedHeight;
                 FrameCount++;
-                // Require the footer on two consecutive accepted motions before
-                // excluding its controls from the optional extra text in review.
-                FixedFooterHeight = Math.Min(footer, previousFooterHeight);
-                previousFooterHeight = footer;
                 ScrollableHeight = next.Height - top - bottom;
                 LatestStrip = new Rectangle(0, start, Width, best.Offset);
                 for (int i = retainedWholeStrips; i < oldStrips.Count; i++) oldStrips[i].Image.Dispose();
@@ -377,25 +368,20 @@ namespace SnipStudio
             return total <= a.Pixels.Length * 0.15 && changed <= a.Height * a.Columns * 0.002;
         }
 
-        private int FixedFooter(SampleFrame a, SampleFrame b, int stationary)
+        private static int FooterGuard(SampleFrame a, SampleFrame b, int stationary)
         {
-            if (SelectionHeight <= 0) return 0;
             // Matching white space alone cannot establish a pinned control.
-            // Measure from the first stationary ink, not from the blank gap
-            // between it and the final message.
+            // This margin moves the join only. Never crop output based on
+            // stationary ink, which can also appear in repeating table rows.
             int first = a.Height, rows = 0;
-            for (int y = Math.Max(SelectionHeight, a.Height - stationary); y < a.Height; y++)
+            for (int y = a.Height - stationary; y < a.Height; y++)
             {
                 if (a.Energy[y] < .6 || b.Energy[y] < .6) continue;
                 first = Math.Min(first, y);
-                if (++rows >= 5) return a.Height - first;
+                if (++rows >= 5)
+                    return Math.Min(a.Height * 45 / 100, Math.Max(a.Height / 4, a.Height - first + a.Height / 9));
             }
             return 0;
-        }
-
-        private static int FooterGuard(int height, int footer)
-        {
-            return Math.Min(height * 45 / 100, Math.Max(height / 4, footer + height / 9));
         }
 
         private static int StableEdge(SampleFrame a, SampleFrame b, bool fromTop)

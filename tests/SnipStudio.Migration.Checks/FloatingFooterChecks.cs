@@ -92,6 +92,36 @@ internal static partial class Program
         using var actual = result.VisibleExtension!.Clone(content, page.PixelFormat);
         Check(ScrollingCaptureService.FramesIdentical(expected, actual),
             "All five covered messages reappear intact without duplicated buttons or input text");
+
+        // A box down to the bottom of the window has no extra pane to read.
+        // Use the identical frames and require the same proof of movement.
+        position = 0;
+        driver.ReadFrame = driver.ReadFullView;
+        driver.ReadFullView = null!;
+        var entire = new Rectangle(0, 0, width, height);
+        using var full = await service.CaptureSessionAsync(entire, driver, null!, CancellationToken.None);
+        Check(full.FrameCount == steps + 1 && full.Height == height + end && full.VisibleExtension == null,
+            $"A full-height chat selection preserves all six views ({full.FrameCount}, {full.EndReason})");
+        using var throughMessage = full.Image.Clone(content, page.PixelFormat);
+        Check(ScrollingCaptureService.FramesIdentical(expected, throughMessage),
+            "Full-height capture recovers the same covered text without an extension");
+
+        // Only one unobstructed line remains, just above the floating arrow.
+        // A fixed-size exclusion would remove the last usable alignment clue.
+        position = end - step;
+        using (var g = Graphics.FromImage(page))
+        {
+            g.FillRectangle(Brushes.White, 0, 0, width, position + 660);
+        }
+        using var sparse = await service.CaptureSessionAsync(entire, driver, null!, CancellationToken.None);
+        Check(sparse.FrameCount == 2 && sparse.Height == height + step,
+            $"Use the lone shared line above the button ({sparse.FrameCount}, {sparse.EndReason})");
+        var sparseArea = new Rectangle(0, 0, width, step + arrow + 9);
+        using var sparseActual = sparse.Image.Clone(sparseArea, page.PixelFormat);
+        sparseArea.Y = end - step;
+        using var sparseExpected = page.Clone(sparseArea, page.PixelFormat);
+        Check(ScrollingCaptureService.FramesIdentical(sparseExpected, sparseActual),
+            "The sparse join includes every row under the button once");
         completedGroups.Add("908 x 850 scrolling chat with overlapping floating arrow and fixed message composer");
     }
 }

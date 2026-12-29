@@ -47,7 +47,6 @@ namespace SnipStudio
         public ScrollingCaptureEndReason EndReason { get; private set; }
         public string Detail { get; private set; }
         internal int[] JoinRows { get; private set; }
-        internal int FixedFooterHeight { get; set; }
         // Optional alternative for explicit review. Image remains the exact
         // selection and is the only result available to non-interactive callers.
         internal Bitmap VisibleExtension { get; set; }
@@ -235,14 +234,11 @@ namespace SnipStudio
                 ElapsedMilliseconds = driver.ElapsedMilliseconds, ShowStripAsync = driver.ShowStripAsync
             };
             using (var result = await CaptureFramesAsync(new Rectangle(region.Location, full.Size),
-                expanded, report, cancellationToken, full, region.Height))
+                expanded, report, cancellationToken, full))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int selectedHeight = result.Height - extraRows;
-                // A stationary composer is not the last message. Never trim
-                // anything the user explicitly selected, even inside a footer.
-                int bottom = Math.Min(FindVisibleBottom(result.Image, selectedHeight),
-                    Math.Max(selectedHeight, result.Height - result.FixedFooterHeight));
+                int bottom = FindVisibleBottom(result.Image, selectedHeight);
                 Bitmap original = result.Image.Clone(new Rectangle(0, 0, region.Width, selectedHeight), PixelFormat.Format32bppRgb);
                 var reviewed = new ScrollingCaptureResult(original, result.FrameCount, result.EndReason, result.Detail, result.JoinRows);
                 try
@@ -277,13 +273,12 @@ namespace SnipStudio
 
         private async Task<ScrollingCaptureResult> CaptureFramesAsync(Rectangle region,
             ScrollingCaptureDriver driver, Action<ScrollingCaptureProgress> report, CancellationToken cancellationToken,
-            Bitmap acceptedFrame, int selectionHeight = 0)
+            Bitmap acceptedFrame)
         {
             try
             {
                 using (ScrollingStitchSession session = new ScrollingStitchSession(acceptedFrame))
                 {
-                    session.SelectionHeight = selectionHeight;
                     var reference = ReadReference(driver, acceptedFrame, cancellationToken);
                     Report(report, session, "Captured the first view. Scrolling down...");
                     int wheelDelta = -120, scrollActions = 0, unchangedCount = 0, unchangedWheel = 0;
@@ -667,10 +662,7 @@ namespace SnipStudio
             try
             {
                 Report(report, session, detail);
-                return new ScrollingCaptureResult(image, session.FrameCount, reason, detail, session.GetJoinRows())
-                {
-                    FixedFooterHeight = session.FixedFooterHeight
-                };
+                return new ScrollingCaptureResult(image, session.FrameCount, reason, detail, session.GetJoinRows());
             }
             catch { image.Dispose(); throw; }
         }
