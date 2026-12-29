@@ -14,6 +14,7 @@ public sealed partial class EditorViewport
     internal void ApplyAdvancedTextDraft(TextEditDraft draft, int selectionStart, int selectionEnd)
     {
         if (textDraft is null) return;
+        if (draft.LayoutWidth != textDraft.LayoutWidth) manualTextWidth = true;
         textDraft = draft;
         loadingText = true;
         try

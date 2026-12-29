@@ -217,7 +217,8 @@ public sealed partial class EditorViewport : UserControl
         string plain = ReadInlineText();
         // Selection and focus can reserialize RTF. If the original pixels still
         // represent the current draft, preserve the exact source formatting.
-        if (showOriginalSourceText && textDraft == initialTextDraft && plain == initialNativeText)
+        if (recognizedDraftMask is not null && plain == initialNativeText &&
+            (showOriginalSourceText || (textDraft == initialTextDraft && !TextCanUndo)))
             return initialTextDraft;
         InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out string rtf);
         if (MatchesInitialText(plain, rtf)) return initialTextDraft with
@@ -621,7 +622,9 @@ public sealed partial class EditorViewport : UserControl
         if (cropping && cropGrip == CropFrameHandle.None) return;
         if (!pan && !cropping && handle == ObjectGrip.None && !view.Contains(position) && (!selecting || SelectedFrameAt(position) is null)) return;
         if (!Host.CapturePointer(args.Pointer)) return;
-        Focus(FocusState.Pointer);
+        // Keep a pending OCR edit focused until the click is committed. Moving focus
+        // into the toolbar first can submit its editable font field as a change.
+        if (recognizedDraftMask is null) Focus(FocusState.Pointer);
         pointerId = args.Pointer.PointerId;
         gestureActive = true;
         gestureDragged = false;
