@@ -28,6 +28,7 @@ internal static partial class Program
             Cell("7/19/2026", "7119/2026", 260, 72);
             Cell("Notes.Report.xls", "Notes. Report.xls", 16, 104);
             Cell("9/19/2026", "9/19/2026", 260, 104);
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         }
         result.ProtectedGraphics.Add(result.Lines[6].Bounds);
         string raw = result.RawText = result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
@@ -38,6 +39,7 @@ internal static partial class Program
             result.Lines[6].Text == "Notes. Report.xls" && result.RawText == raw,
             "File list recovery preserves printed spaces, protected graphics and provider output");
         Check(result.Lines[4].Text == "Notes.Invoice.xls" && result.Lines[5].Text == "7/19/2026",
-            "Only complete raster evidence can distinguish a capital I or a missing date slash");
+            "Only complete raster evidence can distinguish a capital I or a missing date slash. " +
+            $"Read {result.Lines[4].Text} and {result.Lines[5].Text}");
     }
 }

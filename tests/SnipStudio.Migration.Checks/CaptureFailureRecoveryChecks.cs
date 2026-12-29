@@ -243,11 +243,15 @@ internal static partial class Program
         {
             using var cancellation = new CancellationTokenSource();
             var strip = owner.RectangleToScreen(new Rectangle(20, 30, 200, 50));
+            Application.DoEvents();
             var active = Form.ActiveForm;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Task flash = outline.FlashAsync(strip, cancellation.Token);
             bool placed = outline.Visible && outline.Bounds == strip && outline.TopMost && active == Form.ActiveForm
                 && outline.Region?.IsVisible(1, 1) == true && !outline.Region.IsVisible(100, 25);
+            Console.WriteLine($"Expected {strip}, actual {outline.Bounds}, topmost={outline.TopMost}, " +
+                $"visible={outline.Visible}, focusStable={active == Form.ActiveForm}, " +
+                $"rim={outline.Region?.IsVisible(1, 1)}, center={outline.Region?.IsVisible(100, 25)}");
             if (cancel) cancellation.Cancel();
             while (!flash.IsCompleted && clock.ElapsedMilliseconds < 2000)
             {

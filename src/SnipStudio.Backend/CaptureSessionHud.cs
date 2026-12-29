@@ -161,6 +161,10 @@ internal sealed class CaptureStripOutline : Form
     internal async System.Threading.Tasks.Task FlashAsync(Rectangle strip, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        // Complete handle creation on the capture monitor before applying a
+        // physical-pixel region. A later DPI transition can resize the window.
+        Location = strip.Location;
+        _ = Handle;
         Bounds = strip;
         var rim = new Region(ClientRectangle);
         var center = Rectangle.Inflate(ClientRectangle, -3, -3);
