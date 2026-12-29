@@ -59,6 +59,14 @@ internal static class ObjectTransformGeometry
             : (draftY - 1, editorHeight);
     }
 
+    internal static float FitOcrTextWidth(float original, double measured, double left, double imageWidth, OcrBounds limits)
+    {
+        // Leave room for the caret without extending past the image or the verified blank margin.
+        double available = Math.Min(imageWidth, limits.X + limits.Width) - left;
+        if (available <= original || !double.IsFinite(measured)) return original;
+        return (float)Math.Clamp(Math.Ceiling(measured) + 6, original, available);
+    }
+
     internal static (ImagePoint Left, ImagePoint Right) TextWidthHandles(ImageRectangle frame) =>
         (new(frame.Left, Center(frame).Y), new(frame.Right, Center(frame).Y));
 

@@ -179,6 +179,7 @@ public sealed partial class EditorViewport : UserControl
         CancelGesture();
         ClearTextNoteBackdrop();
         if (sourceLine is { InitialEditorWidth: > 0 }) draft = draft with { LayoutWidth = sourceLine.InitialEditorWidth };
+        manualTextWidth = false;
         textDraft = initialTextDraft = draft;
         recognizedDraftMask = sourceLine?.Mask;
         recognizedDraftWidthLimits = sourceLine?.EditorWidthLimits;
@@ -279,6 +280,7 @@ public sealed partial class EditorViewport : UserControl
     {
         if (textWidthDrag is not null) CancelGesture();
         ClearTextNoteBackdrop();
+        widthProbe = null;
         textDraft = initialTextDraft = null;
         textSourceBackground = null;
         initialNativeText = initialNativeRtf = "";
@@ -335,6 +337,7 @@ public sealed partial class EditorViewport : UserControl
         if (loadingText || textDraft is null) return;
         string text = ReadInlineText();
         TextDraftWithinLimit = text.Length <= 16000;
+        FitOcrTextToContent(text);
         textPresentation.UpdateBackground(text.Length, textDraft.Argb, textDraft.ReplacementBackground ?? textSourceBackground);
         UpdateActiveTextFormat();
         if (recognizedDraftMask is not null)
@@ -889,6 +892,7 @@ public sealed partial class EditorViewport : UserControl
             var position = new CanvasPoint(point.X, point.Y);
             AdvanceTextWidthDrag(position);
             bool resized = gestureDragged;
+            if (resized) manualTextWidth = true;
             textWidthDrag = null;
             CancelGesture();
             UpdateObjectCursor(position);

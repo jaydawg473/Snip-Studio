@@ -8,6 +8,13 @@ internal static partial class Program
 {
     private static async Task CheckOcrTextResizeAsync()
     {
+        var column = new OcrBounds(80, 20, 150, 16);
+        Check(ObjectTransformGeometry.FitOcrTextWidth(65, 48, 100, 320, column) == 65 &&
+            ObjectTransformGeometry.FitOcrTextWidth(65, 88.2, 100, 320, column) == 95,
+            "Typing preserves the starting width for short text and adds caret room for longer text");
+        Check(ObjectTransformGeometry.FitOcrTextWidth(65, 300, 100, 320, column) == 130 &&
+            ObjectTransformGeometry.FitOcrTextWidth(65, 300, 100, 210, column) == 110,
+            "Automatic growth stops at the protected column boundary or the earlier image edge");
         var smallLine = new OcrBounds(12, 28, 110, 10);
         var outline = ObjectTransformGeometry.TextEditVerticalBounds(25, 34, smallLine);
         Check(outline == (25d, 16d) && outline.Top + outline.Height < 58,

@@ -11,6 +11,39 @@ public sealed partial class EditorViewport
     private readonly record struct TextWidthDrag(CanvasPoint Anchor, ObjectGrip Edge, ImageRectangle Frame, float LayoutWidth);
 
     private TextWidthDrag? textWidthDrag;
+    private bool manualTextWidth;
+    private TextBlock? widthProbe;
+
+    private void FitOcrTextToContent(string text)
+    {
+        if (manualTextWidth || textWidthDrag is not null || !TextDraftWithinLimit ||
+            recognizedDraftWidthLimits is not OcrBounds limits ||
+            initialTextDraft is not { } original || textDraft is not { } draft) return;
+
+        float width = original.LayoutWidth;
+        if (text != initialNativeText)
+        {
+            // Measure an unwrapped line without mutating the live RichEdit selection or undo stack.
+            var probe = widthProbe ??= new TextBlock { TextWrapping = TextWrapping.NoWrap,
+                IsTextScaleFactorEnabled = false };
+            probe.FontFamily = draft.FontFamily == original.FontFamily
+                ? InlineEditor.FontFamily : new Microsoft.UI.Xaml.Media.FontFamily(draft.FontFamily);
+            probe.FontSize = draft.FontSize;
+            probe.FontWeight = draft.Style.HasFlag(TextFontStyle.Bold)
+                ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
+            probe.FontStyle = draft.Style.HasFlag(TextFontStyle.Italic)
+                ? Windows.UI.Text.FontStyle.Italic : Windows.UI.Text.FontStyle.Normal;
+            probe.Text = text;
+            probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            width = ObjectTransformGeometry.FitOcrTextWidth(width, probe.DesiredSize.Width,
+                draft.Location.X, view.ImageWidth, limits);
+        }
+        if (width == draft.LayoutWidth) return;
+        textDraft = draft with { LayoutWidth = width };
+        InlineEditor.Width = width;
+        TextEditorFrame.Width = width + 2;
+        PositionTextWidthGrip();
+    }
 
     private void OnTextEditorFrameSizeChanged(object sender, SizeChangedEventArgs args) => PositionTextWidthGrip();
 

@@ -151,7 +151,7 @@ public sealed partial class MainWindow
             edit.Argb, edit.FontSize, edit.LayoutWidth, 0), edit, source.Lines[lineIndex]);
         if (caretPoint is not ImagePoint point || !Viewport.PlaceSourceTextCaret(point))
             Viewport.SelectInlineText(selectionStart, selectionLength);
-        SetStatus("Drag either side handle to resize. Choose Done or press Ctrl+Enter to keep the edit. Escape cancels.");
+        SetStatus("The box grows into empty space as you type. Drag a side handle to set its width. Ctrl+Enter keeps the edit. Esc cancels.");
         return true;
     }
 
