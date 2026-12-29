@@ -290,7 +290,7 @@ namespace SnipStudio
                                     unchangedCount++;
                                     unchangedWheel += Math.Abs(wheelDelta);
                                     if (unchangedCount >= 4 && unchangedWheel >= 480)
-                                        return CompleteStall(session, driver, acceptedFrame, report, cancellationToken);
+                                        return CompleteStall(session, driver, acceptedFrame, reference, report, cancellationToken);
                                     // Partial wheel deltas can legitimately be
                                     // accumulated by the destination until 120.
                                     // Respect a smaller step learned during overlap recovery.
@@ -325,12 +325,16 @@ namespace SnipStudio
                                 // This must not call Append: a plausible forward
                                 // overlap could mutate accepted history. Require
                                 // every source RGB pixel to match the owned base.
-                                if (!FramesIdentical(acceptedFrame, recovered.Image))
+                                if (!FramesIdentical(acceptedFrame, recovered.Image) ||
+                                    (reference != null && !reference.Restored(ReadReference(driver, recovered.Image, cancellationToken))))
                                     return Complete(session, ScrollingCaptureEndReason.NoReliableOverlap,
                                         "The page changed or scrolled back to a different position. Try selecting just the moving text, leaving out fixed controls. You can keep the portion shown here.", report);
                             }
                             recoveryAttempts++;
-                            wheelDelta = -Math.Max(30, Math.Abs(wheelDelta) / 2);
+                            // Try a substantial fraction first. Reserve the final
+                            // attempt for controls that accelerate above a notch.
+                            int retry = Math.Max(30, Math.Abs(wheelDelta) / 2);
+                            wheelDelta = recoveryAttempts == MaximumRecoveryAttempts ? -Math.Min(120, retry) : -retry;
                         }
                     }
                     return Complete(session, ScrollingCaptureEndReason.LimitReached,
@@ -383,7 +387,7 @@ namespace SnipStudio
         }
 
         private ScrollingCaptureResult CompleteStall(ScrollingStitchSession session, ScrollingCaptureDriver driver, Bitmap acceptedFrame,
-            Action<ScrollingCaptureProgress> report, CancellationToken token)
+            ScrollingStitchSession.Reference reference, Action<ScrollingCaptureProgress> report, CancellationToken token)
         {
             const string noMovement = "The page didn't move. If you're already at the bottom, draw the box down to the last visible line.";
             const string stalled = "Scrolling stopped because no new content appeared. The bottom is not confirmed. Review the captured portion.";
@@ -399,7 +403,8 @@ namespace SnipStudio
                     token.ThrowIfCancellationRequested();
                     int height = acceptedFrame.Height;
                     if (pane == null || pane.Width != acceptedFrame.Width || pane.Height <= height ||
-                        !RowsIdentical(acceptedFrame, 0, pane, 0, height)) return result;
+                        !RowsIdentical(acceptedFrame, 0, pane, 0, height) ||
+                        (reference != null && !reference.MatchesVisibleTail(pane))) return result;
                     int bottom = FindVisibleBottom(pane, height);
                     token.ThrowIfCancellationRequested();
                     if (bottom <= height || bottom > pane.Height || driver.CheckInterruption() != null) return result;

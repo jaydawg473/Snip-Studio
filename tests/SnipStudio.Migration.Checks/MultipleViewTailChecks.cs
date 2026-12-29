@@ -22,13 +22,14 @@ internal static partial class Program
         }
         using var original = page.Clone(new Rectangle(0, 0, width, originalHeight), page.PixelFormat);
         using var extended = page.Clone(new Rectangle(0, 0, width, lastLine + 14 + 7), page.PixelFormat);
-        foreach (bool changed in new[] { false, true })
+        foreach (string scenario in new[] { "current", "changed box", "changed tail" })
         {
             long clock = 0;
             int offset = 0, paneReads = 0;
             var driver = new ScrollingCaptureDriver
             {
                 ReadFrame = () => page.Clone(new Rectangle(0, offset, width, selectionHeight), page.PixelFormat),
+                ReadReferencePane = () => page.Clone(new Rectangle(0, offset, width, paneHeight), page.PixelFormat),
                 ScrollWheel = delta =>
                 {
                     // This control advances one 100 px row per request regardless of wheel magnitude.
@@ -42,7 +43,12 @@ internal static partial class Program
                 {
                     paneReads++;
                     var pane = page.Clone(new Rectangle(0, offset, width, paneHeight), page.PixelFormat);
-                    if (changed) pane.SetPixel(3, 8, Color.Red);
+                    if (scenario == "changed box") pane.SetPixel(3, 8, Color.Red);
+                    if (scenario == "changed tail")
+                    {
+                        using var paint = Graphics.FromImage(pane);
+                        paint.FillRectangle(Brushes.Red, 10, selectionHeight + 40, 250, 14);
+                    }
                     return pane;
                 }
             };
@@ -52,9 +58,9 @@ internal static partial class Program
                 result.StoppedEarly && ScrollingCaptureService.FramesIdentical(original, result.Image),
                 "Preserve the exact 894 x 1505 capture after eleven joins and a stall");
             Check(paneReads == 1 && offset == lastOffset, "Inspect the visible pane at the final accepted view");
-            Check(changed ? result.VisibleExtension == null :
+            Check(scenario != "current" ? result.VisibleExtension == null :
                 ScrollingCaptureService.FramesIdentical(extended, result.VisibleExtension),
-                changed ? "A single changed pixel in the last view prevents an extension" :
+                scenario != "current" ? "Reject a stale extension with a " + scenario :
                 "Append only the visible remainder through the final line and its margin without repeating any rows");
         }
         completedGroups.Add("Twelve-view chat capture, exact visible tail after whitespace and changed-pane rejection");

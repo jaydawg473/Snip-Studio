@@ -55,6 +55,75 @@ internal static partial class Program
                 ScrollingCaptureService.FramesIdentical(expected, result.Image),
                 "Keep every selected row exactly once and exclude the background reference below the last box (" + scenario + ")");
         }
-        completedGroups.Add("Chat movement across whitespace, stale reference rejection and blank reference safety");
+        await CheckReferenceRollbackAsync(chat);
+        await CheckAcceleratedPageAsync();
+        completedGroups.Add("Chat movement across whitespace, stale reference rejection, rollback and accelerated scrolling");
+    }
+
+    private static async Task CheckReferenceRollbackAsync(Bitmap chat)
+    {
+        const int width = 894, height = 400;
+        using var page = (Bitmap)chat.Clone();
+        using (var g = Graphics.FromImage(page)) g.FillRectangle(Brushes.White, 0, 0, width, 550);
+        int position = 0, wheels = 0;
+        long clock = 0;
+        var driver = new ScrollingCaptureDriver
+        {
+            ReadFrame = () => page.Clone(new Rectangle(0, position, width, height), page.PixelFormat),
+            ReadReferencePane = () => page.Clone(new Rectangle(0, position, width, 1150), page.PixelFormat),
+            ScrollWheel = delta =>
+            {
+                // Overshoot and then return to a *different* blank area.
+                position = delta < 0 ? 600 : 90;
+                wheels++;
+                return true;
+            },
+            CheckInterruption = () => null!,
+            DelayAsync = (ms, _) => { clock += ms; return Task.CompletedTask; },
+            ElapsedMilliseconds = () => clock
+        };
+        using var original = driver.ReadFrame();
+        using var result = await new ScrollingCaptureService().CaptureSessionAsync(
+            new Rectangle(0, 0, width, height), driver, null!, CancellationToken.None);
+        Check(wheels == 2 && result.FrameCount == 1 && result.EndReason == ScrollingCaptureEndReason.NoReliableOverlap &&
+            ScrollingCaptureService.FramesIdentical(original, result.Image),
+            "Identical white boxes do not prove rollback when the surrounding page has moved");
+    }
+
+    private static async Task CheckAcceleratedPageAsync()
+    {
+        const int width = 400, height = 800;
+        using var page = new Bitmap(width, 3000);
+        using (var g = Graphics.FromImage(page))
+        {
+            var random = new Random(741);
+            g.Clear(Color.White);
+            for (int y = 0; y < page.Height; y += 17)
+                g.FillRectangle(Brushes.SlateBlue, random.Next(100), y, random.Next(20, 295), 11);
+        }
+        long clock = 0;
+        int position = 0;
+        var steps = new List<int>();
+        bool finished = false;
+        var driver = new ScrollingCaptureDriver
+        {
+            ReadFrame = () => page.Clone(new Rectangle(0, position, width, height), page.PixelFormat),
+            ScrollWheel = delta =>
+            {
+                steps.Add(delta);
+                position -= Math.Abs(delta) > 120 ? 3 * delta : delta;
+                return true;
+            },
+            CheckInterruption = () => finished || steps.Count > 6
+                ? new ScrollingCaptureInterruption(ScrollingCaptureEndReason.UserStopped, "Finish") : null!,
+            DelayAsync = (ms, _) => { clock += ms; return Task.CompletedTask; },
+            ElapsedMilliseconds = () => clock
+        };
+        using var result = await new ScrollingCaptureService().CaptureSessionAsync(
+            new Rectangle(0, 0, width, height), driver, p => finished = p.Height == height + 240, CancellationToken.None);
+        using var expected = page.Clone(new Rectangle(0, 0, width, height + 240), page.PixelFormat);
+        Check(steps.SequenceEqual(new[] { -120, -600, 600, -300, 300, -120 }) &&
+            ScrollingCaptureService.FramesIdentical(expected, result.Image),
+            "After two accelerated overshoots a safe single notch still recovers every pixel");
     }
 }

@@ -80,6 +80,24 @@ namespace SnipStudio
                 selectionTop = top;
             }
 
+            internal bool Restored(Reference current)
+            {
+                return current != null && current.selectionTop == selectionTop &&
+                    current.sample.Height == sample.Height && current.sample.Columns == sample.Columns &&
+                    IsUnchanged(sample, current.sample);
+            }
+
+            internal bool MatchesVisibleTail(Bitmap pane)
+            {
+                if (pane.Height != sample.Height - selectionTop) return false;
+                SampleFrame current = SampleFrame.Read(pane);
+                if (current.Columns != sample.Columns) return false;
+                int start = selectionTop * sample.Columns * 3;
+                for (int i = 0; i < current.Pixels.Length; i++)
+                    if (current.Pixels[i] != sample.Pixels[start + i]) return false;
+                return true;
+            }
+
             internal static int Displacement(Reference before, Reference after, int predicted)
             {
                 if (before == null || after == null || before.selectionTop != after.selectionTop) return 0;
