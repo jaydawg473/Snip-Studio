@@ -167,13 +167,18 @@ internal static partial class OcrFontProof
     private static bool TryPanelBody(TextRecognitionResult result,Bitmap source,List<Strip> runs,Bitmap canvas,
         Graphics g,StringFormat fmt,CancellationToken token)
     {
-        if (runs.Count<4 || runs[0].Paper==runs[1].Paper) return false;
-        var body=runs.Skip(1).TakeWhile(s=>s.Paper==runs[1].Paper).ToArray();
+        if (runs.Count<4) return false;
+        // A cropped output pane can have no separate heading. Only extend
+        // this path to uniformly painted grayscale editor rows.
+        bool plain=runs[0].Paper==runs[1].Paper;
+        if (plain && runs.Any(s=>s.Paper!=runs[0].Paper ||
+            s.Ink.Distinct().Take(18).Count() is <9 or >17)) return false;
+        var body=runs.Skip(plain ? 0 : 1).TakeWhile(s=>s.Paper==runs[1].Paper).ToArray();
         if (body.Length<3 || body.Length<runs.Count-2 || body.Max(s=>s.W)<100) return false;
         int top=body[0].Area.Top,bottom=body[^1].Area.Bottom;
         var panels=result.Lines.Where(l=>l.Bounds.Bottom<=top || l.Bounds.Top>=bottom).ToArray();
-        if (!panels.Any(l=>l.Text.Length>=2 && l.Bounds.IntersectsWith(runs[0].Area) &&
-                l.Bounds.Width>runs[0].H) ||
+        if ((plain ? panels.Length!=0 : !panels.Any(l=>l.Text.Length>=2 && l.Bounds.IntersectsWith(runs[0].Area) &&
+                l.Bounds.Width>runs[0].H)) ||
             panels.Any(l=>l.Words.Any(w=>w.Bounds.Bottom>top && w.Bounds.Top<bottom))) return false;
         // Include both the title and status strip. Allow space before
         // the title for a leading app icon, never for a missing suffix.
@@ -199,7 +204,7 @@ internal static partial class OcrFontProof
             }
             return true;
         }
-        if (!CoveredPanel(runs[0],true) ||
+        if (!plain && !CoveredPanel(runs[0],true) ||
             body.Length==runs.Count-2 && !CoveredPanel(runs[^1],false)) return false;
         // Only the body is replaced. Keep coverage checks and changes to
         // recognition clips off the native panel objects, even on failure.
@@ -257,18 +262,29 @@ internal static partial class OcrFontProof
         var sizes=Enumerable.Range(13,15).OrderBy(n=>Math.Abs(n-center)).Take(5)
             .Select(n=>(float)n).Concat(new[]{(float)center-.5f,(float)center+.5f})
             .Where(n=>n>=12 && n<=28).OrderBy(n=>Math.Abs(n-center));
-        foreach (float size in sizes)
+        // The first native character only prioritizes probes, never supplies
+        // output. A single-glyph probe leaves enough of the bounded raster
+        // budget to check every column of long log lines at high DPI.
+        char hint=original.Lines.Where(l=>l.Bounds.IntersectsWith(first.Area))
+            .OrderBy(l=>l.Bounds.Left).SelectMany(l=>l.Text.TrimStart()).FirstOrDefault();
+        var quickSizes=sizes.Concat(new[]{(float)center-.25f,(float)center+.25f,
+            (float)center-.75f,(float)center+.75f,(float)center-3f})
+            .Distinct().Where(n=>n>=12 && n<=28).OrderBy(n=>Math.Abs(n-center));
+        foreach (bool quick in new[]{true,false})
+        foreach (float size in quick ? quickSizes : sizes)
         foreach (string family in new[] { "Consolas","Cascadia Mono","Lucida Console" })
         {
+            if (quick && (hint<'!' || hint>'~')) continue;
             using var font=new Font(family,size,GraphicsUnit.Pixel);
             if (font.Name!=family) continue;
             float pitch=g.MeasureString("M",font,4096,fmt).Width;
             var atlas=new Atlas([],pitch);
-            foreach (float dx in size==MathF.Truncate(size) ? new[]{0f} : new[]{.5f,0f})
+            foreach (float dx in quick && size*2!=MathF.Truncate(size*2) ? new[]{.25f,.75f,0f,.5f} :
+                size==MathF.Truncate(size) ? new[]{0f} : new[]{.5f,0f})
             for (int phase=0;phase<4;phase++)
             {
                 float dy=phase*.25f;
-                var glyphs=PhaseAlphabet(first,font,fmt,raster,token,dy,dx);
+                var glyphs=PhaseAlphabet(first,font,fmt,raster,token,dy,dx,quick ? hint : null);
                 if (glyphs==null) return false;
                 // Determine the shared origin from a complete first glyph.
                 int ink=0;
@@ -382,9 +398,10 @@ internal static partial class OcrFontProof
     private sealed record PhaseGlyph(char Value,float Bearing,int Top,int Width,int Height,byte[] Ink);
     private readonly record struct EdgeShade(char Letter,int X,int Y,float Bearing,int Direction,int Column);
     private static List<PhaseGlyph>? PhaseAlphabet(Strip s,Font font,StringFormat format,MonoRaster raster,
-        CancellationToken token,float? baseline=null,float horizontal=0)
+        CancellationToken token,float? baseline=null,float horizontal=0,char? probe=null)
     {
-        const int width=94*Cell;
+        int count=probe.HasValue ? 1 : 94, width=count*Cell;
+        char Letter(int index)=>probe??(char)(index+33);
         using var canvas=new Bitmap(width,Cell);
         using var g=Graphics.FromImage(canvas);
         using var brush=new SolidBrush(Gray(s.Pen));
@@ -396,18 +413,18 @@ internal static partial class OcrFontProof
             if (!raster.Reserve(width)) return null;
             float offset=horizontal+phase/8f;
             g.Clear(Gray(s.Paper));
-            for (int i=0;i<94;i++)
-                g.DrawString(((char)(i+33)).ToString(),font,brush,i*Cell+Pad+offset,Pad+(baseline??0),format);
+            for (int i=0;i<count;i++)
+                g.DrawString(Letter(i).ToString(),font,brush,i*Cell+Pad+offset,Pad+(baseline??0),format);
             g.Flush();
             var p=TextRecognition.ReadPixels(canvas);
-            for (int i=0;i<94;i++)
+            for (int i=0;i<count;i++)
             {
                 var box=Bounds(p,width,i*Cell,(i+1)*Cell,s.Paper);
                 if (box.IsEmpty || box.Bottom>=Cell || box.Right>=(i+1)*Cell) continue;
                 var ink=new byte[box.Width*box.Height];
                 for (int y=0;y<box.Height;y++)
                 for (int x=0;x<box.Width;x++) ink[y*box.Width+x]=p[4*((box.Y+y)*width+x+box.X)+1];
-                glyphs.Add(new((char)(33+i),box.X-i*Cell-Pad-offset,box.Y,box.Width,box.Height,ink));
+                glyphs.Add(new(Letter(i),box.X-i*Cell-Pad-offset,box.Y,box.Width,box.Height,ink));
             }
         }
         return glyphs;

@@ -62,6 +62,7 @@ internal static partial class OcrFontProof
         {
             ProtectStandaloneControls(result, source, token);
             RecoverOmittedIdentifiers(result, source, token);
+            ReviewInlineCodes(result, source, token);
             RecoverButtonLabels(result, source, token);
             OrderDialogFooter(result, source.Size);
             RecoverWindowCaption(result, source, token);

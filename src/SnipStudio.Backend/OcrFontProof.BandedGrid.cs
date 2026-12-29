@@ -350,8 +350,22 @@ internal static partial class OcrFontProof
             if(face==null)
             {
                 var rows=group.ToList();
-                if(group.Key>=0 && rows.Count>=6 && rows.Select(s=>(s.Paper,s.Pen)).Distinct().Take(17).Count()<=16 &&
-                    ScaledEditor(rows,fmt,new MonoRaster(width+64),token,independentCells:true) is { } decoded)
+                List<TextLineRegion>? decoded=null;
+                if(group.Key>=0 && rows.Count>=6 && rows.Select(s=>(s.Paper,s.Pen)).Distinct().Take(17).Count()<=16)
+                {
+                    var raster=new MonoRaster(width+64);
+                    decoded=ScaledEditor(rows,fmt,raster,token,independentCells:true);
+                    // A dark status grid can contain only short readings, with
+                    // no long line to establish the editor's character pitch.
+                    // Repeated badges establish the rows. Require the mono
+                    // grid proof across every occupied body cell, including
+                    // those with no native text. The proportional header was
+                    // already processed as its own group.
+                    if(decoded==null && !borderless && badges.Count>0 && rows.All(s=>s.W<100 &&
+                        s.Paper<128 && s.Pen>s.Paper))
+                        decoded=ReadMonoGridCells(rows,0,fmt,raster,token);
+                }
+                if(decoded!=null)
                 {
                     for(int i=0;i<rows.Count;i++)
                     {

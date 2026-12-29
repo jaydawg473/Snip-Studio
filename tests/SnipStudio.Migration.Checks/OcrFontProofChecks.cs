@@ -9,6 +9,7 @@ internal static partial class Program
         CheckFontProofMissingCell();
         CheckRepeatedGridInitial();
         CheckScaledDialogIcon();
+        CheckInlineIdentifier();
         foreach (var (face, hint, dark) in new[]
         {
             ("Arial", TextRenderingHint.AntiAliasGridFit, false),
@@ -72,6 +73,34 @@ internal static partial class Program
                     $"{face} editable rows and selection agree, including repeated reads and protected text");
             }
         }
+    }
+
+    private static void CheckInlineIdentifier()
+    {
+        const string raw = "Use revision OB-I now";
+        const string expected = "Use revision 0B-1 now";
+        using var image = new Bitmap(300, 50);
+        using (var g = Graphics.FromImage(image))
+        using (var font = new Font("Calibri", 20, GraphicsUnit.Pixel))
+        using (var format = StringFormat.GenericTypographic)
+        {
+            g.Clear(Color.White);
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.DrawString(expected, font, Brushes.Black, 12, 10.25f, format);
+        }
+        var box = new Rectangle(10, 10, 230, 26);
+        TextRecognitionResult Read(bool protect)
+        {
+            var read = new TextRecognitionResult { Available = true, Text = raw, RawText = raw };
+            read.Lines.Add(InterruptedLine(raw, box, ("Use", box), ("revision", box), ("OB-I", box), ("now", box)));
+            if (protect) read.ProtectedGraphics.Add(box);
+            OcrFontProof.FinishWindow(read, image, CancellationToken.None);
+            return read;
+        }
+        var result = Read(false);
+        Check(result.Text == expected && result.RawText == raw && result.Lines.Single().Words.Any(w => w.Text == "0B-1"),
+            "Inline identifier repair preserves the original read and updates the selectable word");
+        Check(Read(true).Text == raw, "Inline identifier recovery leaves protected graphics alone");
     }
 
     private static void CheckScaledDialogIcon()

@@ -345,6 +345,97 @@ internal static partial class OcrFontProof
         }
     }
 
+    // Archive and disk tools can right-align several size columns. Treat
+    // their headers as anchors only when each has a quorum of numeric cells.
+    private static void ReviewStorageColumns(TextRecognitionResult result, Bitmap source,
+        List<TextLineRegion> header, List<TextLineRegion>[] body, float pitch, CancellationToken token)
+    {
+        var labels=body.Select(r=>r[0]).ToArray();
+        if (labels.Any(l=>Math.Abs(l.Bounds.Left-labels[0].Bounds.Left)>4) ||
+            labels.Count(l=>Regex.IsMatch(l.Text,@"\.[a-zA-Z0-9]{1,10}\z"))<4) return;
+        var fields=body.SelectMany(r=>r.Skip(1)).Where(l=>StorageSize.IsMatch(l.Text)).ToArray();
+        var anchors=header.Skip(1).Select(h=>fields.Where(l=>Math.Abs(l.Bounds.Right-h.Bounds.Right)<=5).ToArray())
+            .Where(a=>a.Length>=4 && a.Length*2>=body.Length).ToArray();
+        if (anchors.Length is <2 or >4) return;
+        var frame=new Rectangle(Point.Empty,source.Size);
+        using var canvas=new Bitmap(1100,Cell);
+        using var g=Graphics.FromImage(canvas);
+        using var format=StringFormat.GenericTypographic;
+        format.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
+        var budget=new WorkBudget();
+        var samples=new List<Strip>();
+        foreach (var item in fields.Take(8))
+        {
+            var box=Rectangle.Ceiling(RectangleF.Inflate(item.Bounds,3,3));
+            if (box.Width<200 && frame.Contains(box) && Crop(source,item,box) is { } strip) samples.Add(strip);
+        }
+        if (samples.Count<3) return;
+        var seeds=samples.Take(3).ToArray();
+        int probes=0;
+        foreach (var anchor in anchors)
+        {
+            int right=(int)Math.Ceiling(anchor.Max(l=>l.Bounds.Right));
+            int left=(int)anchor.Min(l=>l.Bounds.Left)-7;
+            if (left<1 || right-left>180) continue;
+            foreach (var row in body)
+            {
+                token.ThrowIfCancellationRequested();
+                if (row.Any(anchor.Contains)) continue;
+                int y=(int)Math.Round(row.Average(l=>l.Bounds.Top+l.Bounds.Height/2));
+                int half=(int)(pitch*.42);
+                var box=Rectangle.FromLTRB(left,y-half,right+4,y+half);
+                if (!frame.Contains(box) || result.ProtectedGraphics.Any(p=>p.IntersectsWith(box)) ||
+                    result.Lines.Any(l=>l.ExcludedGraphicBounds.IntersectsWith(box))) continue;
+                var existing=result.Lines.Where(l=>l.Bounds.IntersectsWith(box)).ToArray();
+                if (existing.Length>1 || existing.Length==1 && (!row.Contains(existing[0]) ||
+                    !existing[0].RecognitionClipBounds.IsEmpty || !box.Contains(Rectangle.Ceiling(existing[0].Bounds)) ||
+                    !Regex.IsMatch(existing[0].Text,@"\A[IlO]\s?[KMGT]i?B\z"))) continue;
+                var line=new TextLineRegion { Text="" };
+                if (Crop(source,line,box) is not { } strip || Math.Abs(strip.Area.Right-right)>4 ||
+                    ++probes>8 || budget.Exhausted ||
+                    !ReadProportionalCells(new[]{strip},seeds,canvas,g,format,budget,token) ||
+                    !StorageSize.IsMatch(line.Text)) continue;
+                line.RecognitionClipBounds=Rectangle.Inflate(strip.Area,1,1);
+                if (existing.Length==1) result.Lines[result.Lines.IndexOf(existing[0])]=line;
+                else result.Lines.Add(line);
+                result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
+            }
+        }
+
+        // A wrapped or misread path may still have the same final component
+        // as another item. Accept a proposed repair only when the entire
+        // path reproduces the source pixels, including all separators.
+        int attempts=0;
+        foreach (var name in labels)
+        {
+            int split=name.Text.LastIndexOf('\\');
+            if (split<1 || !name.ExcludedGraphicBounds.IsEmpty || !name.RecognitionClipBounds.IsEmpty ||
+                Regex.IsMatch(name.Text,@"\.[A-Za-z0-9]{1,10}\z")) continue;
+            int y=(int)Math.Round(name.Bounds.Top+name.Bounds.Height/2);
+            int half=(int)(pitch*.42);
+            var box=Rectangle.FromLTRB((int)name.Bounds.Left-4,y-half,
+                (int)Math.Ceiling(name.Bounds.Right)+18,y+half);
+            if (box.Width>1024 || !frame.Contains(box) || result.ProtectedGraphics.Any(p=>p.IntersectsWith(box)) ||
+                result.Lines.Any(l=>l!=name && l.Bounds.IntersectsWith(box))) continue;
+            string prefix=name.Text[..(split+1)].Replace(" ","");
+            string fragment=name.Text[(split+1)..].Replace(" ","");
+            if (fragment.Length<4) continue;
+            var leaves=labels.Select(l=>l.Text[(l.Text.LastIndexOf('\\')+1)..])
+                .Where(s=>s.StartsWith(fragment[..4],StringComparison.Ordinal) &&
+                    Regex.IsMatch(s,@"\.[A-Za-z0-9]{1,10}\z")).Distinct().Take(2).ToArray();
+            if (leaves.Length!=1 || ++attempts>3) continue;
+            var proposal=new TextLineRegion { Text=prefix+leaves[0] };
+            if (Crop(source,proposal,box) is not { } strip || budget.Exhausted ||
+                !ReadProportionalCells(new[]{strip},seeds,canvas,g,format,budget,token) ||
+                proposal.Text!=prefix+leaves[0]) continue;
+            name.Text=proposal.Text;
+            name.Bounds=proposal.Bounds;
+            name.Words.Clear();
+            name.Words.AddRange(proposal.Words);
+            result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
+        }
+    }
+
     // A borderless list can drop small, right-aligned fields and return
     // repeated leading icons as words. Require a regular row pitch, several
     // size labels and a full header. Use geometry only to find the crops.
@@ -367,9 +458,13 @@ internal static partial class OcrFontProof
         var body = rows.Skip(1).ToArray();
         int columns = rows[0].Count;
         float pitch = (Middle(body[^1][0])-Middle(body[0][0]))/(body.Length-1);
-        if (pitch is < 15 or > 56 || body.Where((row,i) => row.Count < columns-1 || row.Count > columns ||
-            Math.Abs(Middle(row[0])-Middle(body[0][0])-i*pitch) > pitch*.2 ||
-            Math.Abs(row[1].Bounds.Left-body[0][1].Bounds.Left) > 4).Any()) return;
+        if (pitch is < 15 or > 56 || body.Where((row,i) => row.Count < Math.Max(2,columns-2) ||
+            row.Count > columns || Math.Abs(Middle(row[0])-Middle(body[0][0])-i*pitch) > pitch*.2).Any()) return;
+        if (body.Any(row => row.Count < columns-1 || Math.Abs(row[1].Bounds.Left-body[0][1].Bounds.Left) > 4))
+        {
+            ReviewStorageColumns(result,source,rows[0],body,pitch,token);
+            return;
+        }
         float start = body.Select(row => row[0].Bounds.Left).Order().ElementAt(body.Length/2);
         var aligned = body.Select(row => row[0]).Where(l => Math.Abs(l.Bounds.Left-start) < 3).ToArray();
         if (aligned.Length < 4) return;

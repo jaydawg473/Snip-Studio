@@ -33,7 +33,7 @@ Sets B–Q contain 182 synthetic Windows screenshots labeled independently befor
 * Q (12) adds status icons, mixed-duration media, a dark log, tabs, forms and a threaded conversation. First run on 121132a passed 0 of 12 complete screens.
 
 * R (12) adds synthetic desktop screens with mixed text, filenames, dark backgrounds, icons and sparse tables. First run on c6a4d91 passed 4 of 12 complete screens.
-* S (12) is a separate synthetic holdout created after the first R run. Its 289 reference text entries and 214 table cells were frozen on 2026-12-29. Count the first result separately from subsequent regression runs.
+* S (12) is a separate synthetic holdout created after the first R run. Its 289 reference text entries and 214 table cells were frozen on 2026-12-29. First run on fa6a887 passed 6 of 12 complete screens.
 
 Run all eighteen sets separately with different output folders. Set `$set` to B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R or S. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
 
