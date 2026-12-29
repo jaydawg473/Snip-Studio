@@ -629,14 +629,15 @@ public sealed partial class MainWindow : Window
         CropContextBar.Visibility = crop ? Visibility.Visible : Visibility.Collapsed;
         InkContextBar.Visibility = drawShape || ink || eraser ? Visibility.Visible : Visibility.Collapsed;
         InkColorContainer.Visibility = StrokeEyedropperButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
-        bool block = selectedTool == PreviewTool.Highlighter && Viewport.BlockHighlighter;
-        StrokeWidthContainer.Visibility = ink && !block ? Visibility.Visible : Visibility.Collapsed;
+        bool showStrokeWidth = ink && (selectedTool != PreviewTool.Highlighter || highlightMode == HighlightMode.Freehand);
+        StrokeWidthContainer.Visibility = showStrokeWidth ? Visibility.Visible : Visibility.Collapsed;
         RectangleButton.Visibility = EllipseButton.Visibility = LineButton.Visibility = ArrowButton.Visibility =
                 drawShape ? Visibility.Visible : Visibility.Collapsed;
         DrawLinePatternContainer.Visibility = drawShape && !editingShape ? Visibility.Visible : Visibility.Collapsed;
         ShowLinePattern(DrawLinePatternButton, drawingLinePattern);
         SnapHighlighterContainer.Visibility = ink && selectedTool == PreviewTool.Highlighter ? Visibility.Visible : Visibility.Collapsed;
-        InlineStrokePreviewContainer.Visibility = ink && !block && selectedTool is (PreviewTool.Pen or PreviewTool.Highlighter) ? Visibility.Visible : Visibility.Collapsed;
+        InlineStrokePreviewContainer.Visibility = showStrokeWidth && selectedTool is (PreviewTool.Pen or PreviewTool.Highlighter)
+            ? Visibility.Visible : Visibility.Collapsed;
         EraserSizeContainer.Visibility = EraseAllContainer.Visibility = eraser ? Visibility.Visible : Visibility.Collapsed;
         ContextRow.Visibility = session.HasImage && !contextDismissed && (ink || text || eraser || textActions || objectControls || crop) ? Visibility.Visible : Visibility.Collapsed;
         string closeLabel = textActions ? "Close text actions" : crop ? "Cancel crop" : "Close tool options";
