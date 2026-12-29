@@ -73,6 +73,32 @@ internal static partial class Program
                 $"Keep every line, margin and fixed control exactly once in a sparse chat with {name}");
         }
 
+        // Redraw the one shared line between positions. In the second pair
+        // the only usable line lies in the lower quarter of the first view.
+        using (var phased = BlendAdjacentChatRows(page))
+        {
+            int position = 0;
+            long clock = 0;
+            var driver = new ScrollingCaptureDriver
+            {
+                ReadFrame = () => (position == step ? phased : page).Clone(
+                    new Rectangle(0, position, width, height), page.PixelFormat),
+                ScrollWheel = delta =>
+                {
+                    position = Math.Clamp(position - Math.Sign(delta) * Math.Abs(delta), 0, end);
+                    return true;
+                },
+                CheckInterruption = () => null!,
+                DelayAsync = (ms, _) => { clock += ms; return Task.CompletedTask; },
+                ElapsedMilliseconds = () => clock
+            };
+            using var result = await new ScrollingCaptureService().CaptureSessionAsync(area, driver, null!, CancellationToken.None);
+            Check(position == end && result.Height == page.Height &&
+                result.EndReason == ScrollingCaptureEndReason.ScrollingStalled &&
+                FirstMismatchedChatRow(page, phased, result.Image, page.Height) == -1,
+                $"Keep all lines through alternating sparse redraws ({result.FrameCount} views, {result.EndReason})");
+        }
+
         async Task CheckRefusedAsync(int deltaY, bool changeContent)
         {
             long clock = 0;

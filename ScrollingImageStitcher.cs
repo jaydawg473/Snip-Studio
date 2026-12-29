@@ -213,7 +213,7 @@ namespace SnipStudio
                         if (best == null && measured == null) best = FindMatch(previous, next, top, bottom, true, null);
                     }
                 }
-                if (best == null)
+                if (best == null || LostLineBelowJoin(previous, next, bottom, best.Offset))
                     return Result(ScrollingAppendStatus.NoReliableOverlap, 0, 0, 0, "A unique overlap could not be confirmed. The accepted image has been kept.");
 
                 long proposedHeight = (long)Height + best.Offset;
@@ -395,6 +395,41 @@ namespace SnipStudio
             return 0;
         }
 
+        // The seam can be above a floating button. Do not replace a line
+        // below it if the ink neither moved with the document nor stayed
+        // pinned on screen. Ignore narrow transients such as the arrow.
+        private static bool LostLineBelowJoin(SampleFrame a, SampleFrame b, int bottom, int shift)
+        {
+            if (bottom == 0) return false;
+            int stride = a.Columns * 3, missing = 0, last = -4;
+            for (int y = a.Height - bottom; y < a.Height; y++)
+            {
+                int start = a.Columns, end = 0, count = 0;
+                for (int x = 1; x < a.Columns; x++)
+                {
+                    int p = y * stride + x * 3;
+                    int value = Brightness(a.Pixels, p);
+                    if (Math.Abs(value - Brightness(a.Pixels, p - 3)) < 4 * 48 ||
+                        Math.Abs(value - Brightness(b.Pixels, p)) < 4 * 36) continue;
+                    int moved = p - shift * stride;
+                    if (Math.Abs(value - Brightness(b.Pixels, moved)) < 4 * 72) continue;
+                    start = Math.Min(start, x);
+                    end = x;
+                    count++;
+                }
+                if (count < 5 || end - start < a.Columns / 7) continue;
+                if (y - last > 3) missing = 0;
+                if (++missing >= 4) return true;
+                last = y;
+            }
+            return false;
+        }
+
+        private static int Brightness(byte[] pixels, int p)
+        {
+            return pixels[p] + 2 * pixels[p + 1] + pixels[p + 2];
+        }
+
         private static int StableEdge(SampleFrame a, SampleFrame b, bool fromTop)
         {
             // A chat composer can occupy more than a quarter of the viewport.
@@ -427,10 +462,28 @@ namespace SnipStudio
             top = Math.Max(Math.Min(48, height / 16), StableEdge(previous, next, true));
             bottom = Math.Max(height / 4, StableEdge(previous, next, false));
             int body = height - top - bottom;
-            if (height < 160 || body < 96 || previous.Columns < 48) return false;
-            int maximum = Math.Min(MaximumOffset(height, body), body - 64);
+            if (height < 160 || previous.Columns < 48) return false;
             var a = new EdgeProfile(previous);
             var b = new EdgeProfile(next);
+            int winner = body < 96 ? 0 : MovingBands(a, b, height, top, bottom);
+            if (winner == 0)
+            {
+                // In a sparse chat the only common line may be near the
+                // bottom. Search beyond the normal control margin and check
+                // the entire newly exposed overlap, including blank rows.
+                bottom = Math.Max(1, StableEdge(previous, next, false));
+                top = Math.Max(1, StableEdge(previous, next, true));
+                winner = SingleMovingLine(a, b, height, top, bottom);
+            }
+            if (winner <= 0 || !RedrawnRowsAgree(first, second, top, bottom, winner)) return false;
+            offset = winner;
+            return true;
+        }
+
+        private static int MovingBands(EdgeProfile a, EdgeProfile b, int height, int top, int bottom)
+        {
+            int body = height - top - bottom;
+            int maximum = Math.Min(MaximumOffset(height, body), body - 64);
             int[] votes = new int[maximum + 1], firstRow = new int[maximum + 1], lastRow = new int[maximum + 1];
             int step = Math.Max(8, (body + 47) / 48);
             int winner = 0;
@@ -449,13 +502,31 @@ namespace SnipStudio
                 lastRow[shift] = row;
                 if (votes[shift] > votes[winner]) winner = shift;
             }
-            if (votes[winner] < 3 || lastRow[winner] - firstRow[winner] < Math.Min(80, body / 6)) return false;
+            if (votes[winner] < 3 || lastRow[winner] - firstRow[winner] < Math.Min(80, body / 6)) return 0;
             for (int shift = 1; shift <= maximum; shift++)
                 if (Math.Abs(shift - winner) > 1 && votes[shift] >= 2 && votes[shift] * 3 >= votes[winner])
-                    return false;
-            if (!RedrawnRowsAgree(first, second, top, bottom, winner)) return false;
-            offset = winner;
-            return true;
+                    return 0;
+            return winner;
+        }
+
+        private static int SingleMovingLine(EdgeProfile a, EdgeProfile b, int height, int top, int bottom)
+        {
+            int maximum = MaximumOffset(height, height - top - bottom);
+            if (maximum < 1) return 0;
+            int examined = 0, winner = 0, votes = 0;
+            for (int row = Math.Max(3, top); row < height - bottom; row++)
+            {
+                if (b.Power[row] < 12000) continue;
+                if (++examined > 96) return 0;
+                // Search outside the cropped overlap as well. Another copy
+                // of the line in the margins makes the displacement ambiguous.
+                int shift = a.UniqueShift(b, row, Math.Min(height - row - 4, height * 4 / 5));
+                if (shift <= 0 || shift > maximum || row + shift >= height - bottom) continue;
+                if (winner != 0 && winner != shift) return 0;
+                winner = shift;
+                votes++;
+            }
+            return votes >= 6 ? winner : 0;
         }
 
         // Keep signed horizontal edges instead of hashes of thresholded
@@ -480,7 +551,7 @@ namespace SnipStudio
                     for (int x = 0; x < columns; x++)
                     {
                         int p = y * stride + 3 * x;
-                        int value = Luma(frame.Pixels, p - stride) + 2 * Luma(frame.Pixels, p) + Luma(frame.Pixels, p + stride);
+                        int value = Brightness(frame.Pixels, p - stride) + 2 * Brightness(frame.Pixels, p) + Brightness(frame.Pixels, p + stride);
                         float edge = x == 0 ? 0 : (value - last) / 16f;
                         edges[y * columns + x] = edge;
                         energy[y] += edge * edge;
@@ -489,11 +560,6 @@ namespace SnipStudio
                 }
                 for (int y = 3; y < frame.Height - 3; y++)
                     for (int r = y - 2; r <= y + 2; r++) Power[y] += energy[r];
-            }
-
-            private static int Luma(byte[] pixels, int p)
-            {
-                return pixels[p] + 2 * pixels[p + 1] + pixels[p + 2];
             }
 
             internal int UniqueShift(EdgeProfile other, int row, int limit)

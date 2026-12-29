@@ -37,8 +37,9 @@ internal static partial class Program
             }
         }
 
-        foreach (bool reflow in new[] { false, true })
+        foreach (string scenario in new[] { "scroll", "reflow", "removed line" })
         {
+            bool reflow = scenario == "reflow", removedLine = scenario == "removed line";
             int position = 0, moves = 0;
             long clock = 0;
             var commands = new List<int>();
@@ -48,6 +49,15 @@ internal static partial class Program
             {
                 var frame = page.Clone(new Rectangle(0, position, width, height), page.PixelFormat);
                 using var g = Graphics.FromImage(frame);
+                if (removedLine)
+                {
+                    // A real line below the y=699 join, well above the composer.
+                    // After a 100px scroll its place at y=620 is empty. Keep
+                    // the surrounding document and both margins unchanged.
+                    g.FillRectangle(Brushes.White, 60, 714 - position, 700, 30);
+                    if (position == 0)
+                        g.DrawString("Keep this visible reply in the capture.", heading, Brushes.Black, 78, 720);
+                }
                 if (reflow && position != 0)
                 {
                     // The lines above and below the inserted reply have
@@ -83,8 +93,8 @@ internal static partial class Program
                     commands.Add(delta);
                     // Acceleration carries the first notch beyond the available
                     // overlap. Reverse by exactly that amount on rollback.
-                    int distance = commands.Count <= 2 ? 800 : Math.Abs(delta) * 5 / 6;
-                    if (delta < 0 && commands.Count > 3 && position < end)
+                    int distance = !removedLine && commands.Count <= 2 ? 800 : Math.Abs(delta) * 5 / 6;
+                    if (!removedLine && delta < 0 && commands.Count > 3 && position < end)
                         distance += ++moves % 2 == 1 ? -1 : 1;
                     int old = position;
                     position = Math.Clamp(old - Math.Sign(delta) * distance, 0, end);
@@ -99,6 +109,14 @@ internal static partial class Program
             using var first = Read();
             using var result = await new ScrollingCaptureService().CaptureSessionAsync(
                 area, driver, null!, CancellationToken.None);
+            if (removedLine)
+            {
+                Check(commands.SequenceEqual(new[] { -120, 120, -60, 60, -30 }) &&
+                    result.EndReason == ScrollingCaptureEndReason.NoReliableOverlap && result.FrameCount == 1 &&
+                    added.Count == 0 && ScrollingCaptureService.FramesIdentical(first, result.Image),
+                    $"Reject a disappearing reply below the join on 100, 50 and 25px moves ({result.FrameCount}, {result.EndReason})");
+                continue;
+            }
             Check(commands.Take(3).SequenceEqual(new[] { -120, 120, -60 }),
                 "The 800px overshoot is reversed before a smaller wheel request");
             if (reflow)

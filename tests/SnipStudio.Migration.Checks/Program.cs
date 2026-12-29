@@ -26,6 +26,26 @@ internal static partial class Program
         if (args is ["--scroll-review-smoke"]) return CheckScrollReviewWindow();
         if (args.Length == 2 && args[0] == "--scroll-overlay-replay") return CheckOverlayReplay(args[1]);
         if (args.Length == 2 && args[0] == "--chat-card-replay") return CheckChatCardReplay(args[1]);
+        if (args.Length == 2 && args[0] == "--long-list-replay") return CheckLongListReplay(args[1]);
+        if (args is ["--scroll-motion-check"])
+        {
+            int failures = 0;
+            foreach (Func<Task> check in new Func<Task>[] { CheckSparseChatJoinAsync, CheckChatFadeAsync,
+                CheckChatMotionAsync, CheckFloatingFooterAsync })
+            {
+                try
+                {
+                    check().GetAwaiter().GetResult();
+                    Console.WriteLine(check.Method.Name + " passed");
+                }
+                catch (InvalidOperationException error)
+                {
+                    failures++;
+                    Console.Error.WriteLine(check.Method.Name + " failed. " + error.Message);
+                }
+            }
+            return failures == 0 ? 0 : 1;
+        }
         if (args.Length == 5 && args[0] == "--scroll-replay" &&
             int.TryParse(args[3], out int xShift) && int.TryParse(args[4], out int yShift))
             return CheckScrollReplay(args[1], args[2], xShift, yShift);
