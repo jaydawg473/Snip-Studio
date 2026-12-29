@@ -77,7 +77,8 @@ internal static partial class OcrFontProof
         using var g = Graphics.FromImage(canvas);
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         string original = strip.Row.Text;
-        int prefix = Math.Min(8, changes[0].Position);
+        // Font hinting can change if a word is truncated. Render the complete
+        // line even for the cheap leading-edge check.
         foreach (string family in new[] { "Segoe UI", "Calibri", "Arial", "Tahoma" })
         {
             using var basis = new Font(family, 16, GraphicsUnit.Pixel);
@@ -95,12 +96,12 @@ internal static partial class OcrFontProof
                         g.Clear(paper);
                         g.DrawString(value, font, brush, Pad, Pad + phase / 4f, format);
                         g.Flush();
-                        int width = partial ? Math.Min(156, canvas.Width) : canvas.Width;
+                        int width = partial ? Math.Min(56, canvas.Width) : canvas.Width;
                         var buffer = TextRecognition.ReadPixels(canvas, new Rectangle(0, 0, width, Cell));
                         var rect = Bounds(buffer, width, 0, width, strip.Paper);
                         if (rect.Width < 10 || rect.Bottom >= Cell - 1 || rect.Height > strip.H ||
                             !partial && rect.Size != strip.Area.Size) return false;
-                        int length = partial ? Math.Min(rect.Width - 4, strip.W) : strip.W;
+                        int length = partial ? Math.Min(20, Math.Min(rect.Width, strip.W)) : strip.W;
                         for (int offset = 0; offset <= strip.H - rect.Height; offset++)
                         {
                             int y = 0;
@@ -110,7 +111,7 @@ internal static partial class OcrFontProof
                         }
                         return false;
                     }
-                    if (!Matches(original[..prefix], true)) continue;
+                    if (!Matches(original, true)) continue;
                     if (Matches(original, false)) return false;
                     string? winner = null;
                     for (int mask = 1; mask < (1 << changes.Count); mask++)
