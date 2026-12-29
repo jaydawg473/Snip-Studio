@@ -115,7 +115,7 @@ internal static partial class OcrFontProof
             g.Clear(Color.White);
             for (int i=0;i<95;i++)
                 DrawCell(g,((char)(i+32)).ToString(),font,i*Cell+Pad,Color.Black,Color.White);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             var atlas=TextRecognition.ReadPixels(canvas);
             var letters=new Dictionary<string,char>(StringComparer.Ordinal);
             // One column on each side can overlap a neighbour. These
@@ -159,7 +159,7 @@ internal static partial class OcrFontProof
                     if (!budget.Reserve(span)) return false;
                     g.Clear(Color.White);
                     DrawCell(g,text,font,Pad,Color.Black,Color.White);
-                    g.Flush();
+                    g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                     var proof=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,span,Cell));
                     bool exact=true;
                     for (int y=0;exact && y<step;y++)

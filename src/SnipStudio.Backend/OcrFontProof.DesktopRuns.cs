@@ -172,7 +172,7 @@ internal static partial class OcrFontProof
             g.Clear(Gray(s.Paper));
             if (face.Gdi) DrawCell(g,sample,font,Pad,ink.Color,Gray(s.Paper),face.Transparent);
             else g.DrawString(sample,font,ink,Pad,Pad,format);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             var bytes = TextRecognition.ReadPixels(canvas);
             Rectangle box = Bounds(bytes,canvas.Width,0,canvas.Width,s.Paper);
             if (box.Height > s.H || box.Width > s.W || box.Width < 5) continue;
@@ -417,7 +417,7 @@ internal static partial class OcrFontProof
         draw.Clear(Gray(run.Paper));
         draw.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         draw.DrawString(hint, font, brush, Pad, Pad, format);
-        draw.Flush();
+        draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         var pixels = TextRecognition.ReadPixels(canvas);
         var box = Bounds(pixels, canvas.Width, 0, canvas.Width, run.Paper);
         if (box.Size != run.Area.Size) return null;
@@ -666,7 +666,7 @@ internal static partial class OcrFontProof
                     using var brush = new SolidBrush(Gray(pen));
                     draw.Clear(Gray(run.Paper));
                     draw.DrawString(value,font,brush,Pad,Pad,fmt);
-                    draw.Flush();
+                    draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                     var p = TextRecognition.ReadPixels(proofCanvas);
                     var b = Bounds(p,proofCanvas.Width,0,proofCanvas.Width,run.Paper);
                     if (b.Size != run.Area.Size) return false;
@@ -870,7 +870,7 @@ internal static partial class OcrFontProof
             {
                 g.Clear(paper);
                 g.DrawIcon(icon,new Rectangle(1,top,box.Width,box.Height));
-                g.Flush();
+                g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                 if (source.AsSpan().SequenceEqual(TextRecognition.ReadPixels(sample, clip))) return true;
             }
             return false;

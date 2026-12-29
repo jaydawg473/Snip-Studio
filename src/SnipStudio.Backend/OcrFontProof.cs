@@ -13,8 +13,21 @@ namespace SnipStudio;
 // Re-read flat Windows text when its actual typeface can be recovered.
 // No dictionary or identifier pattern. A complete rendered line must
 // reproduce the original ink, including punctuation and inter-word gaps.
+// Finish each draw synchronously before comparing its pixels or reusing
+// the canvas. A parameterless Flush can return while work is pending.
 internal static partial class OcrFontProof
 {
+    // Each proof owns its layout. Neither alignment nor wrap flags from
+    // another drawing operation should affect the width of a candidate.
+    internal static StringFormat CreateProofFormat(StringFormatFlags extra = 0)
+    {
+        using var template = StringFormat.GenericTypographic;
+        var format = (StringFormat)template.Clone();
+        format.LineAlignment = format.Alignment = StringAlignment.Near;
+        format.FormatFlags |= extra;
+        return format;
+    }
+
     private sealed record Strip(TextLineRegion Row, Rectangle Area, byte[] Ink, byte Paper, byte Pen)
     {
         internal int W => Area.Width;
@@ -171,7 +184,7 @@ internal static partial class OcrFontProof
                         using var brush = new SolidBrush(Gray(tone.Pen));
                         g.Clear(Gray(strip.Paper));
                         g.DrawString(text, font, brush, Pad, Pad);
-                        g.Flush();
+                        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                         var pixels = TextRecognition.ReadPixels(canvas);
                         var ink = Bounds(pixels, canvas.Width, 0, canvas.Width, strip.Paper);
                         if (ink.Size != strip.Area.Size || ink.Right >= canvas.Width - 1 || ink.Bottom >= canvas.Height - 1) continue;
@@ -325,7 +338,7 @@ internal static partial class OcrFontProof
             {
                 g.Clear(Gray(strip.Paper));
                 g.DrawString(text, font, brush, Pad, Pad, format);
-                g.Flush();
+                g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                 byte[] bytes = TextRecognition.ReadPixels(canvas);
                 var area = Bounds(bytes, canvas.Width, 0, canvas.Width, strip.Paper);
                 if (area.Size != strip.Area.Size || area.Right >= canvas.Width - 1) return false;
@@ -533,7 +546,7 @@ internal static partial class OcrFontProof
                     using var brush = new SolidBrush(Gray(s.Pen));
                     g.Clear(Gray(s.Paper));
                     g.DrawString(s.Row.Text[..3], font, brush, Pad, Pad, format);
-                    g.Flush();
+                    g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                     var p = TextRecognition.ReadPixels(canvas);
                     var r = Bounds(p, canvas.Width, 0, canvas.Width, s.Paper);
                     int n = r.Width - 2;
@@ -574,7 +587,7 @@ internal static partial class OcrFontProof
             if (gdi) DrawCell(g, value, font, i*Cell + Pad, brush.Color, Gray(bg), transparent);
             else g.DrawString(value, font, brush, i*Cell + Pad, Pad + baselineOffset, fmt);
         }
-        g.Flush();
+        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         var p = TextRecognition.ReadPixels(canvas);
         var glyphs = new List<Glyph>();
         for (int i = 0; i < count; i++)

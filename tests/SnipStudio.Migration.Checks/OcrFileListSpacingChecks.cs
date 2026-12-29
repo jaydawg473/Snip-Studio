@@ -7,6 +7,12 @@ internal static partial class Program
     private static void CheckFileListSpacing()
     {
         using var bitmap = new Bitmap(470, 140);
+        using var label = OcrFontProof.CreateProofFormat(StringFormatFlags.NoWrap);
+        label.LineAlignment = label.Alignment = StringAlignment.Center;
+        using var token = OcrFontProof.CreateProofFormat();
+        Check(token.Alignment == StringAlignment.Near && token.LineAlignment == StringAlignment.Near &&
+            token.Trimming == StringTrimming.None && !token.FormatFlags.HasFlag(StringFormatFlags.NoWrap),
+            "Centered field layout cannot change file and date layout or wrap rules");
         using var font = new Font("Arial", 18, GraphicsUnit.Pixel);
         var result = new TextRecognitionResult { Available = true };
         using (var g = Graphics.FromImage(bitmap))

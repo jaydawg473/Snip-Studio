@@ -136,7 +136,7 @@ internal static partial class OcrFontProof
             for (int k = 0; k < letters; k++)
                 graphics.DrawString(((char)(33 + k)).ToString(), font, brush,
                     new RectangleF(k * cellWidth, 0, cellWidth, cellHeight), format);
-            graphics.Flush();
+            graphics.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             byte[] raster = TextRecognition.ReadPixels(atlas);
             for (int k = 0; k < samples.Length; k++) samples[k] = (255 - raster[k * 4 + 1]) / 255d;
             for (int phaseX = -1; phaseX <= 1; phaseX++)

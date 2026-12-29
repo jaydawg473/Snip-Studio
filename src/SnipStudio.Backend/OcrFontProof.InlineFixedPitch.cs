@@ -57,7 +57,7 @@ internal static partial class OcrFontProof
                     float dx = (phase % 4) * .25f, dy = (phase / 4) * .25f;
                     probe.Clear(Gray(strip.Paper));
                     probe.DrawString(native[..5], font, brush, Pad + dx, Pad + dy, format);
-                    probe.Flush();
+                    probe.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                     var bytes = TextRecognition.ReadPixels(sample);
                     var area = Bounds(bytes, sample.Width, 0, sample.Width, strip.Paper);
                     if (area.Width < 12 || area.Width > strip.W || area.Height > strip.H ||

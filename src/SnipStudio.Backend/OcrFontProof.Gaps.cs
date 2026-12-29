@@ -88,7 +88,7 @@ internal static partial class OcrFontProof
                         g.Clear(paper);
                         if (gdi) DrawCell(g,value,font,Pad,brush.Color,paper);
                         else g.DrawString(value,font,brush,Pad,Pad,format);
-                        g.Flush();
+                        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                         var bytes = TextRecognition.ReadPixels(canvas);
                         var box = Bounds(bytes,canvas.Width,0,canvas.Width,s.Paper);
                         if (box.Size != s.Area.Size || box.Right >= canvas.Width-1 || box.Bottom >= Cell-1) continue;

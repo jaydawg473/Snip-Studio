@@ -111,7 +111,7 @@ internal static partial class OcrFontProof
                     draw.Clear(Gray(strip.Paper));
                     using var brush = new SolidBrush(Gray(strip.Pen));
                     draw.DrawString(prefix, font, brush, Pad, Pad, format);
-                    draw.Flush();
+                    draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                     var box = Bounds(TextRecognition.ReadPixels(canvas), canvas.Width, 0, canvas.Width, strip.Paper);
                     return box.Width + 1;
                 }

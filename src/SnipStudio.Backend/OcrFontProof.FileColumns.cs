@@ -838,7 +838,8 @@ internal static partial class OcrFontProof
         StringFormat? format = null, Color? inkColor = null)
     {
         var area = s.Area;
-        Color bg = source.GetPixel(area.Left-2,area.Top);
+        if (area.Left < 1) return false;
+        Color bg = source.GetPixel(Math.Max(0, area.Left - 2), area.Top);
         var original = TextRecognition.ReadPixels(source,area);
         int r = bg.R, b = bg.B;
         for (int i = 0; i < original.Length; i += 4)
@@ -854,7 +855,7 @@ internal static partial class OcrFontProof
             using var brush = new SolidBrush(color);
             g.DrawString(text,face,brush,Pad,Pad,format);
         }
-        g.Flush();
+        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         int width = Math.Min(canvas.Width, area.Width+2*Pad+8);
         var pixels = TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
         var ink = Bounds(pixels,width,0,width,s.Paper);
@@ -904,7 +905,7 @@ internal static partial class OcrFontProof
     {
         g.Clear(Gray(s.Paper));
         DrawCell(g, value, face, Pad, Gray(s.Pen), Gray(s.Paper), transparent);
-        g.Flush();
+        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         int width = Math.Min(canvas.Width, s.W + 2 * Pad + 8);
         if (CellWidth(g, value, face) + Pad >= width - 1) return false;
         byte[] pixels = TextRecognition.ReadPixels(canvas, new Rectangle(0, 0, width, Cell));

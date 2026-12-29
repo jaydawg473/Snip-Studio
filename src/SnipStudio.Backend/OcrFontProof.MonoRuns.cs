@@ -446,7 +446,7 @@ internal static partial class OcrFontProof
             if (measured>canvas.Width-2*Pad || Math.Abs(measured-s.W)>size) continue;
             g.Clear(Gray(s.Paper));
             g.DrawString(s.Row.Text,font,brush,Pad,Pad,format);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             var pixels=TextRecognition.ReadPixels(canvas);
             var b=Bounds(pixels,canvas.Width,0,canvas.Width,s.Paper);
             if (b.Size!=s.Area.Size) continue;
@@ -483,7 +483,7 @@ internal static partial class OcrFontProof
             g.Clear(Gray(s.Paper));
             for (int i=0;i<count;i++)
                 g.DrawString(Letter(i).ToString(),font,brush,i*Cell+Pad+offset,Pad+(baseline??0),format);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             var p=TextRecognition.ReadPixels(canvas);
             for (int i=0;i<count;i++)
             {
@@ -947,7 +947,7 @@ internal static partial class OcrFontProof
                 g.FillRectangle(shade,Pad-x0+guide.X,Pad-y0,1,guide.Height);
             }
             g.DrawString(value,font,brush,Pad+horizontal,Pad+baseline,format);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         }
         byte At(int x,int y) => (uint)x < run.W && (uint)y < run.H ?
             run.Ink[y*run.W+x] : run.Paper;

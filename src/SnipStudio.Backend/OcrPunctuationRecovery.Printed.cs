@@ -153,7 +153,7 @@ internal static partial class OcrPunctuationRecovery
             if (columns <= 0 || columns > w || --remaining < 0) return false;
             g.Clear(bg);
             g.DrawString(candidate, fontForMatch, brush, 6, 4, format);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             byte[] test = global::SnipStudio.WinUI.Backend.OcrMonospace.Green(model);
             int width = model.Width, x0 = width, y0 = model.Height;
             for (int y = 0; y < model.Height; y++)

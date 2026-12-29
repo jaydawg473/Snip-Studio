@@ -88,7 +88,7 @@ internal static partial class OcrFontProof
         g.Clear(Color.FromArgb(paper));
         g.DrawLine(brush, left, top, right, bottom);
         g.DrawLine(brush, right, top, left, bottom);
-        g.Flush();
+        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         var expected = TextRecognition.ReadPixels(canvas);
         for (int i = 0; i < data.Length; i++)
             if (Math.Abs(expected[i] - data[i]) > 3) return null;

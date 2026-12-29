@@ -29,22 +29,23 @@ internal static class OcrPrintedToken
         using var model = new Bitmap(crop.Width + 48, 64);
         using var g = Graphics.FromImage(model);
         using var brush = new SolidBrush(Color.FromArgb(fg, fg, fg));
-        using var format = StringFormat.GenericTypographic;
+        using var format = OcrFontProof.CreateProofFormat();
         string? best = null;
         foreach (string face in new[] { "Segoe UI", "Calibri", "Arial", "Tahoma" })
         for (int size = Math.Max(9, ink.Height - 1); size <= Math.Min(32, ink.Height * 2); size++)
         {
             token.ThrowIfCancellationRequested();
             using var font = new Font(face, size, GraphicsUnit.Pixel);
-            if (Math.Abs(g.MeasureString(choices[0], font, 2048, format).Width - ink.Width) > 12) continue;
             foreach (var mode in new[] { TextRenderingHint.ClearTypeGridFit, TextRenderingHint.AntiAliasGridFit })
             {
                 g.TextRenderingHint = mode;
+                // Measure with the hint being tested, independent of the previous font.
+                if (choices.All(s => Math.Abs(g.MeasureString(s, font, 2048, format).Width - ink.Width) > 12)) continue;
                 foreach (var text in choices.Prepend(original))
                 {
                     g.Clear(Color.FromArgb(bg, bg, bg));
                     g.DrawString(text, font, brush, 6, 3, format);
-                    g.Flush();
+                    g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                     byte[] rendered = TextRecognition.ReadPixels(model, new Rectangle(Point.Empty, model.Size));
                     var area = Extract(rendered, model.Width);
                     if (area.Size != ink.Size) continue;

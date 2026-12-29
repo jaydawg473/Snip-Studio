@@ -185,7 +185,7 @@ internal static partial class OcrFontProof
                     if (--remaining < 0) return false;
                     g.Clear(Gray(strip.Paper));
                     g.DrawString(text, font, brush, Pad, Pad, format);
-                    g.Flush();
+                    g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                     var pixels = TextRecognition.ReadPixels(canvas);
                     var box = Bounds(pixels, canvas.Width, 0, canvas.Width, strip.Paper);
                     if (box.Height > strip.H || box.Width < 8 || box.Width > strip.W ||
@@ -255,7 +255,7 @@ internal static partial class OcrFontProof
                     {
                         draw.Clear(Gray(strip.Paper));
                         draw.DrawString(text, font, pen, Pad, Pad, layout);
-                        draw.Flush();
+                        draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                         var pixels = TextRecognition.ReadPixels(canvas);
                         var box = Bounds(pixels, canvas.Width, 0, canvas.Width, strip.Paper);
                         if (box.Size != strip.Area.Size || box.Bottom >= Cell - 1 || box.Right >= canvas.Width - 1) return false;

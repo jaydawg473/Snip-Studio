@@ -131,7 +131,7 @@ internal static partial class OcrFontProof
                         g.Clear(paper);
                         g.DrawString(label, font, brush,
                             new RectangleF(0, 0, canvas.Width - (phase & 1), Cell - (phase >> 1)), format);
-                        g.Flush();
+                        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                         var rendered = TextRecognition.ReadPixels(canvas);
                         var ink = Bounds(rendered, canvas.Width, 0, canvas.Width, strip.Paper);
                         if (ink.Size != strip.Area.Size) continue;

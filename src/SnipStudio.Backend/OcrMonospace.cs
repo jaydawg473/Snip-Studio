@@ -197,7 +197,7 @@ internal static class OcrMonospace
             int width = (int)Math.Floor(sample.Length * advance) - 1;
             g.Clear(Color.FromArgb(bg, bg, bg));
             g.DrawString(sample, font, brush, 4, 0, format);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             var pixels = Green(canvas);
             int ink = 0;
             var columns = new uint[width];
@@ -242,7 +242,7 @@ internal static class OcrMonospace
             var symbol = (char)(32 + i);
             g.Clear(Color.FromArgb(bg, bg, bg));
             g.DrawString(new string(symbol, count), font, brush, 4, 0, format);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             var pixels = Green(bitmap);
             for (int y = 0; y < 32; y++)
                 for (int x = 0; x < width - 4; x++)
@@ -325,7 +325,7 @@ internal static class OcrMonospace
             g.TextRenderingHint = hint;
             g.Clear(Color.FromArgb(bg, bg, bg));
             g.DrawString(bestText, face, ink, 4, 0, format);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             var pixels = Green(canvas);
             int threshold = Math.Abs(bg - fg) * 4 / 10;
             int y0 = Array.FindIndex(pixels, p => Math.Abs(p - bg) >= threshold);

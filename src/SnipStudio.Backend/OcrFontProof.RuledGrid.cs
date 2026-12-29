@@ -212,7 +212,7 @@ internal static partial class OcrFontProof
             using var brush=new SolidBrush(Color.FromArgb(bytes[p+2],bytes[p+1],bytes[p]));
             g.Clear(bg);
             g.DrawString(text,font,brush,new RectangleF(4,0,528,s.Row.RecognitionClipBounds.Height+1),layout);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             int width=s.W+24;
             var bitmap=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
             var ink=Bounds(bitmap,width,0,width,s.Paper);

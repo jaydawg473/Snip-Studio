@@ -815,7 +815,7 @@ internal static partial class OcrFontProof
         if(advance<s.W || advance>s.W+4 || advance+2*Pad>=canvas.Width) return false;
         g.Clear(Gray(s.Paper));
         DrawCell(g,text,face,Pad,Gray(s.Pen),Gray(s.Paper));
-        g.Flush();
+        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
         int width=advance+2*Pad;
         var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
         var full=Bounds(pixels,width,0,width,s.Paper);
@@ -872,7 +872,7 @@ internal static partial class OcrFontProof
             g.Clear(Gray(s.Paper));
             brush.Color=Gray(s.Pen);
             g.DrawString(text,font,brush,Pad,Pad+baselineOffset,layout);
-            g.Flush();
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             int width=s.W+2*Pad+8;
             var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
             var area=Bounds(pixels,width,0,width,s.Paper);
@@ -1079,7 +1079,7 @@ internal static partial class OcrFontProof
                             g.Clear(Gray(s.Paper));
                             brush.Color=Gray(s.Pen);
                             g.DrawString(prefix,font,brush,Pad,Pad+baselineOffset,label ? labelFormat : format);
-                            g.Flush();
+                            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                             int width=s.W+2*Pad+8;
                             var pixels=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
                             return Bounds(pixels,width,0,width,s.Paper).Width;

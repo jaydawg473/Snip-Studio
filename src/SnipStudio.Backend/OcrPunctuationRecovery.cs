@@ -555,7 +555,7 @@ internal static partial class OcrPunctuationRecovery
             graphics.Clear(Color.White);
             graphics.TextRenderingHint = mode;
             graphics.DrawString(text, font, Brushes.Black, new PointF(4, 3), layout);
-            graphics.Flush();
+            graphics.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             int width = Math.Min(bitmap.Width, (int)Math.Ceiling(MeasureWidth(text, font)) + 12);
             int height = Math.Min(bitmap.Height, (int)Math.Ceiling(font.GetHeight(graphics)) + 11);
             return ReadRaster(bitmap, new Rectangle(0, 0, width, height), false, token);
@@ -568,7 +568,7 @@ internal static partial class OcrPunctuationRecovery
             graphics.Clear(Color.White);
             graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             System.Windows.Forms.TextRenderer.DrawText(graphics, text, font, new Point(4, 3), Color.Black, Color.White, flags);
-            graphics.Flush();
+            graphics.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             Size measured = System.Windows.Forms.TextRenderer.MeasureText(graphics, text, font, Size.Empty, flags);
             return ReadSmallTextColorInk(bitmap, new Rectangle(0, 0, Math.Min(bitmap.Width, measured.Width + 10),
                 Math.Min(bitmap.Height, measured.Height + 8)), token);

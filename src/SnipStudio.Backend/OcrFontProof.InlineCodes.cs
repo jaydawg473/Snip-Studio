@@ -95,7 +95,7 @@ internal static partial class OcrFontProof
                         token.ThrowIfCancellationRequested();
                         g.Clear(paper);
                         g.DrawString(value, font, brush, Pad, Pad + phase / 4f, format);
-                        g.Flush();
+                        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                         int width = partial ? Math.Min(56, canvas.Width) : canvas.Width;
                         var buffer = TextRecognition.ReadPixels(canvas, new Rectangle(0, 0, width, Cell));
                         var rect = Bounds(buffer, width, 0, width, strip.Paper);

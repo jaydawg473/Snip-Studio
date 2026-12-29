@@ -29,7 +29,7 @@ internal static partial class OcrFontProof
             r[^2].Bounds.Right > anchor.Left - 5 || anchor.Left - r[^2].Bounds.Left > 180 ||
             r[^2].Words.Count != 1 || r[^2].Text.Length > 16)) return false;
 
-        var samples = new List<(Strip Run, bool Link, string[] Choices)>();
+        var samples = new List<AddressSample>();
         foreach (var row in rows.Take(count))
         {
             var label = row[^2];
@@ -38,28 +38,11 @@ internal static partial class OcrFontProof
                 link.Words.Any(w => w.Text.Count(c => c == '@') != 1 || !w.Text.Contains('.'))) return false;
             foreach (var line in new[] { label, link })
             {
-                var rect = Rectangle.Inflate(Rectangle.Ceiling(line.Bounds), 5, 4);
-                if (!new Rectangle(Point.Empty, image.Size).Contains(rect) ||
-                    result.ProtectedGraphics.Any(g => g.IntersectsWith(rect)) ||
-                    result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(rect)) ||
-                    Crop(image, line, rect) is not { } strip) return false;
-                bool address = line == link;
-                if (address && !Enumerable.Range(strip.H * 2 / 3, strip.H - strip.H * 2 / 3)
-                    .Any(y => !strip.Ink.AsSpan(y * strip.W, strip.W).Contains(strip.Paper))) return false;
-                var candidates = AddressVariants(line.Text, address);
-                if (candidates.Length == 0) return false;
-                samples.Add((strip, address, candidates));
+                if (AddressSample.Read(result, image, line, line == link) is not { } sample) return false;
+                samples.Add(sample);
             }
         }
 
-        // Typographic centering can move glyphs by a fraction of a pixel.
-        // Test the center of an even or odd width button independently.
-        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-        format.FormatFlags |= StringFormatFlags.NoWrap;
-        format.LineAlignment = StringAlignment.Center;
-        using var canvas = new Bitmap(samples.Max(s => s.Run.W) + 64, Cell);
-        using var draw = Graphics.FromImage(canvas);
-        draw.TextRenderingHint = TextRenderingHint.AntiAlias;
         int remaining = 240;
         foreach (int px in Enumerable.Range(10, 16).OrderBy(n => Math.Abs(n - anchor.Height)).Take(6))
         foreach (string family in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma" })
@@ -67,41 +50,12 @@ internal static partial class OcrFontProof
             using var normal = new Font(family, px, GraphicsUnit.Pixel);
             using var underline = new Font(family, px, FontStyle.Underline, GraphicsUnit.Pixel);
             var confirmed = new List<(TextLineRegion Line, string Text)>();
-            foreach (var (strip, address, variants) in samples)
+            foreach (var sample in samples)
             {
                 token.ThrowIfCancellationRequested();
-                format.Alignment = address ? StringAlignment.Near : StringAlignment.Center;
-                var font = address ? underline : normal;
-                var bg = image.GetPixel(strip.Area.Left - 2, strip.Area.Top);
-                int dark = Array.IndexOf(strip.Ink, strip.Pen);
-                using var brush = new SolidBrush(image.GetPixel(strip.Area.Left + dark % strip.W,
-                    strip.Area.Top + dark / strip.W));
-                var original = TextRecognition.ReadPixels(image, strip.Area);
-                string? match = null;
-                foreach (string value in variants)
-                {
-                    if (--remaining < 0) return false;
-                    if (!Matches(value, 0) && (address || !Matches(value, 1))) continue;
-                    if (match != null) return false;
-                    match = value;
-                }
-                if (match == null) break;
-                confirmed.Add((strip.Row, match));
-
-                bool Matches(string text, int parity)
-                {
-                    int width = strip.W + 48 + parity;
-                    draw.Clear(bg);
-                    draw.DrawString(text, font, brush, new RectangleF(Pad, 0, width - 2 * Pad, Cell), format);
-                    draw.Flush();
-                    var pixels = TextRecognition.ReadPixels(canvas, new Rectangle(0, 0, width, Cell));
-                    var ink = Bounds(pixels, width, 0, width, strip.Paper);
-                    if (ink.Size != strip.Area.Size || ink.Left <= 0 || ink.Right >= width || ink.Bottom >= Cell) return false;
-                    for (int y = 0; y < strip.H; y++)
-                        if (!pixels.AsSpan(4 * ((ink.Y + y) * width + ink.X), 4 * strip.W)
-                            .SequenceEqual(original.AsSpan(4 * y * strip.W, 4 * strip.W))) return false;
-                    return true;
-                }
+                if ((remaining -= sample.Cost) < 0) return false;
+                if (sample.Match(sample.IsLink ? underline : normal, token) is not { } match) break;
+                confirmed.Add((sample.Line, match));
             }
             if (confirmed.Count != samples.Count) continue;
             token.ThrowIfCancellationRequested();
@@ -116,6 +70,122 @@ internal static partial class OcrFontProof
             return true;
         }
         return false;
+    }
+
+    // A separate, immutable sample keeps ink, candidate strings and spatial
+    // limits together. Only commit a header after every field agrees on one face.
+    internal sealed class AddressSample
+    {
+        private readonly Strip strip;
+        private readonly string[] variants;
+        private readonly Color paper;
+        private readonly Color ink;
+        private readonly byte[] original;
+        private readonly float dpiX, dpiY;
+        internal bool IsLink { get; }
+        internal TextLineRegion Line => strip.Row;
+        internal int Cost => variants.Length;
+
+        private AddressSample(Bitmap source, Strip run, bool link, string[] choices)
+        {
+            strip = run;
+            variants = choices;
+            IsLink = link;
+            original = TextRecognition.ReadPixels(source, run.Area);
+            int p = 4 * Array.IndexOf(run.Ink, run.Pen);
+            ink = Color.FromArgb(original[p + 2], original[p + 1], original[p]);
+            paper = source.GetPixel(Math.Max(0, run.Area.Left - 2), run.Area.Top);
+            dpiX = source.HorizontalResolution;
+            dpiY = source.VerticalResolution;
+        }
+
+        internal static AddressSample? Read(TextRecognitionResult result, Bitmap image, TextLineRegion line, bool link)
+        {
+            var rect = Rectangle.Inflate(Rectangle.Ceiling(line.Bounds), 5, 4);
+            if (!new Rectangle(Point.Empty, image.Size).Contains(rect) ||
+                result.ProtectedGraphics.Any(g => g.IntersectsWith(rect)) ||
+                result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(rect)) ||
+                Crop(image, line, rect) is not { } run || run.Area.Left < 1) return null;
+            // Ink may project slightly beyond the ends of the underline.
+            // Require a contiguous interior line. Both edges remain in the
+            // full-color comparison below.
+            if (link && (run.W < 8 || !Enumerable.Range(run.H * 2 / 3, run.H - run.H * 2 / 3)
+                .Any(y => !run.Ink.AsSpan(y * run.W + 1, run.W - 2).Contains(run.Paper)))) return null;
+            var variants = AddressVariants(line.Text, link);
+            return variants.Length == 0 ? null : new AddressSample(image, run, link, variants);
+        }
+
+        internal string? Match(Font font, CancellationToken token)
+        {
+            using var format = CreateProofFormat(StringFormatFlags.NoWrap);
+            format.Alignment = IsLink ? StringAlignment.Near : StringAlignment.Center;
+            format.LineAlignment = StringAlignment.Center;
+            using var canvas = new Bitmap(strip.W + 50, Cell);
+            if (dpiX is >= 48 and <= 600 && dpiY is >= 48 and <= 600) canvas.SetResolution(dpiX, dpiY);
+            using var draw = Graphics.FromImage(canvas);
+            draw.TextRenderingHint = TextRenderingHint.AntiAlias;
+            using var brush = new SolidBrush(ink);
+            string? match = null;
+            foreach (string value in variants)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!Matches(value, ink))
+                {
+                    // A short antialiased label may not have a fully covered
+                    // pixel. Only accept an endpoint color if all source
+                    // channels still match at every pixel, including edges.
+                    var solid = paper.G >= 128 ? Color.Black : Color.White;
+                    if (IsLink || solid.ToArgb() == ink.ToArgb() || !Matches(value, solid)) continue;
+                }
+                if (match != null) return null;
+                match = value;
+            }
+            return match;
+
+            bool Matches(string value, Color color)
+            {
+                brush.Color = color;
+                return Reproduces(value, 0, Cell) || (!IsLink && Reproduces(value, 1, Cell)) ||
+                    Reproduces(value, 0, Cell - 1) || (!IsLink && Reproduces(value, 1, Cell - 1));
+            }
+
+            // Centering can move a glyph by half a pixel on either axis.
+            bool Reproduces(string text, int parity, int height)
+            {
+                int width = strip.W + 48 + parity;
+                draw.Clear(paper);
+                draw.DrawString(text, font, brush, new RectangleF(Pad, 0, width - 2 * Pad, height), format);
+                draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+                var pixels = TextRecognition.ReadPixels(canvas);
+                var bounds = Bounds(pixels, canvas.Width, 0, canvas.Width, strip.Paper);
+                if (bounds.Size != strip.Area.Size || bounds.Left <= 0 ||
+                    bounds.Right >= canvas.Width || bounds.Bottom >= Cell) return false;
+                int changes = 0;
+                for (int y = 0; y < strip.H; y++)
+                {
+                    var actual = original.AsSpan(4 * y * strip.W, 4 * strip.W);
+                    var expected = pixels.AsSpan(4 * ((bounds.Y + y) * canvas.Width + bounds.X), 4 * strip.W);
+                    if (expected.SequenceEqual(actual)) continue;
+                    // A diagonal on an already correct neutral label can
+                    // round to an adjacent GDI+ coverage level. Never use
+                    // that tolerance to change a character or verify an address.
+                    if (IsLink || text != Line.Text || ink.R != ink.G || ink.B != ink.G ||
+                        paper.R != paper.G || paper.B != paper.G) return false;
+                    for (int i = 0; i < actual.Length; i += 4)
+                    {
+                        if (actual.Slice(i, 4).SequenceEqual(expected.Slice(i, 4))) continue;
+                        int a = actual[i], b = expected[i];
+                        if (++changes > 6 || Math.Abs(a - b) > 16 ||
+                            actual[i + 3] != expected[i + 3] ||
+                            actual[i + 1] != a || actual[i + 2] != a ||
+                            expected[i + 1] != b || expected[i + 2] != b ||
+                            Math.Abs(a - paper.G) * 2 >= Math.Abs(ink.G - paper.G) !=
+                            (Math.Abs(b - paper.G) * 2 >= Math.Abs(ink.G - paper.G))) return false;
+                    }
+                }
+                return true;
+            }
+        }
     }
 
     private static string[] AddressVariants(string text, bool link)

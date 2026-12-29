@@ -164,7 +164,7 @@ internal static partial class OcrFontProof
                 using var font = new Font(family, quarter / 4f, GraphicsUnit.Pixel);
                 g.Clear(paper);
                 g.DrawString(text, font, brush, Pad, Pad + phase * .25f, format);
-                g.Flush();
+                g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                 var bytes = TextRecognition.ReadPixels(canvas);
                 var box = Bounds(bytes, canvas.Width, 0, canvas.Width, strip.Paper);
                 if (box.Size != strip.Area.Size || box.Right >= canvas.Width - 1 || box.Bottom >= Cell - 1) continue;
