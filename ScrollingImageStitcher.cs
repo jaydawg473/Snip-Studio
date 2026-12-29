@@ -518,10 +518,13 @@ namespace SnipStudio
             {
                 if (b.Power[row] < 12000) continue;
                 if (++examined > 96) return 0;
-                // Search outside the cropped overlap as well. Another copy
-                // of the line in the margins makes the displacement ambiguous.
-                int shift = a.UniqueShift(b, row, Math.Min(height - row - 4, height * 4 / 5));
+                // Require a one-to-one match across BOTH entire views. Near
+                // the bottom, even a periodic list has a last occurrence with
+                // no other match below it. Check above and below in each view.
+                int shift = a.UniqueShift(b, row, height - row - 4, 3 - row);
                 if (shift <= 0 || shift > maximum || row + shift >= height - bottom) continue;
+                int prior = row + shift;
+                if (b.UniqueShift(a, prior, height - prior - 4, 3 - prior) != -shift) continue;
                 if (winner != 0 && winner != shift) return 0;
                 winner = shift;
                 votes++;
@@ -562,12 +565,12 @@ namespace SnipStudio
                     for (int r = y - 2; r <= y + 2; r++) Power[y] += energy[r];
             }
 
-            internal int UniqueShift(EdgeProfile other, int row, int limit)
+            internal int UniqueShift(EdgeProfile other, int row, int limit, int minimum = 0)
             {
                 int best = 0;
                 double peak = 0, second = 0;
                 int start = (row - 2) * columns;
-                for (int shift = 0; shift <= limit; shift++)
+                for (int shift = minimum; shift <= limit; shift++)
                 {
                     double power = Power[row + shift], target = other.Power[row];
                     if (power < target / 3 || power > target * 3) continue;
