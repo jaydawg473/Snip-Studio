@@ -118,6 +118,22 @@ namespace SnipStudio
 
         internal ScrollingAppendResult Append(Bitmap nextFrame, int verifiedOffset = 0)
         {
+            return AppendCore(nextFrame, verifiedOffset, 0, 0);
+        }
+
+        internal ScrollingAppendResult AppendTextOverlap(Bitmap lastFrame, Bitmap nextFrame, ScrollingAppendResult failure,
+            int expectedOffset = 0)
+        {
+            if (lastFrame.Size != nextFrame.Size || lastFrame.Height > 4096 ||
+                (long)lastFrame.Width * lastFrame.Height > 16000000) return failure;
+            int offset, top, bottom;
+            if (!TryTextOverlap(lastFrame, nextFrame, out offset, out top, out bottom) ||
+                (expectedOffset != 0 && offset != expectedOffset)) return failure;
+            return AppendCore(nextFrame, offset, top, bottom);
+        }
+
+        private ScrollingAppendResult AppendCore(Bitmap nextFrame, int verifiedOffset, int verifiedTop, int verifiedBottom)
+        {
             ThrowIfDisposed();
             if (nextFrame == null) throw new ArgumentNullException("nextFrame");
             if (nextFrame.Width != Width || nextFrame.Height != previous.Height)
@@ -135,9 +151,9 @@ namespace SnipStudio
                 if (verifiedOffset == 0 && IsUnchanged(previous, next))
                     return Result(ScrollingAppendStatus.Unchanged, 0, 0, 1, "No further movement was detected.");
 
-                int top = 0, bottom = 0;
+                int top = verifiedTop, bottom = verifiedBottom;
                 Match best;
-                if (verifiedOffset > 0 && verifiedOffset <= MaximumOffset(next.Height, next.Height))
+                if (verifiedOffset > 0 && verifiedOffset <= MaximumOffset(next.Height, next.Height - top - bottom))
                     best = new Match(verifiedOffset, 0) { Confidence = 1 };
                 else
                 {
@@ -331,6 +347,102 @@ namespace SnipStudio
                 length++;
             }
             return length;
+        }
+
+        // A single text line may be shorter than the normal matcher's required
+        // feature span. Look for its ink at native resolution before backing up.
+        // The thresholded rows only propose motion. Check actual RGB values
+        // across the entire overlap before using the proposed displacement.
+        private static bool TryTextOverlap(Bitmap first, Bitmap second, out int offset, out int top, out int bottom)
+        {
+            offset = top = bottom = 0;
+            int height = first.Height;
+            Rectangle bounds = new Rectangle(Point.Empty, first.Size);
+            BitmapData a = null, b = null;
+            try
+            {
+                a = first.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                b = second.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                // Leave the narrow right-hand scroll thumb out of alignment.
+                int width = first.Width - Math.Min(3, first.Width / 300);
+                int[] left = new int[width], right = new int[width];
+                var oldRows = UniqueInkRows(a, left);
+                var newRows = UniqueInkRows(b, right);
+                int firstAnchor = height, lastAnchor = -1, anchors = 0;
+                foreach (var row in newRows)
+                {
+                    int prior;
+                    if (row.Value < 0 || !oldRows.TryGetValue(row.Key, out prior) || prior < 0 || prior == row.Value) continue;
+                    int movement = prior - row.Value;
+                    if (movement <= 0 || (offset != 0 && movement != offset)) return false;
+                    offset = movement;
+                    firstAnchor = Math.Min(firstAnchor, row.Value);
+                    lastAnchor = Math.Max(lastAnchor, row.Value);
+                    anchors++;
+                }
+                if (anchors < 6 || offset > MaximumOffset(height, height)) return false;
+                int length = height - offset;
+                for (int y = 0; y < length; y++)
+                {
+                    if (RowsAgree(a, y + offset, b, y, left, right)) continue;
+                    if (y < firstAnchor) top = y + 1;
+                    else if (y > lastAnchor) { bottom = length - y; break; }
+                    else return false;
+                }
+                // An unmatched end is only a header or footer if every excluded
+                // row actually remained stationary. Never infer it from padding.
+                if (top > height * 45 / 100 || bottom > height * 45 / 100 ||
+                    offset > MaximumOffset(height, height - top - bottom)) return false;
+                for (int y = 0; y < top; y++)
+                    if (!RowsAgree(a, y, b, y, left, right)) return false;
+                for (int y = height - bottom; y < height; y++)
+                    if (!RowsAgree(a, y, b, y, left, right)) return false;
+                return true;
+            }
+            finally
+            {
+                if (b != null) second.UnlockBits(b);
+                if (a != null) first.UnlockBits(a);
+            }
+        }
+
+        private static Dictionary<ulong, int> UniqueInkRows(BitmapData image, int[] row)
+        {
+            var positions = new Dictionary<ulong, int>();
+            for (int y = 0; y < image.Height; y++)
+            {
+                Marshal.Copy(IntPtr.Add(image.Scan0, y * image.Stride), row, 0, row.Length);
+                ulong signature = 17;
+                int transitions = 0;
+                bool dark = false;
+                for (int x = 0; x < row.Length; x++)
+                {
+                    int rgb = row[x];
+                    bool ink = ((rgb >> 16) & 255) + 2 * ((rgb >> 8) & 255) + (rgb & 255) < 4 * 150;
+                    if (ink == dark) continue;
+                    dark = ink;
+                    signature = unchecked(signature * 65599 + (uint)x);
+                    transitions++;
+                }
+                if (transitions >= 16)
+                    positions[signature] = positions.ContainsKey(signature) ? -1 : y;
+            }
+            return positions;
+        }
+
+        private static bool RowsAgree(BitmapData a, int ay, BitmapData b, int by, int[] left, int[] right)
+        {
+            Marshal.Copy(IntPtr.Add(a.Scan0, ay * a.Stride), left, 0, left.Length);
+            Marshal.Copy(IntPtr.Add(b.Scan0, by * b.Stride), right, 0, right.Length);
+            for (int x = 0; x < left.Length; x++)
+            {
+                int p = left[x], q = right[x];
+                if (p == q) continue;
+                if (Math.Abs((p & 255) - (q & 255)) > 8 ||
+                    Math.Abs(((p >> 8) & 255) - ((q >> 8) & 255)) > 8 ||
+                    Math.Abs(((p >> 16) & 255) - ((q >> 16) & 255)) > 8) return false;
+            }
+            return true;
         }
 
         internal static int MaximumOffset(int frameHeight, int bodyHeight)

@@ -376,13 +376,17 @@ namespace SnipStudio
             if (result.Status != ScrollingAppendStatus.NoReliableOverlap && result.Status != ScrollingAppendStatus.Unchanged)
                 return result;
             int offset = ScrollingStitchSession.Reference.Displacement(before, after, session.PredictedOffset);
-            if (offset == 0) return result;
+            if (offset == 0)
+                return result.Status == ScrollingAppendStatus.NoReliableOverlap
+                    ? session.AppendTextOverlap(previous, next, result) : result;
             // A blank selection can look identical while text beyond it moves.
             // Demand an unbroken, pixel-exact overlap inside the user's box too.
-            if (offset > ScrollingStitchSession.MaximumOffset(next.Height, next.Height) ||
-                !RowsIdentical(previous, offset, next, 0, next.Height - offset))
+            if (offset > ScrollingStitchSession.MaximumOffset(next.Height, next.Height))
                 return new ScrollingAppendResult(ScrollingAppendStatus.NoReliableOverlap, 0, 0, 0,
                     "The reference moved but the selected views could not be joined safely.");
+            if (!RowsIdentical(previous, offset, next, 0, next.Height - offset))
+                return session.AppendTextOverlap(previous, next, new ScrollingAppendResult(
+                    ScrollingAppendStatus.NoReliableOverlap, 0, offset, 0, "The selected area changed during scrolling."), offset);
             return session.Append(next, offset);
         }
 

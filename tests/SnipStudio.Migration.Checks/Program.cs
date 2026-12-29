@@ -235,6 +235,7 @@ internal static partial class Program
         await CheckStationaryPageAsync();
         await CheckMultipleViewTailAsync();
         await CheckBackgroundReferenceAsync();
+        await CheckSparseChatJoinAsync();
         CheckCaptureDelayHud(output);
         completedGroups.Add("Compact capture countdown layout, timer and cancellation");
         await CheckWindowsShareAttachmentAsync();
