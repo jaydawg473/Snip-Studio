@@ -216,7 +216,7 @@ namespace SnipStudio
                                     // Don't repeat a jump that already required backing up on this page.
                                     if (recoveryAttempts > 0) wheelCeiling = Math.Min(wheelCeiling, Math.Abs(wheelDelta));
                                     int nextDelta = ChooseWheelDelta(Math.Abs(wheelDelta), appended.Offset,
-                                        session.ScrollableHeight, appended.Confidence);
+                                        session.ScrollableHeight, appended.Confidence, region.Height);
                                     wheelDelta = -Math.Min(wheelCeiling, nextDelta);
                                     Report(report, session, "Captured more content. Scrolling down...");
                                     if (driver.ShowStripAsync != null)
@@ -232,7 +232,8 @@ namespace SnipStudio
                                             "Automatic scrolling stopped after repeated requests produced no new content. The bottom is not confirmed; this may be the end, a loading pause, or an application that ignores automatic scrolling. Review the captured portion.", report);
                                     // Partial wheel deltas can legitimately be
                                     // accumulated by the destination until 120.
-                                    wheelDelta = -Math.Max(120, Math.Abs(wheelDelta));
+                                    // Respect a smaller step learned during overlap recovery.
+                                    wheelDelta = -Math.Min(wheelCeiling, Math.Max(120, Math.Abs(wheelDelta)));
                                     Report(report, session, "No movement yet. Waiting and retrying before deciding capture has stalled...");
                                     break;
                                 }
@@ -447,13 +448,14 @@ namespace SnipStudio
             return ChooseWheelDelta(currentDelta, actualOffset, scrollableHeight, 1.0);
         }
 
-        internal static int ChooseWheelDelta(int currentDelta, int actualOffset, int scrollableHeight, double confidence)
+        internal static int ChooseWheelDelta(int currentDelta, int actualOffset, int scrollableHeight, double confidence, int frameHeight = 0)
         {
             if (actualOffset <= 0 || scrollableHeight < 1) return 120;
             // Aim for 40% overlap on clean matches. Keep more shared pixels on
             // animated or uncertain pages and never send more than two notches.
             double fraction = confidence >= 0.90 ? 0.60 : 0.25;
-            double target = Math.Min(scrollableHeight * fraction, Math.Max(1, scrollableHeight - 32));
+            int safeOffset = ScrollingStitchSession.MaximumOffset(frameHeight > 0 ? frameHeight : scrollableHeight, scrollableHeight);
+            double target = Math.Min(scrollableHeight * fraction, Math.Max(1, Math.Min(safeOffset, scrollableHeight - 32)));
             double requested = Math.Floor(target * Math.Max(30, currentDelta) / actualOffset);
             return (int)Math.Max(30, Math.Min(240, requested));
         }

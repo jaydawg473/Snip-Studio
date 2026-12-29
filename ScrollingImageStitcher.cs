@@ -252,6 +252,12 @@ namespace SnipStudio
             return length;
         }
 
+        internal static int MaximumOffset(int frameHeight, int bodyHeight)
+        {
+            int minimumOverlap = Math.Max(24, frameHeight / 10);
+            return Math.Min(frameHeight * 4 / 5, bodyHeight - minimumOverlap);
+        }
+
         private static Match FindMatch(SampleFrame a, SampleFrame b, int top, int bottom)
         {
             Match strict = FindMatch(a, b, top, bottom, false);
@@ -262,8 +268,7 @@ namespace SnipStudio
         {
             int bodyHeight = a.Height - top - bottom;
             if (bodyHeight < Math.Max(64, a.Height / 5)) return null;
-            int minimumOverlap = Math.Max(24, a.Height / 10);
-            int maximumOffset = Math.Min(a.Height * 4 / 5, a.Height - top - bottom - minimumOverlap);
+            int maximumOffset = MaximumOffset(a.Height, bodyHeight);
             if (maximumOffset < 1) return null;
             List<Match> candidates = new List<Match>();
             for (int offset = 1; offset <= maximumOffset; offset++)

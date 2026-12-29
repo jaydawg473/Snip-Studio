@@ -157,6 +157,11 @@ internal static partial class Program
             ScrollingCaptureService.ChooseWheelDelta(120, 120, viewport, 1) == 240 &&
             ScrollingCaptureService.ChooseWheelDelta(120, 300, viewport, 1) == 108,
             "Animated content keeps conservative steps and fast wheel targets are scaled down");
+        // A 1,000 px viewport with 400 px fixed on each side of a 200 px
+        // scrolling body needs 100 px of shared content. At half a pixel per
+        // wheel unit a two-notch jump would leave only 80 px of overlap.
+        Check(ScrollingCaptureService.ChooseWheelDelta(120, 60, 200, 1, 1000) == 200,
+            "Large fixed headers and footers retain the stitcher's minimum overlap");
         using var page = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         using (Graphics graphics = Graphics.FromImage(page))
         {
@@ -169,13 +174,14 @@ internal static partial class Program
                 graphics.FillRectangle(Brushes.SlateBlue, random.Next(320, 700), y + 3, random.Next(20, 120), 12);
             }
         }
-        foreach (string mode in new[] { "Previous 25% step", "Adaptive", "Adaptive with overshoot" })
+        foreach (string mode in new[] { "Previous 25% step", "Adaptive", "Adaptive with overshoot", "Small step after idle" })
         {
             int y = 0, wheels = 0, reversals = 0;
             long clock = 0;
             bool finish = false;
             bool previous = mode == "Previous 25% step";
-            bool overshoot = mode == "Adaptive with overshoot";
+            bool smallStep = mode == "Small step after idle";
+            bool overshoot = mode == "Adaptive with overshoot" || smallStep;
             var strips = new List<Rectangle>();
             var driver = new ScrollingCaptureDriver
             {
@@ -194,6 +200,13 @@ internal static partial class Program
                     if (delta > 0) reversals++;
                     wheels++;
                     int motion = overshoot && Math.Abs(delta) > 120 ? delta * 2 : delta;
+                    if (smallStep)
+                    {
+                        // First jump overshoots. Once restored, even an idle
+                        // sample must not raise the learned half-notch limit.
+                        if (wheels > 3) Check(delta == -60, "Recovery ceiling survives an unchanged frame");
+                        motion = wheels <= 2 ? delta * 4 : wheels == 4 ? 0 : delta * 2;
+                    }
                     y = Math.Clamp(y - motion, 0, height - viewport);
                     return true;
                 },
