@@ -58,7 +58,8 @@ internal static partial class Program
         const string first = "engineering@shop.ag";
         const string second = "luna@cell.biz; staff@floor.ag";
         static TextRecognitionResult Sample(bool altered = false, bool protect = false, bool reverse = false,
-            bool halfPixel = false, bool changeEdge = false, bool leftEdge = false, bool shadeLabel = false)
+            bool halfPixel = false, bool changeEdge = false, bool leftEdge = false, bool shadeLabel = false,
+            bool midpoint = false, bool removeStroke = false)
         {
             using var image = new Bitmap(420, 192);
             int dpi = halfPixel ? 144 : 96;
@@ -105,6 +106,16 @@ internal static partial class Program
                 gray += gray < 128 ? -1 : 1;
                 image.SetPixel(point.X, point.Y, Color.FromArgb(gray, gray, gray));
             }
+            if (midpoint || removeStroke)
+            {
+                var point = (from x in Enumerable.Range(80, 20)
+                             from y in Enumerable.Range(15, 21)
+                             let v = image.GetPixel(x, y).G
+                             where removeStroke ? v == 0 : v is >= 110 and < 128
+                             select new Point(x, y)).First();
+                int gray = removeStroke ? 255 : image.GetPixel(point.X, point.Y).G + 19;
+                image.SetPixel(point.X, point.Y, Color.FromArgb(gray, gray, gray));
+            }
             if (leftEdge)
             {
                 // Place the first label one pixel from the image border.
@@ -134,7 +145,7 @@ internal static partial class Program
             // public grouped result. A bad link must not affect a good label.
             using var normal = new Font("Segoe UI", 13, GraphicsUnit.Pixel);
             using var underlined = new Font("Segoe UI", 13, FontStyle.Underline, GraphicsUnit.Pixel);
-            AssertField(1, false, "At");
+            AssertField(1, false, removeStroke ? null : "At");
             AssertField(2, false, "By");
             AssertField(4, true, changeEdge || protect ? null : address);
             AssertField(5, true, altered ? null : second);
@@ -175,9 +186,12 @@ internal static partial class Program
         CheckReading(false, halfPixel: true);
         Check(Sample(shadeLabel: true).Lines[1].Text == first,
             "An adjacent neutral shade on an unchanged label preserves the exactly verified address");
+        Check(Sample(midpoint: true).Lines[1].Text == first,
+            "A one-level grayscale edge shift across midgray on an unchanged label preserves the exact address");
         Check(Sample(leftEdge: true).Lines[1].Text == first,
             "An underlined address remains recoverable when the label has one pixel of left padding");
-        foreach (var read in new[] { Sample(altered: true), Sample(protect: true), Sample(changeEdge: true) })
+        foreach (var read in new[] { Sample(altered: true), Sample(protect: true), Sample(changeEdge: true),
+            Sample(removeStroke: true) })
             Check(read.Lines.Select(l => l.Text).SequenceEqual(["Save", "At", "by", "Topic",
                     "engineering@shop.aq", "luna@cell.biz: staff@floor.aq", "Testing"]) &&
                 read.Text == string.Join(Environment.NewLine, read.Lines.Select(l => l.Text)) &&

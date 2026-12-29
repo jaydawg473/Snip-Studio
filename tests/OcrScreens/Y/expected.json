@@ -1,0 +1,676 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "177C8C2220C1342FE9363B9964B569F08DE93751B310B3EC91CBD71DCD52E855",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "Issued drawings",
+      "8/19/2026 3:21 PM",
+      "File folder",
+      "Ridge run (2).pdf",
+      "8/19/2026 3:19 PM",
+      "PDF Document",
+      "1,408 KB",
+      "Site_011-B.docx",
+      "8/19/2026 2:58 PM",
+      "Word Document",
+      "72 KB",
+      "Cut list - v09.xlsx",
+      "8/18/2026 11:09 AM",
+      "Excel Worksheet",
+      "309 KB",
+      "A-17.4 (west).pdf",
+      "8/18/2026 10:47 AM",
+      "PDF Document",
+      "694 KB",
+      "Notes & limits.docx",
+      "8/17/2026 9:10 AM",
+      "Word Document",
+      "15 KB",
+      "Survey_08-12.zip",
+      "8/12/2026 4:39 PM",
+      "Compressed Folder",
+      "15,028 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "Issued drawings",
+        "8/19/2026 3:21 PM",
+        "File folder",
+        ""
+      ],
+      [
+        "Ridge run (2).pdf",
+        "8/19/2026 3:19 PM",
+        "PDF Document",
+        "1,408 KB"
+      ],
+      [
+        "Site_011-B.docx",
+        "8/19/2026 2:58 PM",
+        "Word Document",
+        "72 KB"
+      ],
+      [
+        "Cut list - v09.xlsx",
+        "8/18/2026 11:09 AM",
+        "Excel Worksheet",
+        "309 KB"
+      ],
+      [
+        "A-17.4 (west).pdf",
+        "8/18/2026 10:47 AM",
+        "PDF Document",
+        "694 KB"
+      ],
+      [
+        "Notes & limits.docx",
+        "8/17/2026 9:10 AM",
+        "Word Document",
+        "15 KB"
+      ],
+      [
+        "Survey_08-12.zip",
+        "8/12/2026 4:39 PM",
+        "Compressed Folder",
+        "15,028 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "B7ECA8285E3E993BE75A950E635FB301DCC1C3D5EE05545639F06FDFCE76D63E",
+    "ExpectedLines": [
+      "Pick ID",
+      "Description",
+      "Qty",
+      "Bay",
+      "Lot",
+      "Subtotal",
+      "0047-R",
+      "Gasket, 2-1/4 in",
+      "18",
+      "C-14",
+      "64G-18",
+      "$189.00",
+      "0048-A",
+      "Guide rail (LH)",
+      "4",
+      "A-03",
+      "$1,089.52",
+      "0048-B",
+      "Guide rail (RH)",
+      "4",
+      "A-03",
+      "UP-519",
+      "$1,089.52",
+      "0052-F",
+      "Latch & keeper",
+      "12",
+      "D-11",
+      "991-4",
+      "$97.20",
+      "0056-T",
+      "Freight credit",
+      "1",
+      "($45.75)",
+      "0057-C",
+      "Cable tie 8\"",
+      "250",
+      "B-05",
+      "WY-06",
+      "$12.50",
+      "0059-S",
+      "Socket, 3/8\"",
+      "2",
+      "B-11",
+      "L-220",
+      "$37.90"
+    ],
+    "Table": [
+      [
+        "Pick ID",
+        "Description",
+        "Qty",
+        "Bay",
+        "Lot",
+        "Subtotal"
+      ],
+      [
+        "0047-R",
+        "Gasket, 2-1/4 in",
+        "18",
+        "C-14",
+        "64G-18",
+        "$189.00"
+      ],
+      [
+        "0048-A",
+        "Guide rail (LH)",
+        "4",
+        "A-03",
+        "",
+        "$1,089.52"
+      ],
+      [
+        "0048-B",
+        "Guide rail (RH)",
+        "4",
+        "A-03",
+        "UP-519",
+        "$1,089.52"
+      ],
+      [
+        "0052-F",
+        "Latch & keeper",
+        "12",
+        "D-11",
+        "991-4",
+        "$97.20"
+      ],
+      [
+        "0056-T",
+        "Freight credit",
+        "1",
+        "",
+        "",
+        "($45.75)"
+      ],
+      [
+        "0057-C",
+        "Cable tie 8\"",
+        "250",
+        "B-05",
+        "WY-06",
+        "$12.50"
+      ],
+      [
+        "0059-S",
+        "Socket, 3/8\"",
+        "2",
+        "B-11",
+        "L-220",
+        "$37.90"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "F7B93781EE579A5DA89D9D27DA37CB9240503849B5DAA3C24B657B9A15F49945",
+    "ExpectedLines": [
+      "Worker",
+      "State",
+      "Elapsed",
+      "Last event",
+      "CPU",
+      "atlas-worker-1",
+      "Ready",
+      "00:03:17",
+      "Index loaded",
+      "1.9%",
+      "atlas-worker-2",
+      "Busy",
+      "00:03:17",
+      "Batch 8 / 12",
+      "41.3%",
+      "cedar-dev",
+      "Waiting",
+      "01:11:06",
+      "0.0%",
+      "cedar-build",
+      "Failed",
+      "00:01:39",
+      "E-240: lock held",
+      "0.2%",
+      "relay-06",
+      "Ready",
+      "00:48:02",
+      "Queue empty",
+      "3.7%",
+      "relay-12",
+      "Busy",
+      "00:49:13",
+      "Recheck #79",
+      "18.4%"
+    ],
+    "Table": [
+      [
+        "Worker",
+        "State",
+        "Elapsed",
+        "Last event",
+        "CPU"
+      ],
+      [
+        "atlas-worker-1",
+        "Ready",
+        "00:03:17",
+        "Index loaded",
+        "1.9%"
+      ],
+      [
+        "atlas-worker-2",
+        "Busy",
+        "00:03:17",
+        "Batch 8 / 12",
+        "41.3%"
+      ],
+      [
+        "cedar-dev",
+        "Waiting",
+        "01:11:06",
+        "",
+        "0.0%"
+      ],
+      [
+        "cedar-build",
+        "Failed",
+        "00:01:39",
+        "E-240: lock held",
+        "0.2%"
+      ],
+      [
+        "relay-06",
+        "Ready",
+        "00:48:02",
+        "Queue empty",
+        "3.7%"
+      ],
+      [
+        "relay-12",
+        "Busy",
+        "00:49:13",
+        "Recheck #79",
+        "18.4%"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "7550A60A95FBD5C6CD84E952818FC0503992DF1E8A626D76EDCC42F726B4861B",
+    "ExpectedLines": [
+      "Ticket",
+      "Subject",
+      "Priority",
+      "Assigned",
+      "Target",
+      "REQ-02331",
+      "Open shelf label",
+      "Low",
+      "Dee K.",
+      "Mon 09:30",
+      "REQ-02335",
+      "Reset scanner #5",
+      "High",
+      "Jules N.",
+      "Mon 10:15",
+      "REQ-02336",
+      "PDF export issue",
+      "Normal",
+      "Tue 14:00",
+      "REQ-02338",
+      "Reorder tape",
+      "Low",
+      "Lee P.",
+      "Thu 12:15",
+      "REQ-02339",
+      "Fix drawer stop",
+      "Normal",
+      "Ari S.",
+      "Fri 08:45",
+      "REQ-02340",
+      "Sign-off form",
+      "High",
+      "Dee K.",
+      "Fri 09:00"
+    ],
+    "Table": [
+      [
+        "Ticket",
+        "Subject",
+        "Priority",
+        "Assigned",
+        "Target"
+      ],
+      [
+        "REQ-02331",
+        "Open shelf label",
+        "Low",
+        "Dee K.",
+        "Mon 09:30"
+      ],
+      [
+        "REQ-02335",
+        "Reset scanner #5",
+        "High",
+        "Jules N.",
+        "Mon 10:15"
+      ],
+      [
+        "REQ-02336",
+        "PDF export issue",
+        "Normal",
+        "",
+        "Tue 14:00"
+      ],
+      [
+        "REQ-02338",
+        "Reorder tape",
+        "Low",
+        "Lee P.",
+        "Thu 12:15"
+      ],
+      [
+        "REQ-02339",
+        "Fix drawer stop",
+        "Normal",
+        "Ari S.",
+        "Fri 08:45"
+      ],
+      [
+        "REQ-02340",
+        "Sign-off form",
+        "High",
+        "Dee K.",
+        "Fri 09:00"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "62A73D009FC7747C2FBDB68EA69C57271BC4A0A3E6A9ACD301AF0B7BE6D1BA3B",
+    "ExpectedLines": [
+      "Record",
+      "Route",
+      "Planned",
+      "Actual",
+      "Delta",
+      "BX-0217",
+      "North loop",
+      "11:37 AM",
+      "11:41 AM",
+      "+4 min",
+      "BX-0219",
+      "Depot to Quay",
+      "12:03 PM",
+      "11:59 AM",
+      "-4 min",
+      "BX-0220",
+      "River / Hill",
+      "12:16 PM",
+      "12:16 PM",
+      "0 min",
+      "BX-0224",
+      "West Annex",
+      "12:45 PM",
+      "BX-0227",
+      "5th & Cedar",
+      "1:15 PM",
+      "1:28 PM",
+      "+13 min",
+      "BX-0228",
+      "South express",
+      "1:30 PM",
+      "1:29 PM",
+      "-1 min"
+    ],
+    "Table": [
+      [
+        "Record",
+        "Route",
+        "Planned",
+        "Actual",
+        "Delta"
+      ],
+      [
+        "BX-0217",
+        "North loop",
+        "11:37 AM",
+        "11:41 AM",
+        "+4 min"
+      ],
+      [
+        "BX-0219",
+        "Depot to Quay",
+        "12:03 PM",
+        "11:59 AM",
+        "-4 min"
+      ],
+      [
+        "BX-0220",
+        "River / Hill",
+        "12:16 PM",
+        "12:16 PM",
+        "0 min"
+      ],
+      [
+        "BX-0224",
+        "West Annex",
+        "12:45 PM",
+        "",
+        ""
+      ],
+      [
+        "BX-0227",
+        "5th & Cedar",
+        "1:15 PM",
+        "1:28 PM",
+        "+13 min"
+      ],
+      [
+        "BX-0228",
+        "South express",
+        "1:30 PM",
+        "1:29 PM",
+        "-1 min"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "F1EAF624ED6441F951058D56E341C8F596DED73FE47CF3E4EFA32A0B64A7EE1E",
+    "ExpectedLines": [
+      "Sample",
+      "Channel",
+      "Min (V)",
+      "Max (V)",
+      "Reading",
+      "A008-101",
+      "Fan 01",
+      "4.875",
+      "5.120",
+      "4.981",
+      "A008-102",
+      "Sense B",
+      "-0.125",
+      "0.125",
+      "-0.012",
+      "A008-104",
+      "Output 2",
+      "11.800",
+      "12.150",
+      "12.037",
+      "A008-105",
+      "Pin 14",
+      "3.250",
+      "3.370",
+      "3.319",
+      "A008-107",
+      "Return",
+      "-0.010",
+      "0.010",
+      "0.004",
+      "A008-112",
+      "Backup",
+      "1.990",
+      "2.010",
+      "n/a"
+    ],
+    "Table": [
+      [
+        "Sample",
+        "Channel",
+        "Min (V)",
+        "Max (V)",
+        "Reading"
+      ],
+      [
+        "A008-101",
+        "Fan 01",
+        "4.875",
+        "5.120",
+        "4.981"
+      ],
+      [
+        "A008-102",
+        "Sense B",
+        "-0.125",
+        "0.125",
+        "-0.012"
+      ],
+      [
+        "A008-104",
+        "Output 2",
+        "11.800",
+        "12.150",
+        "12.037"
+      ],
+      [
+        "A008-105",
+        "Pin 14",
+        "3.250",
+        "3.370",
+        "3.319"
+      ],
+      [
+        "A008-107",
+        "Return",
+        "-0.010",
+        "0.010",
+        "0.004"
+      ],
+      [
+        "A008-112",
+        "Backup",
+        "1.990",
+        "2.010",
+        "n/a"
+      ]
+    ]
+  },
+  {
+    "Name": "07",
+    "SHA256": "64896E9A6C6828647CE1DE77A74429F7BA7CD272D384F29CB57D01536208FE1C",
+    "ExpectedLines": [
+      "limits.ts",
+      "function clamp(n: number, lo = 0, hi = 42) {",
+      "    if (lo > hi || n === undefined) {",
+      "        throw new Error(\"range: invalid\");",
+      "    }",
+      "    const ok = n >= lo && n <= hi;",
+      "    return ok ? n : Math.max(lo, Math.min(hi, n));",
+      "}",
+      "const px = clamp(rows[3].offset ?? -1);",
+      "TypeScript",
+      "Ln 5, Col 18",
+      "UTF-8"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "CCDBC4055CD2729C1F23D0A8C52C85E54AEB68DAF93E58FD6A5F207C8F1C067B",
+    "ExpectedLines": [
+      "Warehouse handoff",
+      "Ira N.",
+      "9:03 AM",
+      "Did rack C-17 get moved to the south dock?",
+      "Kai P.",
+      "9:08 AM",
+      "Yes, behind bay #3. The tag says \"hold for QC\".",
+      "Ira N.",
+      "9:11 AM",
+      "Thanks! I will update the 9:30 pick list.",
+      "Write a reply...",
+      "Send"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "EE62E467D03F1E72CF6222DDF5E46789A83A06E437B6307618F204FD01A2A2D6",
+    "ExpectedLines": [
+      "Today, August 21",
+      "Packing station",
+      "Approve stencil A-19",
+      "Due 8:15 AM",
+      "Print 3 copies of sheet 009",
+      "Due 9:00 AM",
+      "Inspect tote seals (line 4)",
+      "Due 11:30 AM",
+      "Book Dock 2 for pickup",
+      "Due 2:45 PM",
+      "Reconcile count + returns",
+      "Due 4:00 PM",
+      "Add a task"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "3E1B26D898EF306A6F409760316AA02938535F22BFAA348E8DC38A42CCF4EA39",
+    "ExpectedLines": [
+      "Copy drawings",
+      "Replace the file in this folder?",
+      "A newer copy of \"Panel-B_07.dxf\" already exists.",
+      "Destination: D:\\Issued\\East Wing\\Phase 2",
+      "Apply this choice to 6 remaining items",
+      "Replace",
+      "Skip",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "CFFC704743A124822824D8CD5BAC898C65CA64A319EC4CF23BA181B9C0044A6D",
+    "ExpectedLines": [
+      "PS C:\\Lab\\Bench-04> .\\summarize.ps1 -Day 21 -Quiet",
+      "[08:17:02.024] Reading \"fans_2026-08-21.csv\"",
+      "[08:17:02.119] 148 samples, 2 skipped (blank ID)",
+      "[08:17:02.132] WARN: B-19 / channel 3 > 1,850 rpm",
+      "[08:17:02.233] Mean +/- SD = 1,398.4 +/- 35.2 rpm",
+      "[08:17:02.240] Output -> .\\results\\bench_04 (1).txt",
+      "[08:17:02.241] Finished in 0.217 s",
+      "PS C:\\Lab\\Bench-04>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "62C3546C31380A8041D71A88208E12FAB2084C9404D8CCEC22BBE254CADAB45A",
+    "ExpectedLines": [
+      "Print package",
+      "Printer",
+      "Studio plotter (A3) - East",
+      "Pages",
+      "Copies",
+      "1, 3-7, 11, 14-16",
+      "2",
+      "Fit to printable area",
+      "On",
+      "20 sheets",
+      "Print"
+    ],
+    "Table": []
+  }
+]

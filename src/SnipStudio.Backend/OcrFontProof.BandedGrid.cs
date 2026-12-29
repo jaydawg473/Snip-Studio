@@ -356,6 +356,8 @@ internal static partial class OcrFontProof
         }
         if(icons.Count>0 && (icons.Count!=bands.Count-1 ||
             icons.Any(r=>r.Left!=icons[0].Left || r.Size!=icons[0].Size))) return false;
+        if (!borderless && badges.Count == 0 && icons.Count == 0 &&
+            TryReadTerminalTable(result, source, pixels, grid, cells, token)) return true;
         using var canvas=new Bitmap(928,Cell);
         using var g=Graphics.FromImage(canvas);
         using var fmt=(StringFormat)StringFormat.GenericTypographic.Clone();
@@ -398,8 +400,14 @@ internal static partial class OcrFontProof
                         rows[i].Row.Words.AddRange(decoded[i].Words);
                     }
                 }
-                else if(samples.Length==0 || !ReadProportionalCells(rows.ToArray(),samples,canvas,g,fmt,budget,token,
-                    scaledGrid:bands.Skip(1).Select(b=>b.Bottom-b.Top).Distinct().Skip(1).Any())) return false;
+                else
+                {
+                    if (samples.Length == 0) return false;
+                    bool scaled = bands.Skip(1).Select(b => b.Bottom - b.Top).Distinct().Skip(1).Any();
+                    if (!ReadProportionalCells(rows.ToArray(), samples, canvas, g, fmt, budget, token, scaledGrid: scaled) &&
+                        (requireUnique || borderless || !ReadUnhintedCells(rows, result, source, canvas, g, fmt, token)))
+                        return false;
+                }
                 continue;
             }
             var maps=new Dictionary<(byte,byte),Atlas>();

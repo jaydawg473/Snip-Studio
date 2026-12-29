@@ -152,6 +152,7 @@ internal static partial class OcrFontProof
             // Centering can move a glyph by half a pixel on either axis.
             bool Reproduces(string text, int parity, int height)
             {
+                Color color = brush.Color;
                 int width = strip.W + 48 + parity;
                 draw.Clear(paper);
                 draw.DrawString(text, font, brush, new RectangleF(Pad, 0, width - 2 * Pad, height), format);
@@ -166,21 +167,22 @@ internal static partial class OcrFontProof
                     var actual = original.AsSpan(4 * y * strip.W, 4 * strip.W);
                     var expected = pixels.AsSpan(4 * ((bounds.Y + y) * canvas.Width + bounds.X), 4 * strip.W);
                     if (expected.SequenceEqual(actual)) continue;
-                    // A diagonal on an already correct neutral label can
-                    // round to an adjacent GDI+ coverage level. Never use
-                    // that tolerance to change a character or verify an address.
+                    // Adjacent GDI+ edge shades can straddle the midpoint
+                    // (e.g. 116 and 133 on a black-on-white diagonal). Require
+                    // the same ink support, full strokes and neutral channels.
+                    // Only unchanged labels qualify. A correction or a link
+                    // still requires identical pixels.
                     if (IsLink || text != Line.Text || ink.R != ink.G || ink.B != ink.G ||
                         paper.R != paper.G || paper.B != paper.G) return false;
                     for (int i = 0; i < actual.Length; i += 4)
                     {
                         if (actual.Slice(i, 4).SequenceEqual(expected.Slice(i, 4))) continue;
                         int a = actual[i], b = expected[i];
-                        if (++changes > 6 || Math.Abs(a - b) > 16 ||
+                        if (++changes > 6 || Math.Abs(a - b) * 8 > Math.Abs(color.G - paper.G) ||
                             actual[i + 3] != expected[i + 3] ||
                             actual[i + 1] != a || actual[i + 2] != a ||
                             expected[i + 1] != b || expected[i + 2] != b ||
-                            Math.Abs(a - paper.G) * 2 >= Math.Abs(ink.G - paper.G) !=
-                            (Math.Abs(b - paper.G) * 2 >= Math.Abs(ink.G - paper.G))) return false;
+                            a == paper.G || b == paper.G || a == color.G || b == color.G) return false;
                     }
                 }
                 return true;

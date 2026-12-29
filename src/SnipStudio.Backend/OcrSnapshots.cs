@@ -318,7 +318,7 @@ public sealed class OcrSnapshot
             rows.Skip(1).SkipLast(1).All(r => r.Length == 1 && Math.Abs(r[0].Left - rows[0][0].Left) <= 2 * height) &&
             rows.Skip(1).SkipLast(1).Count(r => r[0].Right > (rows[0][0].Right + rows[0][1].Left) / 2) >= 2)
             return true;
-        if (HasInlineControl(lines, order, rows, height)) return true;
+        if (HasInlineControl(lines, order, rows, height) || HasInsetFieldsAndAction(rows, height)) return true;
         if (order.Length < 10 || rows[0].Length != 2 || rows[1].Length != 1 || rows[^2].Length < 2)
             return false;
 
@@ -341,6 +341,37 @@ public sealed class OcrSnapshot
             for (int j = 0; j < row.Length; j++)
                 if (Math.Abs(row[j].Left - columns[j].Left) > height * 2) return false;
         }
+        return true;
+    }
+
+    // A full-width field can precede a pair of side-by-side fields. Require
+    // the same label-to-value inset and spacing in all three, a distinct title
+    // and a detached action beyond the right label. A shared gutter alone
+    // still allows plain-text table copy to read across each row.
+    private static bool HasInsetFieldsAndAction(List<RectangleF[]> rows, float height)
+    {
+        int first = rows.FindIndex(row => row.Length > 1);
+        if (first < 3 || first > rows.Count - 3 || rows[0][0].Height < 1.25f * height ||
+            rows.Skip(first).Any(row => row.Length != 2)) return false;
+
+        var label = rows[first - 2][0];
+        var value = rows[first - 1][0];
+        var labels = rows[first];
+        var values = rows[first + 1];
+        var footer = rows[^1];
+        float inset = value.Left - label.Left;
+        if (inset < .5f * height || inset > 2 * height ||
+            Math.Abs(label.Left - rows[0][0].Left) > height ||
+            Math.Abs(labels[0].Left - label.Left) > height ||
+            Math.Abs(footer[0].Left - label.Left) > height ||
+            footer[1].Width > 10 * height || footer[1].Left <= labels[1].Right ||
+            footer[1].Left - labels[1].Left < 3 * height ||
+            footer.Min(r => r.Top) - rows[^2].Max(r => r.Bottom) < height) return false;
+
+        float pitch = MidpointY(value) - MidpointY(label);
+        for (int col = 0; col < labels.Length; col++)
+            if (Math.Abs(values[col].Left - labels[col].Left - inset) > .5f * height ||
+                Math.Abs(MidpointY(values[col]) - MidpointY(labels[col]) - pitch) > height) return false;
         return true;
     }
 

@@ -30,8 +30,7 @@ internal static partial class OcrFontProof
             var guides = new Dictionary<Strip,List<MonoGuide>>();
             var runs = MonoStrips(source, pixels, guides, token);
             if (runs == null || runs.Count is < 3 or > 64) return false;
-            using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
-            fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+            using var fmt = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
             using var canvas = new Bitmap(source.Width + 64, Cell);
             using var g = Graphics.FromImage(canvas);
             if (guides.Values.All(v=>v.Count==0) &&
@@ -306,6 +305,7 @@ internal static partial class OcrFontProof
         var quickSizes=sizes.Concat(Enumerable.Range(-10,21).Select(i=>(float)center+i*.25f))
             .Append((float)center-3f)
             .Distinct().Where(n=>n>=12 && n<=28).OrderBy(n=>Math.Abs(n-center));
+        bool triedSymbolPair=false;
         foreach (bool quick in new[]{true,false})
         foreach (float size in quick ? quickSizes : sizes)
         foreach (string family in new[] { "Consolas","Cascadia Mono","Lucida Console" })
@@ -366,6 +366,16 @@ internal static partial class OcrFontProof
                             if (i==1) advance=(rowPhase-originPhase)&3;
                             break;
                         }
+                        if (value==null && !triedSymbolPair && lines.Count>=2)
+                        {
+                            // Only a grid already proved on two rows can
+                            // predict the location of a disputed symbol.
+                            triedSymbolPair=true;
+                            int predicted=anchor ? phase : (originPhase+i*advance)&3;
+                            value=ConfirmPanelSymbolPair(original,run,atlas,font,fmt,canvas,g,brush,
+                                raster,token,margin,predicted*.25f,dx);
+                            if (raster.Exhausted) return false;
+                        }
                         if (value==null || Words(run,value.TrimStart(' '),font,g,fmt) is not { Count:>0 } words) break;
                         var line=new TextLineRegion { Text=value,Bounds=run.Area };
                         line.Words.AddRange(words);
@@ -377,6 +387,72 @@ internal static partial class OcrFontProof
             }
         }
         return false;
+    }
+
+    // A cached antialiased diagonal can move by one gray level inside a
+    // stroke. Check one isolated, independently read pair of symbols. Each
+    // member needs the same ink support as the rendered glyph. Neither a
+    // changed letter nor an inferred operator is eligible for this retry.
+    private static string? ConfirmPanelSymbolPair(TextRecognitionResult native,Strip run,Atlas atlas,
+        Font font,StringFormat format,Bitmap canvas,Graphics g,SolidBrush brush,MonoRaster raster,
+        CancellationToken token,int margin,float baseline,float horizontal)
+    {
+        var pairs=native.Lines.Where(l=>l.Bounds.IntersectsWith(run.Area)).SelectMany(l=>l.Words)
+            .Where(w=>w.Text is { Length:2 } && w.Text[0]==w.Text[1] && w.Text[0] is >= '!' and <= '~' &&
+                !char.IsAsciiLetterOrDigit(w.Text[0]) && w.Bounds.IntersectsWith(run.Area)).Take(2).ToArray();
+        if (pairs.Length!=1 || atlas.Space<8) return null;
+        var pair=pairs[0];
+        var mark=pair.Bounds;
+        int col=(int)Math.Round((mark.Left+mark.Width/2-margin-horizontal)/atlas.Space)-1;
+        if (col is <1 or >196 || !raster.Reserve(canvas.Width)) return null;
+        token.ThrowIfCancellationRequested();
+        g.Clear(Gray(run.Paper));
+        g.DrawString(new string(' ',col)+pair.Text,font,brush,Pad+horizontal,Pad+baseline,format);
+        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+        var proof=TextRecognition.ReadPixels(canvas);
+        var box=Bounds(proof,canvas.Width,0,canvas.Width,run.Paper);
+        int left=margin+box.Left-Pad-run.Area.Left;
+        if (left<1 || left+box.Width>=run.W || box.Height<6 || box.Height>run.H ||
+            Math.Abs(run.Area.Left+left-mark.Left)>2 || Math.Abs(run.Area.Left+left+box.Width-mark.Right)>2)
+            return null;
+        var shades=run.Ink.Distinct().Order().ToArray();
+        if (shades.Length is <9 or >17) return null;
+        int split=Pad+(int)Math.Round(horizontal+(col+1)*atlas.Space)-box.X;
+        for (int top=0;top<=run.H-box.Height;top++)
+        {
+            if (Math.Abs(run.Area.Top+top-mark.Top)>2 || Math.Abs(run.Area.Top+top+box.Height-mark.Bottom)>2)
+                continue;
+            var ink=(byte[])run.Ink.Clone();
+            int[] support=[0,0], shifts=[0,0];
+            bool valid=true;
+            for (int y=0;valid && y<box.Height;y++)
+            for (int x=0;x<box.Width;x++)
+            {
+                byte rendered=proof[4*((box.Top+y)*canvas.Width+box.Left+x)+1];
+                int index=(top+y)*run.W+left+x, glyph=x<split ? 0 : 1;
+                byte observed=ink[index];
+                if (rendered==observed)
+                {
+                    if (observed!=run.Paper) support[glyph]++;
+                    continue;
+                }
+                if (x==0 || x==box.Width-1 || y==0 || y==box.Height-1 ||
+                    rendered==run.Paper || observed==run.Paper || rendered==run.Pen || observed==run.Pen ||
+                    ++shifts[glyph]>3 || !SameInk(rendered,observed,run) ||
+                    Array.IndexOf(shades,rendered)<0 ||
+                    Math.Abs(Array.IndexOf(shades,rendered)-Array.IndexOf(shades,observed))!=1)
+                { valid=false; break; }
+                ink[index]=rendered;
+            }
+            if (!valid || shifts.Sum()==0 || support.Min()<32 || shifts.Sum()*20>support.Sum()) continue;
+            // Run the normal unique-cell and full-string checks against a
+            // private copy. The original pixels still determine word boxes.
+            var value=FractionalRow(run with { Ink=ink },atlas,font,format,canvas,g,brush,[],raster,token,
+                margin-run.Area.Left,baseline,horizontal);
+            return value!=null && value.Length>col+3 && value[col-1]==' ' && value[col+2]==' ' &&
+                value.AsSpan(col,2).SequenceEqual(pair.Text) ? value : null;
+        }
+        return null;
     }
 
     private static bool UnderlinedFooter(Strip label,Strip previous)

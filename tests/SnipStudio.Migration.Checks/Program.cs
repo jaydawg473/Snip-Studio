@@ -201,6 +201,11 @@ internal static partial class Program
         CheckOcrPrintedSeparators();
         CheckMoneyRuns();
         CheckViewerHeader();
+        CheckClosingPunctuation();
+        CheckOcrCopyRowOrder();
+        CheckOcrIncompleteCells();
+        CheckOcrStatusIndicators();
+        CheckOcrTerminalTable();
         using var afterOcr = StringFormat.GenericTypographic;
         Check(afterOcr.Alignment == originalTextFormat.Alignment && afterOcr.LineAlignment == originalTextFormat.LineAlignment &&
             afterOcr.FormatFlags == originalTextFormat.FormatFlags, "OCR does not mutate the shared text layout defaults for later snips");
@@ -234,6 +239,7 @@ internal static partial class Program
         CheckOcrConsensus();
         CheckOcrEnsemble();
         CheckOcrCodeLayout();
+        CheckOcrPanelSymbols();
         CheckOcrCodeGlyphs();
         CheckOcrMonospace();
         CheckOcrNumericPunctuation();
