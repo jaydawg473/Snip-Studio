@@ -346,6 +346,10 @@ internal static partial class Program
     }
 
     // Opt in on an interactive desktop. No screen read, wheel input or clipboard access.
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern int ReadWindowStyle(nint handle, int index);
+    private static bool IsNativeTopMost(nint handle) => (ReadWindowStyle(handle, -20) & 8) != 0;
+
     private static int CheckScrollReviewWindow()
     {
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -377,9 +381,9 @@ internal static partial class Program
             painted = false;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Task flash = outline.FlashAsync(strip, cancellation.Token);
-            bool placed = outline.IsShowing && outline.Bounds == strip && outline.TopMost && active == Form.ActiveForm
+            bool placed = outline.IsShowing && outline.Bounds == strip && IsNativeTopMost(outline.Handle) && active == Form.ActiveForm
                 && outline.Region?.IsVisible(1, 1) == true && !outline.Region.IsVisible(100, 25);
-            Console.WriteLine($"Expected {strip}, actual {outline.Bounds}, topmost={outline.TopMost}, " +
+            Console.WriteLine($"Expected {strip}, actual {outline.Bounds}, topmost={IsNativeTopMost(outline.Handle)}, " +
                 $"visible={outline.IsShowing}, focusStable={active == Form.ActiveForm}, activated={activated}, " +
                 $"before={active?.GetType().Name}, after={Form.ActiveForm?.GetType().Name}, painted={painted}, " +
                 $"rim={outline.Region?.IsVisible(1, 1)}, center={outline.Region?.IsVisible(100, 25)}");

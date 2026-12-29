@@ -92,37 +92,10 @@ public static partial class CaptureCoordinator
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
             using var controller = new CaptureSessionHud(region, linked);
             using var outline = request.ShowScrollStripOutline ? new CaptureStripOutline() : null;
-            bool outlineWasShown = false;
             controller.Show();
             using var taskbars = request.HideTaskbars
                 ? global::SnipStudio.TaskbarVisibilityScope.Hide(request.KeepPrimaryTaskbarVisible) : null;
-            var service = new global::SnipStudio.ScrollingCaptureService(bounds =>
-            {
-                linked.Token.ThrowIfCancellationRequested();
-                // Older Windows builds may not support capture exclusion.
-                // Always hide an intersecting HUD for the actual pixel read.
-                bool hideHud = controller.Visible && !controller.IsOutsideCapture;
-                if (hideHud) controller.Hide();
-                try
-                {
-                    if (hideHud || outlineWasShown)
-                    {
-                        FlushCompositionBounded();
-                        outlineWasShown = false;
-                    }
-                    taskbars?.VerifyHidden();
-                    return global::SnipStudio.CaptureService.CaptureRegion(bounds);
-                }
-                finally { if (hideHud && !controller.IsDisposed) controller.Show(); }
-            }, controller.Handle)
-            {
-                ShowStripAsync = outline is null ? null : (strip, cancellation) =>
-                {
-                    strip.Offset(region.Location);
-                    outlineWasShown = true;
-                    return outline.FlashAsync(strip, cancellation);
-                }
-            };
+            var service = CreateScrollingService(region, controller, outline, taskbars, linked.Token);
             using var result = await service.CaptureAsync(region, update =>
             {
                 controller.UpdateProgress(update.FrameCount, update.Height, update.Status);
@@ -148,6 +121,40 @@ public static partial class CaptureCoordinator
             }
             return await EncodeAsync(result.Image, request, result.FrameCount, warning, result.StoppedEarly, linked.Token);
         }, cancellationToken);
+    }
+
+    internal static global::SnipStudio.ScrollingCaptureService CreateScrollingService(Rectangle region,
+        CaptureSessionHud controller, CaptureStripOutline? outline, global::SnipStudio.TaskbarVisibilityScope? taskbars,
+        CancellationToken token)
+    {
+        bool outlineWasShown = false;
+        return new global::SnipStudio.ScrollingCaptureService(bounds =>
+        {
+            token.ThrowIfCancellationRequested();
+            // Older Windows builds may not support capture exclusion.
+            // Always hide an intersecting HUD for the actual pixel read.
+            bool hideHud = controller.Visible && !controller.IsOutsideCapture;
+            if (hideHud) controller.Hide();
+            try
+            {
+                if (hideHud || outlineWasShown)
+                {
+                    FlushCompositionBounded();
+                    outlineWasShown = false;
+                }
+                taskbars?.VerifyHidden();
+                return global::SnipStudio.CaptureService.CaptureRegion(bounds);
+            }
+            finally { if (hideHud && !controller.IsDisposed) controller.Show(); }
+        }, controller.Handle)
+        {
+            ShowStripAsync = outline is null ? null : (strip, cancellation) =>
+            {
+                strip.Offset(region.Location);
+                outlineWasShown = true;
+                return outline.FlashAsync(strip, cancellation);
+            }
+        };
     }
 
     private static async Task<CapturedImage> EncodeAsync(Bitmap image, CaptureRequest request, int frameCount, string? warning,

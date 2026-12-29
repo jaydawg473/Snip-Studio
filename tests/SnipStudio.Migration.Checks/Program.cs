@@ -23,6 +23,8 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         if (args is ["--scroll-review-smoke"]) return CheckScrollReviewWindow();
+        if (args is ["--scroll-desktop-fixture"]) return RunScrollDesktopFixture();
+        if (args is ["--scroll-desktop-check"]) return CheckScrollDesktop();
         if (args.Length == 3 && args[0] == "--ocr-worker-checks" && args[1] == "--output")
         {
             try { return CheckWorkerLifecycle(args[2]).GetAwaiter().GetResult(); }

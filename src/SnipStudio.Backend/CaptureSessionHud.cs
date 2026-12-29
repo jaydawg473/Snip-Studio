@@ -25,7 +25,7 @@ internal sealed class CaptureSessionHud : Form
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
     {
-        get { var value = base.CreateParams; value.ExStyle |= 0x08000000; return value; } // WS_EX_NOACTIVATE
+        get { var value = base.CreateParams; value.ExStyle |= 0x08000008; return value; } // WS_EX_NOACTIVATE | WS_EX_TOPMOST
     }
 
     internal CaptureSessionHud(Rectangle region, CancellationTokenSource cancellation)
@@ -38,7 +38,6 @@ internal sealed class CaptureSessionHud : Form
         Font = SystemFonts.MessageBoxFont;
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         ShowInTaskbar = false;
-        TopMost = true;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.Manual;
         ClientSize = new Size(440, 160);
@@ -130,7 +129,6 @@ internal sealed class CaptureStripOutline : Form
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
-        TopMost = true;
         BackColor = Color.FromArgb(0, 120, 215);
     }
 
@@ -140,7 +138,10 @@ internal sealed class CaptureStripOutline : Form
         get
         {
             var value = base.CreateParams;
-            value.ExStyle |= 0x08000000 | 0x00000020; // WS_EX_NOACTIVATE | WS_EX_TRANSPARENT
+            // Form.TopMost replays an activating SetWindowPos during handle creation.
+            // Set native styles instead, including on any DPI-driven recreation.
+            value.ExStyle |= 0x08000000 | 0x00000020 | 0x00000008; // NOACTIVATE | TRANSPARENT | TOPMOST
+            value.Style |= 0x08000000; // WS_DISABLED: the rim never accepts input.
             return value;
         }
     }
