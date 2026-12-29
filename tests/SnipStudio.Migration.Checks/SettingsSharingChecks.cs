@@ -9,6 +9,7 @@ internal static partial class Program
     private static async Task CheckSettingsAtomicSharingAsync(string folder)
     {
         await CheckLoadedSettingsReadAsync(folder);
+        CheckRecentPublication(folder);
         string path = Path.Combine(folder, "sharing.json");
         var store = new DesktopPreferencesStore(path);
         DesktopPreferences initial = store.Load();
@@ -115,6 +116,45 @@ internal static partial class Program
         }
     }
 
+    private static void CheckRecentPublication(string folder)
+    {
+        string path = Path.Combine(folder, "recent-publication.json");
+        string first = Path.Combine(folder, "0001_Aa.pdf"), second = Path.Combine(folder, "0002_Bb.pdf");
+        var original = new DesktopPreferencesStore(path);
+        original.AddRecent(first);
+        var other = new DesktopPreferencesStore(path);
+        var edit = other.Load();
+        edit.Theme = "Dark";
+        other.Save(edit);
+        byte[] current = File.ReadAllBytes(path), backup = File.ReadAllBytes(path + ".bak");
+        using (var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            original.AddRecent(first);
+        Check(original.Load().Theme == "Dark" && File.ReadAllBytes(path).SequenceEqual(current) &&
+            File.ReadAllBytes(path + ".bak").SequenceEqual(backup),
+            "An identical first recent refreshes the latest profile without replacing a held primary or rotating the backup");
+
+        other.AddRecent(second);
+        original.AddRecent(first);
+        Check(new DesktopPreferencesStore(path).RecentPaths.SequenceEqual(new[] { first, second }),
+            "A stale window promotes its former first recent when another writer has changed the list");
+        string recased = Path.Combine(folder, "0001_aA.pdf");
+        original.AddRecent(recased);
+        Check(new DesktopPreferencesStore(path).RecentPaths.SequenceEqual(new[] { recased, second }),
+            "Recasing the first recent still publishes its exact spelling");
+
+        // A matching first entry from the backup does not mean the primary
+        // can be skipped. Preserve both the bad bytes and the prior backup.
+        backup = File.ReadAllBytes(path + ".bak");
+        File.WriteAllText(path, "{broken");
+        new DesktopPreferencesStore(path).AddRecent(first);
+        var recovered = new DesktopPreferencesStore(path);
+        Check(recovered.Load().Theme == "Dark" && recovered.LoadWarning == null &&
+            recovered.RecentPaths.SequenceEqual(new[] { first, second }) &&
+            File.ReadAllBytes(path + ".bak").SequenceEqual(backup) &&
+            File.ReadAllText(Directory.GetFiles(folder, "recent-publication.json.unreadable-*.json").Single()) == "{broken",
+            "An identical first recent from recovery repairs the primary without rotating the valid backup");
+    }
+
     private static async Task CheckLoadedSettingsReadAsync(string folder)
     {
         string path = Path.GetFullPath(Path.Combine(folder, "cached-load.json"));
@@ -126,6 +166,7 @@ internal static partial class Program
         string mutexName = "Local\\SnipStudio.Settings." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
         using var release = new ManualResetEventSlim(false);
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = new DesktopPreferencesStore(path);
         Task holder = Task.Factory.StartNew(() =>
         {
             try
@@ -156,12 +197,19 @@ internal static partial class Program
             clock.Stop();
             Check(File.ReadAllBytes(path).SequenceEqual(original), "Reading loaded settings under contention does not alter on-disk bytes");
             performance.Add(new { Operation = "Two cached settings reads under a held writer mutex", ElapsedMilliseconds = clock.Elapsed.TotalMilliseconds });
+            bool timedOut = false;
+            try { pending.AddRecent(Path.Combine(folder, "busy.pdf")); }
+            catch (IOException error) when (error.InnerException is TimeoutException) { timedOut = true; }
+            Check(timedOut && File.ReadAllBytes(path).SequenceEqual(original) && !File.Exists(path + ".bak"),
+                "A fresh writer reports the bounded settings mutex timeout without publishing stale or default data");
         }
         finally
         {
             release.Set();
             await holder.WaitAsync(TimeSpan.FromSeconds(5));
         }
+        Check(pending.Load().Theme == "Dark" && pending.LoadWarning == null,
+            "A store that timed out before its first read can retry against the original profile");
     }
 
     private static byte[] ReadHeldStream(FileStream stream)
@@ -192,6 +240,20 @@ internal static partial class Program
         // another publication, matching the directly observed native contract.
         seed.ClearRecent();
         var errors = new ConcurrentQueue<string>();
+        var slowOperations = new ConcurrentQueue<string>();
+        var clock = new Stopwatch();
+        // Retain timing, phase and exception identity. OS exception messages
+        // can contain personal folder names and must stay out of the report.
+        void Record(string operation, long started, Exception? failure = null)
+        {
+            long elapsed = clock.ElapsedMilliseconds - started;
+            string timing = $"{operation} startMs={started} elapsedMs={elapsed}";
+            if (elapsed >= 250) slowOperations.Enqueue(timing);
+            if (failure == null) return;
+            string reason = failure is IOException { InnerException: TimeoutException }
+                ? "settings-mutex-timeout" : failure.GetType().Name;
+            errors.Enqueue($"{timing} {reason} HRESULT={failure.HResult:X8}");
+        }
         using var readersReady = new CountdownEvent(readerCount);
         using var start = new ManualResetEventSlim(false);
         int completedWrites = 0, completedReads = 0, writerFailures = 0, readerFailures = 0;
@@ -204,11 +266,18 @@ internal static partial class Program
                 if (!start.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Concurrent settings readers were not started.");
                 for (int index = 0; index < readsPerReader; index++)
                 {
+                    long started = clock.ElapsedMilliseconds;
+                    string phase = "Load";
                     try
                     {
                         var view = new DesktopPreferencesStore(path);
                         DesktopPreferences prefs = view.Load();
+                        Record($"Reader {reader} sample {index} {phase}", started);
+                        started = clock.ElapsedMilliseconds;
+                        phase = "RecentPaths";
                         IReadOnlyList<string> recent = view.RecentPaths;
+                        Record($"Reader {reader} sample {index} {phase}", started);
+                        phase = "Validate";
                         if (view.LoadWarning is not null || prefs.Theme != "Dark" || recent.Count > writerCount || recent.Any(value => !expected.Contains(value, StringComparer.Ordinal)))
                             throw new InvalidOperationException("A concurrent reader observed defaults, invalid history or a recovery warning.");
                         Interlocked.Increment(ref completedReads);
@@ -216,7 +285,7 @@ internal static partial class Program
                     catch (Exception error)
                     {
                         Interlocked.Increment(ref readerFailures);
-                        errors.Enqueue($"Reader {reader}, sample {index}: {error.GetType().Name} {error.HResult:X8} {error.Message}");
+                        Record($"Reader {reader} sample {index} {phase}", started, error);
                     }
                     Thread.Sleep(2);
                 }
@@ -224,7 +293,7 @@ internal static partial class Program
             catch (Exception error)
             {
                 Interlocked.Increment(ref readerFailures);
-                errors.Enqueue($"Reader {reader} lifecycle: {error.GetType().Name} {error.HResult:X8} {error.Message}");
+                Record($"Reader {reader} lifecycle", 0, error);
             }
             finally { if (!announced) readersReady.Signal(); }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
@@ -235,18 +304,24 @@ internal static partial class Program
             await Task.WhenAll(readers).WaitAsync(TimeSpan.FromSeconds(5));
             throw new TimeoutException("Settings sharing readers did not become ready.");
         }
-        Stopwatch clock = Stopwatch.StartNew();
+        clock.Start();
         Task[] writers = Enumerable.Range(0, writerCount).Select(writer => Task.Run(() =>
         {
             var store = new DesktopPreferencesStore(path);
             if (!start.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Concurrent settings writers were not started.");
             for (int index = 0; index < writesPerWriter; index++)
             {
-                try { store.AddRecent(expected[writer]); Interlocked.Increment(ref completedWrites); }
+                long started = clock.ElapsedMilliseconds;
+                try
+                {
+                    store.AddRecent(expected[writer]);
+                    Interlocked.Increment(ref completedWrites);
+                    Record($"Writer {writer} operation {index} AddRecent", started);
+                }
                 catch (Exception error)
                 {
                     Interlocked.Increment(ref writerFailures);
-                    errors.Enqueue($"Writer {writer}, operation {index}: {error.GetType().Name} {error.HResult:X8} {error.Message}");
+                    Record($"Writer {writer} operation {index} AddRecent", started, error);
                 }
             }
         })).ToArray();
@@ -260,6 +335,7 @@ internal static partial class Program
             CompletedReads = completedReads, ReaderFailures = readerFailures,
             ReaderLifetime = "Each sample constructs a fresh public DesktopPreferencesStore, invokes Load and RecentPaths, and validates its observed settings. No raw file oracle or old backup remains deliberately held across repeated publications.",
             ElapsedMilliseconds = clock.Elapsed.TotalMilliseconds, Failures = errors.ToArray(),
+            OperationsAtLeast250Ms = slowOperations.ToArray(),
             Scope = "Bounded regression workload after an observed real ReplaceFile failure; no claim that repetition proves absence of future sharing conflicts." });
         Check(writerFailures == 0 && completedWrites == writerCount * writesPerWriter, "All 64 public AddRecent writes complete without hidden write failures");
         Check(readerFailures == 0 && completedReads == readerCount * readsPerReader,

@@ -81,8 +81,11 @@ public sealed class DesktopPreferences
     public string TranslationTargetLanguage { get; set; } = "";
     public bool AutoCopyCaptures { get; set; } = true;
     public bool AutoSaveOriginalCaptures { get; set; }
-    public string ScreenshotFolder { get; set; } = DefaultScreenshotFolder();
-    public string RecordingFolder { get; set; } = DefaultRecordingFolder();
+    // Deserializing or cloning a profile with saved locations must not
+    // resolve redirected Windows folders while holding the settings mutex.
+    private string? screenshotFolder, recordingFolder;
+    public string ScreenshotFolder { get => screenshotFolder ??= DefaultScreenshotFolder(); set => screenshotFolder = value; }
+    public string RecordingFolder { get => recordingFolder ??= DefaultRecordingFolder(); set => recordingFolder = value; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? AdditionalSettings { get; set; }
 
     public DesktopPreferences Clone() => JsonSerializer.Deserialize<DesktopPreferences>(JsonSerializer.Serialize(this))!;
@@ -181,6 +184,8 @@ public sealed class DesktopPreferencesStore
 {
     private const int MaximumBytes = 1024 * 1024;
     private static readonly int[] ReplaceConflictDelaysMilliseconds = { 10, 20, 40, 80, 160 };
+    private static readonly JsonSerializerOptions ReadOptions = new() { MaxDepth = 32 };
+    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
     private readonly object gate = new();
     private readonly string path;
     private readonly string? legacyPath;
@@ -189,6 +194,7 @@ public sealed class DesktopPreferencesStore
     private DesktopPreferences baselinePreferences = new();
     private bool loaded;
     private bool primaryReadable;
+    private bool recentPathsCanonical;
     public string? LoadWarning { get; private set; }
 
     public DesktopPreferencesStore() : this(Path.Combine(
@@ -217,7 +223,7 @@ public sealed class DesktopPreferencesStore
                 using IDisposable fileLock = LockFile();
                 EnsureLoaded();
             }
-            baselinePreferences = current.Preferences.Clone();
+            else baselinePreferences = current.Preferences.Clone();
             return current.Preferences.Clone();
         }
     }
@@ -227,18 +233,20 @@ public sealed class DesktopPreferencesStore
         if (loaded) return;
         // A sharing or access error must leave this store retryable. Only
         // missing or invalid data is eligible for recovery or defaults.
-        primaryReadable = TryLoad(path, out current);
-        if (!primaryReadable)
+        var primary = TryLoad(path);
+        primaryReadable = primary != null;
+        if (primary != null) current = primary;
+        else
         {
             bool hasPrimary = !IsAbsent(path);
-            bool backupRecovered = TryLoad(path + ".bak", out current);
-            if (hasPrimary || backupRecovered || !IsAbsent(path + ".bak"))
-                LoadWarning = backupRecovered ? "Settings were recovered from the last saved backup. Review them before saving." : "Saved settings could not be read. Defaults are active; the existing file has been kept.";
+            var backup = TryLoad(path + ".bak");
+            current = backup ?? new Envelope();
+            if (hasPrimary || backup != null || !IsAbsent(path + ".bak"))
+                LoadWarning = backup != null ? "Settings were recovered from the last saved backup. Review them before saving." : "Saved settings could not be read. Defaults are active; the existing file has been kept.";
             else if (legacyPath is not null)
                 ImportPreviousSettings(legacyPath);
         }
-        current.Preferences.Normalize();
-        current.RecentPaths = NormalizeRecent(current.RecentPaths);
+        NormalizeLoaded(current);
         baselinePreferences = current.Preferences.Clone();
         loaded = true;
     }
@@ -278,7 +286,6 @@ public sealed class DesktopPreferencesStore
             lock (gate)
             {
                 using IDisposable fileLock = LockFile();
-                EnsureLoaded();
                 current = ReadLatest();
                 // Refreshing history must not silently reset the baseline of
                 // an open Settings draft in this window.
@@ -294,10 +301,9 @@ public sealed class DesktopPreferencesStore
         ArgumentNullException.ThrowIfNull(preferences);
         lock (gate)
         {
-            using IDisposable fileLock = LockFile();
-            EnsureLoaded();
             DesktopPreferences copy = preferences.Clone();
             copy.Normalize();
+            using IDisposable fileLock = LockFile();
             Envelope latest = ReadLatest();
             // A second editor can save unrelated preferences while this dialog
             // is open. Apply only fields changed from our loaded baseline.
@@ -333,8 +339,15 @@ public sealed class DesktopPreferencesStore
         lock (gate)
         {
             using IDisposable fileLock = LockFile();
-            EnsureLoaded();
             Envelope latest = ReadLatest();
+            // Only a fresh, valid primary can prove there is nothing to
+            // publish. A recased path, repaired list or recovery still writes.
+            if (primaryReadable && recentPathsCanonical && latest.RecentPaths.Count > 0 &&
+                string.Equals(latest.RecentPaths[0], normalized, StringComparison.Ordinal))
+            {
+                current = latest;
+                return;
+            }
             var recent = latest.RecentPaths.Where(item => !string.Equals(item, normalized, StringComparison.OrdinalIgnoreCase)).ToList();
             recent.Insert(0, normalized);
             Envelope next = new() { Preferences = latest.Preferences, RecentPaths = recent.Take(32).ToList(), AdditionalData = latest.AdditionalData };
@@ -349,7 +362,6 @@ public sealed class DesktopPreferencesStore
         lock (gate)
         {
             using IDisposable fileLock = LockFile();
-            EnsureLoaded();
             var latest = ReadLatest();
             var next = latest.Preferences.Clone();
             changes.Apply(next);
@@ -366,7 +378,6 @@ public sealed class DesktopPreferencesStore
         lock (gate)
         {
             using IDisposable fileLock = LockFile();
-            EnsureLoaded();
             Envelope latest = ReadLatest();
             DesktopPreferences next = latest.Preferences.Clone();
             next.RecentInkColors = latest.Preferences.RecentInkColors.Where(color => color != argb).Prepend(argb).Take(8).ToArray();
@@ -399,7 +410,6 @@ public sealed class DesktopPreferencesStore
         lock (gate)
         {
             using IDisposable fileLock = LockFile();
-            EnsureLoaded();
             Envelope latest = ReadLatest();
             if (string.Equals(latest.Preferences.LastSaveFolder, fullPath, StringComparison.OrdinalIgnoreCase))
             {
@@ -424,7 +434,6 @@ public sealed class DesktopPreferencesStore
         lock (gate)
         {
             using IDisposable fileLock = LockFile();
-            EnsureLoaded();
             Envelope latest = ReadLatest();
             Envelope next = new() { Preferences = latest.Preferences, AdditionalData = latest.AdditionalData };
             Write(next);
@@ -434,17 +443,36 @@ public sealed class DesktopPreferencesStore
 
     private Envelope ReadLatest()
     {
+        // All callers already hold the same named mutex. A first successful
+        // load is the current snapshot, with this store's draft baseline set.
+        // Recheck after recovery or an unsuccessful legacy import in case a
+        // primary appeared while the import was trying to create it.
+        if (!loaded)
+        {
+            EnsureLoaded();
+            if (primaryReadable) return current;
+        }
         // An unavailable reader is not corrupt data and cannot justify writing
         // an older in-memory envelope over a newer file. Save must surface that
         // error while keeping the draft; only missing/invalid JSON uses recovery.
-        primaryReadable = TryLoad(path, out Envelope latest);
-        if (!primaryReadable && !TryLoad(path + ".bak", out latest)) return current;
+        var latest = TryLoad(path);
+        primaryReadable = latest != null;
         // Re-read the recoverable backup under the writer mutex as well. A
         // missing primary is not evidence that a newer backup can be ignored,
         // and an unreadable backup must not be replaced by stale defaults.
-        latest.Preferences.Normalize();
-        latest.RecentPaths = NormalizeRecent(latest.RecentPaths);
+        latest ??= TryLoad(path + ".bak");
+        if (latest == null) return current;
+        NormalizeLoaded(latest);
         return latest;
+    }
+
+    private void NormalizeLoaded(Envelope value)
+    {
+        value.Preferences.Normalize();
+        var recent = NormalizeRecent(value.RecentPaths);
+        recentPathsCanonical = value.RecentPaths != null &&
+            value.RecentPaths.SequenceEqual(recent, StringComparer.Ordinal);
+        value.RecentPaths = recent;
     }
 
     private IDisposable LockFile()
@@ -458,7 +486,8 @@ public sealed class DesktopPreferencesStore
         {
             try { acquired = mutex.WaitOne(TimeSpan.FromSeconds(2)); }
             catch (AbandonedMutexException) { acquired = true; }
-            if (!acquired) throw new IOException("Another Snip Studio window is saving settings. Try again; your changes have been kept.");
+            if (!acquired) throw new IOException("Another Snip Studio window is saving settings. Try again; your changes have been kept.",
+                new TimeoutException("The shared settings mutex was busy for two seconds."));
             return new MutexLease(mutex);
         }
         catch { mutex.Dispose(); throw; }
@@ -466,7 +495,7 @@ public sealed class DesktopPreferencesStore
 
     private void Write(Envelope next, bool createOnly = false)
     {
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, new JsonSerializerOptions { WriteIndented = true });
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(next, WriteOptions);
         if (bytes.Length > MaximumBytes) throw new IOException("Settings exceed the 1 MB limit; the saved file has been kept.");
         string folder = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(folder);
@@ -532,23 +561,20 @@ public sealed class DesktopPreferencesStore
         unchecked((int)0x80070021) or // ERROR_LOCK_VIOLATION
         unchecked((int)0x80070497);   // ERROR_UNABLE_TO_REMOVE_REPLACED (1175)
 
-    private static bool TryLoad(string candidate, out Envelope value)
+    private static Envelope? TryLoad(string candidate)
     {
-        value = new();
         try
         {
             // Replacement can rename an open reader safely while this handle
             // keeps its original bytes. In-place writers may not alter a JSON
             // snapshot during parsing; new atomic saves remain allowed.
             using var stream = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (stream.Length is <= 0 or > MaximumBytes) return false;
-            Envelope? decoded = JsonSerializer.Deserialize<Envelope>(stream, new JsonSerializerOptions { MaxDepth = 32 });
-            if (decoded?.Preferences is null) return false;
-            value = decoded;
-            return true;
+            if (stream.Length is <= 0 or > MaximumBytes) return null;
+            Envelope? decoded = JsonSerializer.Deserialize<Envelope>(stream, ReadOptions);
+            return decoded?.Preferences is null ? null : decoded;
         }
-        catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException) { return false; }
-        catch (Exception error) when (error is JsonException or NotSupportedException) { return false; }
+        catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException) { return null; }
+        catch (Exception error) when (error is JsonException or NotSupportedException) { return null; }
     }
 
     private static List<string> NormalizeRecent(IEnumerable<string>? paths)
