@@ -22,6 +22,7 @@ internal static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--scroll-review-smoke"]) return CheckScrollReviewWindow();
         if (args.Length == 3 && args[0] == "--ocr-worker-checks" && args[1] == "--output")
         {
             try { return CheckWorkerLifecycle(args[2]).GetAwaiter().GetResult(); }

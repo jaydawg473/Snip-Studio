@@ -90,8 +90,9 @@ namespace SnipStudio
     {
         public const int MaximumDurationSeconds = 180;
         public const int MaximumScrollActions = 300;
-        private const int SettleDelayMilliseconds = 180;
+        private const int RecoveryDelayMilliseconds = 180;
         private const int SettleSampleMilliseconds = 120;
+        private const int FastSampleMilliseconds = 60;
         private const int MinimumUnchangedMilliseconds = 1200;
         private const int MaximumSettleMilliseconds = 4000;
         private const int MaximumRecoveryAttempts = 2;
@@ -284,9 +285,12 @@ namespace SnipStudio
             long started = driver.ElapsedMilliseconds();
             int stableSamples = 0;
             bool localizedStreak = false;
+            bool fastSampling = !restoringReference;
             try
             {
-                await driver.DelayAsync(SettleDelayMilliseconds, cancellationToken);
+                // Probe after one normal interval. Only an immediate response
+                // with two strictly stable comparisons can finish in 240 ms.
+                await driver.DelayAsync(restoringReference ? RecoveryDelayMilliseconds : SettleSampleMilliseconds, cancellationToken);
                 while (driver.ElapsedMilliseconds() - started < MaximumSettleMilliseconds)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -314,9 +318,12 @@ namespace SnipStudio
                     try
                     {
                         strictlyEquivalent = previous != null && FramesEquivalent(previous, current);
-                        equivalent = strictlyEquivalent || (previous != null && FramesStableEnough(previous, current));
+                        equivalent = strictlyEquivalent || (previous != null && TilesStableEnough(previous, current));
                     }
                     catch { current.Dispose(); throw; }
+                    // A moving or locally animated view switches back to the
+                    // normal cadence for the remainder of this wheel request.
+                    if (previous != null && !strictlyEquivalent) fastSampling = false;
                     if (previous != null) previous.Dispose();
                     previous = current;
                     stableSamples = equivalent ? stableSamples + 1 : 0;
@@ -324,6 +331,7 @@ namespace SnipStudio
                     // Minor animation is not evidence that scrolling responded.
                     // Recovery still requires the separate exact pixel check.
                     bool responseObserved = restoringReference ? FramesIdentical(reference, current) : !FramesStableEnough(reference, current);
+                    if (!responseObserved) fastSampling = false;
                     long elapsed = driver.ElapsedMilliseconds() - started;
                     if (stableSamples >= 2 && (!localizedStreak || elapsed >= 900) &&
                         (responseObserved || elapsed >= MinimumUnchangedMilliseconds))
@@ -332,7 +340,7 @@ namespace SnipStudio
                         previous = null;
                         return new SettledFrame(accepted);
                     }
-                    await driver.DelayAsync(SettleSampleMilliseconds, cancellationToken);
+                    await driver.DelayAsync(fastSampling ? FastSampleMilliseconds : SettleSampleMilliseconds, cancellationToken);
                 }
                 return new SettledFrame(ScrollingCaptureEndReason.ContentDidNotSettle,
                     "The selected view kept changing, so capture stopped. The accepted portion is preserved for review.");
@@ -455,7 +463,11 @@ namespace SnipStudio
         // it never relaxes overlap validation or a recovery comparison.
         internal static bool FramesStableEnough(Bitmap first, Bitmap second)
         {
-            if (FramesEquivalent(first, second)) return true;
+            return FramesEquivalent(first, second) || TilesStableEnough(first, second);
+        }
+
+        private static bool TilesStableEnough(Bitmap first, Bitmap second)
+        {
             if (first == null || second == null || first.Size != second.Size) return false;
             BitmapData left = null, right = null;
             try

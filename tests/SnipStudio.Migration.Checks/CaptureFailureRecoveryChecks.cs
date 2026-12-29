@@ -10,7 +10,7 @@ internal static partial class Program
         await CheckCaptureCountdownCancellationAsync();
         completedGroups.Add("Capture countdown honors HUD and operation cancellation on the final tick");
         await CheckScrollingFrameTimeoutAsync();
-        CheckScrollingPreviewJoinRows();
+        await CheckScrollingPreviewJoinRowsAsync();
         CheckTaskbarRestorationWarning(rejectRestoreRequest: true, observeRestoredTaskbar: false);
         CheckTaskbarRestorationWarning(rejectRestoreRequest: false, observeRestoredTaskbar: false);
         CheckTaskbarRestorationWarning(rejectRestoreRequest: false, observeRestoredTaskbar: true);
@@ -54,7 +54,7 @@ internal static partial class Program
         }
     }
 
-    private static void CheckScrollingPreviewJoinRows()
+    private static async Task CheckScrollingPreviewJoinRowsAsync()
     {
         const int width = 160, height = 240, footer = 24, firstOffset = 80, secondOffset = 140;
         using var body = new Bitmap(width, height + secondOffset, PixelFormat.Format32bppArgb);
@@ -81,6 +81,50 @@ internal static partial class Program
               stitched.Height == height + secondOffset,
             "The exported pixels underneath the displayed stitch markers are untouched");
 
+        foreach (int responseDelay in new[] { 0, 750, int.MaxValue })
+        {
+            long clock = 0;
+            int wheels = 0, reads = 0;
+            bool finished = false;
+            var driver = new ScrollingCaptureDriver
+            {
+                ReadFrame = () =>
+                {
+                    reads++;
+                    return BuildFrame(wheels == 0 || clock < responseDelay ? 0 : firstOffset);
+                },
+                ScrollWheel = _ => { wheels++; return true; },
+                CheckInterruption = () => finished
+                    ? new ScrollingCaptureInterruption(ScrollingCaptureEndReason.UserStopped, "Finish")
+                    : null!,
+                DelayAsync = (ms, token) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    clock += ms;
+                    return Task.CompletedTask;
+                },
+                ElapsedMilliseconds = () => clock
+            };
+            using var result = await new ScrollingCaptureService().CaptureSessionAsync(
+                new Rectangle(0, 0, width, height), driver, update => finished = update.FrameCount >= 2, CancellationToken.None);
+            performance.Add(new { Operation = "Scrolling capture scheduled delays", VirtualMilliseconds = clock,
+                Response = responseDelay == int.MaxValue ? "stalled" : responseDelay + " ms", Wheels = wheels, Reads = reads });
+            if (responseDelay == int.MaxValue)
+            {
+                Check(clock >= 4800 && wheels == 4 && result.EndReason == ScrollingCaptureEndReason.ScrollingStalled &&
+                    result.FrameCount == 1 && result.Image.Size == first.Size, "Unresponsive pages still receive four delayed attempts");
+                continue;
+            }
+            Check(result.EndReason == ScrollingCaptureEndReason.UserStopped && result.FrameCount == 2 && wheels == 1 &&
+                result.Image.Height == height + firstOffset && result.JoinRows.SequenceEqual(new[] { height - footer }),
+                "Finish preserves a single accepted scroll and the sticky footer");
+            Check(Enumerable.Range(0, result.Image.Height).All(y => Enumerable.Range(0, width).All(x =>
+                result.Image.GetPixel(x, y).ToArgb() == (y < height + firstOffset - footer
+                    ? body.GetPixel(x, y) : Color.DarkGreen).ToArgb())), "The fast and delayed scrolls preserve every pixel");
+            Check(responseDelay == 0 ? reads == 4 && clock == 240 : clock >= responseDelay + 240 && clock < 1200,
+                "Only immediately stable content gets the faster three-sample path");
+        }
+
         Bitmap BuildFrame(int offset)
         {
             var frame = new Bitmap(width, height, PixelFormat.Format32bppArgb);
@@ -90,6 +134,43 @@ internal static partial class Program
             graphics.DrawImage(body, content, new Rectangle(0, offset, content.Width, content.Height), GraphicsUnit.Pixel);
             return frame;
         }
+    }
+
+    // Opt in on an interactive desktop. No screen read, wheel input or clipboard access.
+    private static int CheckScrollReviewWindow()
+    {
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        using var image = new Bitmap(240, 800);
+        using (Graphics graphics = Graphics.FromImage(image))
+        {
+            graphics.Clear(Color.AliceBlue);
+            graphics.DrawString("Synthetic scroll review", SystemFonts.DefaultFont, Brushes.Navy, 12, 16);
+        }
+        using var owner = new Form { Text = "Snip Studio review test", ShowInTaskbar = false };
+        owner.Show();
+        foreach (var screen in Screen.AllScreens)
+        {
+            using var review = new ScrollingCaptureReview(image, [400], 2, "Synthetic scrolling preview", false,
+                ScrollingReviewAppearance.Light, screen.WorkingArea);
+            bool raised = false, placed = false, released = false;
+            using var timer = new System.Windows.Forms.Timer { Interval = 1550 };
+            review.Shown += (_, _) =>
+            {
+                raised = review.Visible && review.TopMost && review.ContainsFocus;
+                placed = screen.WorkingArea.Contains(review.Bounds);
+                timer.Start();
+            };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                released = !review.TopMost;
+                review.DialogResult = DialogResult.Cancel;
+            };
+            review.ShowDialog(owner);
+            Console.WriteLine($"Scroll review {screen.Bounds.Size} raised={raised} onScreen={placed} released={released}");
+            if (!raised || !placed || !released) return 1;
+        }
+        return 0;
     }
 
     private static async Task CheckScrollingFrameTimeoutAsync()

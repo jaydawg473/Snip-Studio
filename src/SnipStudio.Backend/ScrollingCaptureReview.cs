@@ -13,9 +13,10 @@ internal sealed class ScrollingCaptureReview : Form
 {
     private readonly Font summaryFont;
     private readonly Icon? reviewIcon;
+    private readonly System.Windows.Forms.Timer promotion = new() { Interval = 1200 };
 
     internal ScrollingCaptureReview(Bitmap image, int[] joinRows, int count, string detail, bool partial,
-        ScrollingReviewAppearance appearance)
+        ScrollingReviewAppearance appearance, Rectangle captureRegion)
     {
         bool highContrast = SystemInformation.HighContrast;
         bool dark = !highContrast && appearance == ScrollingReviewAppearance.Dark;
@@ -31,7 +32,8 @@ internal sealed class ScrollingCaptureReview : Form
         ShowInTaskbar = false;
         MaximizeBox = true;
         MinimizeBox = false;
-        StartPosition = FormStartPosition.CenterParent;
+        StartPosition = FormStartPosition.Manual;
+        Location = Screen.FromRectangle(captureRegion).WorkingArea.Location;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(760, 620);
@@ -116,13 +118,19 @@ internal sealed class ScrollingCaptureReview : Form
         Controls.Add(layout);
 
         Resize += (_, _) => status.MaximumSize = new Size(Math.Max(1, ClientSize.Width - layout.Padding.Horizontal), 0);
+        promotion.Tick += EndPromotion;
+        Deactivate += EndPromotion;
         Shown += (_, _) =>
         {
-            Rectangle area = Screen.FromControl(this).WorkingArea;
+            Rectangle area = Screen.FromRectangle(captureRegion).WorkingArea;
             MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
             Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
-            Location = new Point(Math.Clamp(Left, area.Left, area.Right - Width),
-                Math.Clamp(Top, area.Top, area.Bottom - Height));
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            // Scrolling left the target application in front. Raise the review once,
+            // then let the user freely switch to other windows.
+            TopMost = true;
+            promotion.Start();
+            Activate();
             status.MaximumSize = new Size(Math.Max(1, ClientSize.Width - layout.Padding.Horizontal), 0);
             canvas.Select();
         };
@@ -168,8 +176,20 @@ internal sealed class ScrollingCaptureReview : Form
         }
     }
 
+    private void EndPromotion(object? sender, EventArgs args)
+    {
+        if (!promotion.Enabled) return;
+        promotion.Stop();
+        if (!IsDisposed && !Disposing) TopMost = false;
+    }
+
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+        {
+            Deactivate -= EndPromotion;
+            promotion.Dispose();
+        }
         base.Dispose(disposing);
         if (disposing)
         {

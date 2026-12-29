@@ -125,7 +125,7 @@ public static partial class CaptureCoordinator
                 windows.Dispose();
                 linked.Token.ThrowIfCancellationRequested();
                 using var preview = new ScrollingCaptureReview(result.Image, result.JoinRows, result.FrameCount,
-                    warning, result.StoppedEarly, appearance);
+                    warning, result.StoppedEarly, appearance, region);
                 DialogResult answer = request.OwnerWindow == 0
                     ? preview.ShowDialog()
                     : preview.ShowDialog(new CaptureWindowOwner(request.OwnerWindow));
