@@ -200,7 +200,7 @@ public sealed partial class EditorViewport
         CancelGesture();
         UpdateObjectCursor(pointer);
         if (result is not null) SelectionTransformCommitted?.Invoke(this, result);
-        else if (selectedObject?.Shape is not null) AnnotationSelectionChanged?.Invoke(this, selectedObject);
+        else if (selectedObject is { Shape: not null } or { Pen: not null }) AnnotationSelectionChanged?.Invoke(this, selectedObject);
     }
 
     internal void ClearObjectTransformPreview()

@@ -185,7 +185,7 @@ namespace SnipStudio
                 for (int index = from; index < to; index++)
                 {
                     token.ThrowIfCancellationRequested();
-                    Current.Annotations[index].Draw(graphics);
+                    Current.Annotations[index].DrawVisible(graphics);
                 }
                 return bitmap;
             }

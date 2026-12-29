@@ -110,7 +110,12 @@ namespace SnipStudio.WinUI.Backend
                     { RotationDegrees = document.GetShapeRotation(index), OutlinePattern = style.OutlinePattern },
                     null) { Owner = this };
             }
-            return new AnnotationSnapshot(index, document.Revision, AnnotationKind.Ink, bounds, null, null, null) { Owner = this };
+            var stroke = document.GetPenStroke(index);
+            return new AnnotationSnapshot(index, document.Revision, AnnotationKind.Ink, bounds, null, null, null)
+            {
+                Owner = this,
+                Pen = stroke is null ? null : new PenAnnotationSnapshot(ToArgb(stroke.Ink), stroke.Width, stroke.Tip)
+            };
         }
 
         public IReadOnlyList<AnnotationSnapshot> GetAnnotations()
@@ -152,6 +157,21 @@ namespace SnipStudio.WinUI.Backend
                 fillArgb.HasValue ? FromArgb(fillArgb.Value) : Color.Empty,
                 outlineArgb.HasValue ? FromArgb(outlineArgb.Value) : Color.Empty, outlineWidth, fillOpacity, outlineOpacity,
                 outlinePattern ?? document.GetShapeAnnotationStyle(index)?.OutlinePattern ?? global::SnipStudio.ShapeOutlinePattern.Solid));
+        }
+
+        /// <summary>Replace one freehand pen style in a single undoable edit, retaining its original path.</summary>
+        public bool UpdatePenStyle(AnnotationSnapshot selection, uint argb, float width, PenTip? tip = null)
+        {
+            RequireCurrentSelection(selection);
+            var stroke = document.GetPenStroke(selection.Index)
+                ?? throw new ArgumentException("Select a pen stroke to change its style.", nameof(selection));
+            // Allow a legacy project's out-of-range width to survive a color-only edit.
+            if (stroke.Width != width) ValidateWidth(width);
+            if ((argb >> 24) == 0) throw new ArgumentOutOfRangeException(nameof(argb), "Choose a visible pen color.");
+            if (tip.HasValue && !Enum.IsDefined(tip.Value)) throw new ArgumentOutOfRangeException(nameof(tip));
+            PenTip nextTip = tip ?? stroke.Tip;
+            if (stroke.Width == width && ToArgb(stroke.Ink) == argb && stroke.Tip == nextTip) return false;
+            return document.ReplacePenStroke(selection.Index, stroke.WithStyle(FromArgb(argb), width, nextTip));
         }
 
         public bool UpdateShapeOutlineColor(AnnotationSnapshot selection, uint argb)
@@ -234,7 +254,13 @@ namespace SnipStudio.WinUI.Backend
         }
 
         /// <summary>Erases every touched overlay as a single Undo transaction. Source pixels are kept.</summary>
-        public bool ErasePath(IReadOnlyList<ImagePoint> points, float radius)
+        public bool ErasePath(IReadOnlyList<ImagePoint> points, float radius) => ErasePath(points, radius, square: false);
+
+        /// <summary>Radius is the circle radius or half the side of the axis-aligned square, in image pixels.</summary>
+        public bool ErasePath(IReadOnlyList<ImagePoint> points, float radius, bool square) =>
+            ErasePath(points, radius, square, partial: false);
+
+        public bool ErasePath(IReadOnlyList<ImagePoint> points, float radius, bool square, bool partial)
         {
             VerifyCanMutate();
             RequireImage();
@@ -244,7 +270,7 @@ namespace SnipStudio.WinUI.Backend
                 throw new ArgumentException("Finish this eraser gesture and start another to continue.", nameof(points));
             PointF[] copy = new PointF[points.Count];
             for (int index = 0; index < copy.Length; index++) copy[index] = ConvertPoint(points[index], nameof(points));
-            return document.EraseAnnotationsAlongPath(copy, radius);
+            return partial ? document.ErasePartsAlongPath(copy, radius, square) : document.EraseAnnotationsAlongPath(copy, radius, square);
         }
 
         public bool EraseAllAnnotations()
@@ -558,6 +584,12 @@ namespace SnipStudio
     // The adapter uses the same immutable annotation transactions as existing edits.
     public sealed partial class EditorDocument
     {
+        internal StrokeAnnotation? GetPenStroke(int index) =>
+            Current.Annotations[index] is StrokeAnnotation { IsHighlighter: false } stroke ? stroke : null;
+
+        internal bool ReplacePenStroke(int index, StrokeAnnotation replacement) =>
+            ReplaceAnnotation(index, replacement);
+
         internal void InitializeAnnotationPreview(EditorDocument source)
         {
             ThrowIfDisposed();
@@ -707,7 +739,108 @@ namespace SnipStudio
                 tool == EditorTool.Line ? new LineAnnotation(start, end, style) : null;
         }
 
-        internal bool EraseAnnotationsAlongPath(PointF[] points, float radius)
+        // Test square edges, including the corners beyond a round brush of the
+        // same size. Cache shape boundaries once per gesture, never per sample.
+        private static PointF[]? SquareEraserBoundary(Annotation item)
+        {
+            if (item is ArrowAnnotation arrow)
+            {
+                double dx = arrow.End.X - arrow.Start.X, dy = arrow.End.Y - arrow.Start.Y;
+                double length = Math.Sqrt(dx * dx + dy * dy);
+                if (length == 0) return null;
+                double depth = Math.Min(length, arrow.Width * 5) / length;
+                double half = arrow.Width * 2 / length;
+                double x = arrow.End.X - depth * dx, y = arrow.End.Y - depth * dy;
+                return [arrow.End, new PointF((float)(x - half * dy), (float)(y + half * dx)),
+                    new PointF((float)(x + half * dy), (float)(y - half * dx))];
+            }
+            RectangleF frame;
+            float angle;
+            if (item is ClosedShapeAnnotation shape) { frame = shape.GeometryBounds; angle = shape.RotationDegrees; }
+            else if (item is EmojiAnnotation emoji) { frame = emoji.Frame; angle = emoji.RotationDegrees; }
+            else return null;
+            RotationComponents(angle, out double cos, out double sin);
+            double a = frame.Width / 2d, b = frame.Height / 2d;
+            PointF Rotate(double x, double y) => new((float)(frame.X + a + x * cos - y * sin),
+                (float)(frame.Y + b + x * sin + y * cos));
+            if (item is not EllipseAnnotation)
+                return [Rotate(-a, -b), Rotate(a, -b), Rotate(a, b), Rotate(-a, b)];
+
+            // Bound chord error by 1/16 image pixel for ordinary image sizes.
+            int count = Math.Clamp((int)Math.Ceiling(Math.PI * Math.Sqrt(8 * Math.Max(a, b))), 24, 2048);
+            var edge = new PointF[count];
+            for (int i = 0; i < count; ++i)
+            {
+                double t = i * (2 * Math.PI / count);
+                edge[i] = Rotate(a * Math.Cos(t), b * Math.Sin(t));
+            }
+            return edge;
+        }
+
+        private static bool SquareTouchesSegment(PointF p, float r, PointF a, PointF b, float thickness)
+        {
+            float left = p.X - r, right = p.X + r, top = p.Y - r, bottom = p.Y + r;
+            float gapX = Math.Max(Math.Min(a.X, b.X) - right, left - Math.Max(a.X, b.X));
+            float gapY = Math.Max(Math.Min(a.Y, b.Y) - bottom, top - Math.Max(a.Y, b.Y));
+            if (gapX > thickness || gapY > thickness) return false;
+            // Separating axes for the centerline are the two square axes and
+            // the segment normal. Rounded strokes also reach past that line.
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            if (gapX <= 0 && gapY <= 0 &&
+                Math.Abs(dx * (p.Y - a.Y) - dy * (p.X - a.X)) <= r * (Math.Abs(dx) + Math.Abs(dy))) return true;
+            if (thickness <= 0) return false;
+            bool CapTouches(PointF q)
+            {
+                float x = Math.Max(0, Math.Abs(q.X - p.X) - r), y = Math.Max(0, Math.Abs(q.Y - p.Y) - r);
+                return x * x + y * y <= thickness * thickness;
+            }
+            return CapTouches(a) || CapTouches(b) ||
+                DistanceToSegment(new PointF(left, top), a, b) <= thickness ||
+                DistanceToSegment(new PointF(right, top), a, b) <= thickness ||
+                DistanceToSegment(new PointF(right, bottom), a, b) <= thickness ||
+                DistanceToSegment(new PointF(left, bottom), a, b) <= thickness;
+        }
+
+        private static bool SquareTouches(Annotation item, PointF[]? edge, PointF p, float r)
+        {
+            float thickness = 0;
+            switch (item)
+            {
+                case StrokeAnnotation stroke:
+                    if (stroke.Tip != global::SnipStudio.WinUI.Backend.PenTip.Round) return stroke.SquareTouches(p, r);
+                    for (int i = 0; i < stroke.PointCount; ++i)
+                        if (SquareTouchesSegment(p, r, stroke.GetPoint(Math.Max(0, i - 1)), stroke.GetPoint(i), stroke.Width / 2)) return true;
+                    return false;
+                case LineAnnotation line:
+                    return line.Style.VisibleOutline && SquareTouchesSegment(p, r, line.Start, line.End, line.Style.OutlineWidth / 2);
+                case ArrowAnnotation arrow:
+                    if (!arrow.Style.VisibleOutline) return false;
+                    if (arrow.HitTestOutline(p, 0) || SquareTouchesSegment(p, r, arrow.Start, arrow.End, arrow.Width / 2)) return true;
+                    break;
+                case ClosedShapeAnnotation shape:
+                    if (shape.Style.VisibleFill && shape.ContainsInterior(p)) return true;
+                    if (!shape.Style.VisibleOutline && !shape.Style.VisibleFill) return false;
+                    if (shape.Style.VisibleOutline) thickness = shape.Style.OutlineWidth / 2;
+                    break;
+                case EmojiAnnotation emoji:
+                    if (emoji.HitTest(p, 0)) return true;
+                    break;
+                default:
+                    // Text and highlight bands already expand axis-aligned
+                    // rectangles by the radius. Source masks stay protected.
+                    return item.HitTest(p, r);
+            }
+            if (edge is null) return false;
+            PointF previous = edge[^1];
+            foreach (PointF point in edge)
+            {
+                if (SquareTouchesSegment(p, r, previous, point, thickness)) return true;
+                previous = point;
+            }
+            return false;
+        }
+
+        internal bool EraseAnnotationsAlongPath(PointF[] points, float radius, bool square)
         {
             RequireImage();
             if (points.Length == 0 || AnnotationCount == 0) return false;
@@ -727,9 +860,27 @@ namespace SnipStudio
                 steps[index] = Math.Max(1, (int)needed);
             }
             List<Annotation> remaining = new List<Annotation>(Current.Annotations.Count);
+            Dictionary<int, List<(int Left, int Right)>>? rows = null;
+            Rectangle sweep = Rectangle.Empty;
+            long pixelBudget = 64_000_000;
             foreach (Annotation annotation in Current.Annotations)
             {
-                bool touched = annotation.HitTest(points[0], radius);
+                if (annotation.ErasedAreas.Length != 0)
+                {
+                    rows ??= BuildEraseRows(points, radius, square, out sweep);
+                    if (!TouchesRemainingInk(annotation, rows, sweep, ref pixelBudget)) remaining.Add(annotation);
+                    continue;
+                }
+                var bounds = annotation.Bounds;
+                bounds.Inflate(radius, radius);
+                PointF[]? edge = square ? SquareEraserBoundary(annotation) : null;
+                bool Touches(PointF point)
+                {
+                    if (!square) return annotation.HitTest(point, radius);
+                    return point.X >= bounds.Left && point.X <= bounds.Right && point.Y >= bounds.Top && point.Y <= bounds.Bottom &&
+                        SquareTouches(annotation, edge, point, radius);
+                }
+                bool touched = Touches(points[0]);
                 for (int index = 1; index < points.Length && !touched; index++)
                 {
                     PointF first = points[index - 1], last = points[index];
@@ -739,8 +890,8 @@ namespace SnipStudio
                     for (int step = 1; step <= steps[index] && !touched; step++)
                     {
                         float amount = step / (float)steps[index];
-                        touched = annotation.HitTest(new PointF(first.X + (last.X - first.X) * amount,
-                            first.Y + (last.Y - first.Y) * amount), radius);
+                        touched = Touches(new PointF(first.X + (last.X - first.X) * amount,
+                            first.Y + (last.Y - first.Y) * amount));
                     }
                 }
                 if (!touched) remaining.Add(annotation);

@@ -182,17 +182,20 @@ public sealed partial class EditorSession : IDisposable
     }
 
     public void AddStroke(IReadOnlyList<ImagePoint> points, uint argb, float width, bool highlighter,
-        byte? highlighterAlpha = null)
+        byte? highlighterAlpha = null, PenTip tip = PenTip.Round)
     {
         VerifyCanMutate();
         RequireImage();
         ArgumentNullException.ThrowIfNull(points);
         ValidateWidth(width);
+        if (!Enum.IsDefined(tip)) throw new ArgumentOutOfRangeException(nameof(tip));
+        if (highlighter && tip != PenTip.Round)
+            throw new ArgumentException("Only pen strokes support custom tips.", nameof(tip));
         if (points.Count > MaximumStrokePoints)
             throw new ArgumentException("A single stroke contains too many points. Finish it and start another stroke.", nameof(points));
         PointF[] copy = new PointF[points.Count];
         for (int index = 0; index < copy.Length; index++) copy[index] = ConvertPoint(points[index], nameof(points));
-        document.AddStroke(copy, Color.FromArgb(unchecked((int)argb)), width, highlighter, highlighterAlpha);
+        document.AddStroke(copy, Color.FromArgb(unchecked((int)argb)), width, highlighter, highlighterAlpha, tip);
     }
 
     public void AddRectangle(ImagePoint start, ImagePoint end, uint argb, float width)

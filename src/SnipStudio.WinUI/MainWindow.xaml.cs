@@ -591,15 +591,20 @@ public sealed partial class MainWindow : Window
         bool drawShape = selectedTool.IsShapeTool() && !text;
         AnnotationSnapshot? selection = move || ink ? session.GetAnnotation(selectedAnnotationIndex) : null;
         bool editingShape = selection?.Shape is not null;
-        if (!move && !drawShape && !editingShape) selection = null;
-        ink &= !editingShape;
-        bool objectControls = move || selection is { Shape: not null } or { Emoji: not null };
+        bool editingPen = selection?.Pen is not null;
+        bool showPenTips = editingPen || (selectedTool == PreviewTool.Pen && !editingShape && !text);
+        if (!move && !drawShape && !editingShape && !editingPen) selection = null;
+        ink &= !editingShape && !editingPen;
+        drawShape &= !editingPen;
+        bool objectControls = move || editingPen || selection is { Shape: not null } or { Emoji: not null };
         bool crop = selectedTool == PreviewTool.Crop && !text;
         ContextBar.Visibility = text ? Visibility.Visible : Visibility.Collapsed;
         OcrContextBar.Visibility = textActions ? Visibility.Visible : Visibility.Collapsed;
         ObjectOptions.Visibility = ObjectContextBar.Visibility = objectControls ? Visibility.Visible : Visibility.Collapsed;
         CropContextBar.Visibility = crop ? Visibility.Visible : Visibility.Collapsed;
-        InkContextBar.Visibility = drawShape || ink || eraser ? Visibility.Visible : Visibility.Collapsed;
+        PenTipContainer.Visibility = showPenTips ? Visibility.Visible : Visibility.Collapsed;
+        if (showPenTips) ShowPenTip(selection?.Pen?.Tip ?? Viewport.PenTip);
+        InkContextBar.Visibility = drawShape || ink || eraser || editingPen ? Visibility.Visible : Visibility.Collapsed;
         InkColorContainer.Visibility = StrokeEyedropperButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         StrokeWidthContainer.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         RectangleButton.Visibility = EllipseButton.Visibility = LineButton.Visibility = ArrowButton.Visibility =
@@ -644,14 +649,14 @@ public sealed partial class MainWindow : Window
         PreviewTool.Rectangle => "Rectangle: drag between two corners. Escape cancels; Ctrl+Z undoes.",
         PreviewTool.Select => "Move: grab an object at the four-way arrow. Drag a corner to resize or the round handle to rotate. Arrow keys nudge.",
         PreviewTool.Text => TextNavigationInstruction(),
-        PreviewTool.Eraser => "Eraser: adjust Size, then click or drag to remove whole annotations. Ctrl+Z to undo.",
+        PreviewTool.Eraser => "Eraser: choose Whole to remove annotations or Partial to erase just the area under the tip. Ctrl+Z to undo.",
         PreviewTool.Crop => "Crop: drag the edges or corners inward, then choose Apply crop. Escape cancels.",
         PreviewTool.RemoveArea => "Remove image area: drag a rectangle and choose its replacement color before applying.",
         PreviewTool.Line => "Line: drag between the endpoints. Select and Object properties can change the endpoints.",
         PreviewTool.Arrow => "Arrow: drag from tail to arrowhead. Select and Object properties can change the endpoints.",
         PreviewTool.Ellipse => "Ellipse: drag its bounding rectangle. Object properties changes outline and fill.",
         PreviewTool.OcrSelect => "Click a line to edit. Drag over words or start on blank space to select an area.",
-        _ => "Pen: drag to draw. Middle-drag pans; Ctrl+wheel zooms."
+        _ => "Pen: drag to draw. Click a stroke to edit its color, tip or width. Click Pen again for drawing options."
     };
 
     private void ChangeView(Action action)

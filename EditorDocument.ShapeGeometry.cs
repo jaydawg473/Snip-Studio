@@ -38,7 +38,7 @@ namespace SnipStudio
             for (int index = AnnotationCount - 1; index >= 0; index--)
             {
                 ClosedShapeAnnotation shape = GetClosedShape(index);
-                if (shape != null && shape.Style.VisibleOutline && shape.ContainsInterior(point)) return index;
+                if (shape != null && !shape.IsErased(point) && shape.Style.VisibleOutline && shape.ContainsInterior(point)) return index;
             }
             return -1;
         }
@@ -50,6 +50,7 @@ namespace SnipStudio
             for (int index = AnnotationCount - 1; index >= 0; index--)
             {
                 Annotation item = Current.Annotations[index];
+                if (item.IsErased(point)) continue;
                 if (item is ClosedShapeAnnotation closed)
                 {
                     RectangleF bounds = closed.Bounds;

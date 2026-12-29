@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Text;
 using System.Threading;
+using PenTip = SnipStudio.WinUI.Backend.PenTip;
 
 namespace SnipStudio;
 
@@ -14,6 +15,8 @@ public sealed partial class EditorDocument
     internal const int MaximumEditableAnnotations = 16_384;
     internal const int MaximumEditableMetadataBytes = 24 * 1024 * 1024;
     private const int MaximumPointsPerRecord = 100_000;
+    private const int MaximumStoredEraseAreasPerObject = 65_536;
+    private const int MaximumStoredEraseAreas = 1_000_000;
     private const float MaximumStoredCoordinate = 1_048_576;
     private static readonly Encoding ProjectTextEncoding = new UTF8Encoding(false, true);
 
@@ -55,20 +58,23 @@ public sealed partial class EditorDocument
     private enum StoredAnnotation : byte
     {
         Stroke = 1, Rectangle = 2, Ellipse = 3, Line = 4, Arrow = 5,
-        Text = 6, Emoji = 7, HighlightBands = 8, SourceMasks = 9
+        Text = 6, Emoji = 7, HighlightBands = 8, SourceMasks = 9,
+        SquareStroke = 10, ChiselStroke = 11
     }
 
-    internal enum EditableFormatVersion { Original = 1, ShapeRotation = 2, AnnotationStyles = 3 }
+    internal enum EditableFormatVersion { Original = 1, ShapeRotation = 2, AnnotationStyles = 3, PartialErase = 4 }
 
     internal static EditableFormatVersion GetEditableFormatVersion(List<Annotation> annotations)
     {
         var version = EditableFormatVersion.Original;
         foreach (Annotation annotation in annotations)
         {
+            if (annotation.ErasedAreas.Length != 0 || annotation is StrokeAnnotation { Tip: not PenTip.Round })
+                return EditableFormatVersion.PartialErase;
             if (annotation is IStyledShape styled && styled.Style.OutlinePattern != ShapeOutlinePattern.Solid ||
                 annotation is StrokeAnnotation { IsHighlighter: true } stroke && stroke.Ink.A != DefaultHighlighterAlpha)
-                return EditableFormatVersion.AnnotationStyles;
-            if (annotation is ClosedShapeAnnotation { RotationDegrees: not 0 })
+                version = EditableFormatVersion.AnnotationStyles;
+            if (version == EditableFormatVersion.Original && annotation is ClosedShapeAnnotation { RotationDegrees: not 0 })
                 version = EditableFormatVersion.ShapeRotation;
         }
         return version;
@@ -78,13 +84,21 @@ public sealed partial class EditorDocument
         CancellationToken cancellationToken)
     {
         output.Write(annotations.Count);
+        int remainingAreas = MaximumStoredEraseAreas;
         foreach (Annotation annotation in annotations)
         {
             cancellationToken.ThrowIfCancellationRequested();
             switch (annotation)
             {
                 case StrokeAnnotation stroke:
-                    output.Write((byte)StoredAnnotation.Stroke);
+                    StoredAnnotation kind = stroke.Tip switch
+                    {
+                        PenTip.Round => StoredAnnotation.Stroke,
+                        PenTip.Square when !stroke.IsHighlighter && version >= EditableFormatVersion.PartialErase => StoredAnnotation.SquareStroke,
+                        PenTip.Chisel when !stroke.IsHighlighter && version >= EditableFormatVersion.PartialErase => StoredAnnotation.ChiselStroke,
+                        _ => throw new InvalidOperationException("This project cannot store the selected pen tip.")
+                    };
+                    output.Write((byte)kind);
                     output.Write(stroke.Ink.ToArgb());
                     output.Write(stroke.Width);
                     output.Write(stroke.IsHighlighter);
@@ -150,6 +164,15 @@ public sealed partial class EditorDocument
                 default:
                     throw new InvalidOperationException("An object in this snip cannot be stored in an editable file. You can still export an image.");
             }
+            RectangleF[] areas = annotation.ErasedAreas;
+            if (version >= EditableFormatVersion.PartialErase)
+            {
+                ValidateEraseCount(annotation, areas.Length, ref remainingAreas);
+                output.Write(areas.Length);
+                foreach (RectangleF area in areas) WriteRectangle(output, area);
+            }
+            else if (areas.Length != 0)
+                throw new InvalidOperationException("This project version cannot store partially erased objects.");
             if (output.BaseStream.Position > MaximumEditableMetadataBytes)
                 throw new InvalidOperationException("The snip's editable objects are too large. You can still export an image.");
         }
@@ -163,12 +186,15 @@ public sealed partial class EditorDocument
             count > input.BaseStream.Length - input.BaseStream.Position)
             throw new InvalidDataException("The snip's object count is invalid.");
         var annotations = new List<Annotation>(count);
+        int remainingAreas = MaximumStoredEraseAreas;
         for (int index = 0; index < count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            annotations.Add((StoredAnnotation)input.ReadByte() switch
+            Annotation annotation = (StoredAnnotation)input.ReadByte() switch
             {
-                StoredAnnotation.Stroke => ReadStroke(input, version),
+                StoredAnnotation.Stroke => ReadStroke(input, version, PenTip.Round),
+                StoredAnnotation.SquareStroke when version >= EditableFormatVersion.PartialErase => ReadStroke(input, version, PenTip.Square),
+                StoredAnnotation.ChiselStroke when version >= EditableFormatVersion.PartialErase => ReadStroke(input, version, PenTip.Chisel),
                 StoredAnnotation.Rectangle => ReadClosedShape(input, version, ellipse: false),
                 StoredAnnotation.Ellipse => ReadClosedShape(input, version, ellipse: true),
                 StoredAnnotation.Line => new LineAnnotation(ReadPoint(input), ReadPoint(input), ReadStyle(input, version)),
@@ -178,11 +204,33 @@ public sealed partial class EditorDocument
                 StoredAnnotation.HighlightBands => ReadHighlights(input),
                 StoredAnnotation.SourceMasks => ReadMasks(input),
                 _ => throw new InvalidDataException("The snip contains an unsupported object type.")
-            });
+            };
+            if (version >= EditableFormatVersion.PartialErase)
+            {
+                int areaCount = input.ReadInt32();
+                ValidateEraseCount(annotation, areaCount, ref remainingAreas);
+                if (areaCount * 4L * sizeof(float) > input.BaseStream.Length - input.BaseStream.Position)
+                    throw new InvalidDataException("The snip contains incomplete eraser data.");
+                if (areaCount > 0)
+                {
+                    var areas = new RectangleF[areaCount];
+                    for (int i = 0; i < areas.Length; i++) areas[i] = ReadRectangle(input);
+                    annotation = annotation.WithErasedAreas(areas);
+                }
+            }
+            annotations.Add(annotation);
         }
         if (input.BaseStream.Position != input.BaseStream.Length)
             throw new InvalidDataException("The snip contains unexpected object data.");
         return annotations;
+    }
+
+    private static void ValidateEraseCount(Annotation annotation, int count, ref int remaining)
+    {
+        if (count is < 0 or > MaximumStoredEraseAreasPerObject || count > remaining ||
+            count != 0 && annotation is SourceTextMasksAnnotation)
+            throw new InvalidDataException("The snip contains an invalid number of erased regions.");
+        remaining -= count;
     }
 
     private static Annotation ReadClosedShape(BinaryReader input, EditableFormatVersion version, bool ellipse)
@@ -194,16 +242,18 @@ public sealed partial class EditorDocument
         return new RectangleAnnotation(frame, style, rotation);
     }
 
-    private static StrokeAnnotation ReadStroke(BinaryReader input, EditableFormatVersion version)
+    private static StrokeAnnotation ReadStroke(BinaryReader input, EditableFormatVersion version, PenTip tip)
     {
         Color color = Color.FromArgb(input.ReadInt32());
         float width = ReadNumber(input, 0.001f, 1024);
         bool highlighter = input.ReadBoolean();
+        if (highlighter && tip != PenTip.Round)
+            throw new InvalidDataException("The snip contains an unsupported highlighter tip.");
         if (highlighter && version < EditableFormatVersion.AnnotationStyles)
             color = Color.FromArgb(DefaultHighlighterAlpha, color);
         var points = new PointF[ReadElementCount(input, 8)];
         for (int index = 0; index < points.Length; index++) points[index] = ReadPoint(input);
-        return new StrokeAnnotation(points, color, width, highlighter);
+        return new StrokeAnnotation(points, color, width, highlighter, tip);
     }
 
     private static TextAnnotation ReadTextAnnotation(BinaryReader input)

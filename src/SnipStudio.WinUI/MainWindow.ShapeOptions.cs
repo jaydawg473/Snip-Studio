@@ -13,10 +13,12 @@ public sealed partial class MainWindow
     private AnnotationSnapshot? colorSelection;
     private uint initialOutlineColor;
 
-    private void ShowSelectionColor(uint? color)
+    private void ShowSelectionColor(uint? color, bool pen = false)
     {
         SelectionColorChip.Background = new SolidColorBrush(InkFromArgb(color ?? 0));
-        string label = color is uint value ? $"Outline color #{value & 0xFFFFFF:X6}" : "Add outline color";
+        SelectionColorHeading.Text = pen ? "Pen color" : "Outline color";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SelectionColorPicker, SelectionColorHeading.Text);
+        string label = color is uint value ? $"{SelectionColorHeading.Text} #{value & 0xFFFFFF:X6}" : "Add outline color";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SelectionColorButton, label);
         SetWorkspaceToolTip(SelectionColorButton, label);
     }
@@ -24,8 +26,8 @@ public sealed partial class MainWindow
     private void OnSelectionColorOpening(object sender, object args)
     {
         colorSelection = session.GetAnnotation(selectedAnnotationIndex);
-        if (colorSelection?.Shape is not { } shape) return;
-        initialOutlineColor = shape.OutlineArgb ?? penColor;
+        if (colorSelection is not ({ Shape: not null } or { Pen: not null })) return;
+        initialOutlineColor = colorSelection.Pen?.Argb ?? colorSelection.Shape?.OutlineArgb ?? penColor;
         SelectionColorPicker.Color = InkFromArgb(initialOutlineColor);
         ShapeColorScroll.MaxHeight = TryGetWindowSizingWorkArea(out var work)
             ? Math.Clamp(work.Height / WindowSizingRasterScale() - 80, 100, 660) : 660;
@@ -53,17 +55,20 @@ public sealed partial class MainWindow
     {
         var selection = colorSelection;
         colorSelection = null;
-        if (closed || busy || selection?.Shape is null) return;
+        if (closed || busy || selection is not ({ Shape: not null } or { Pen: not null })) return;
         var color = SelectionColorPicker.Color;
         uint argb = 0xFF000000u | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
-        if (argb == initialOutlineColor || argb == selection.Shape.OutlineArgb) return;
-        DispatcherQueue.TryEnqueue(async () => await RunActionAsync("Changing outline color…", async () =>
+        if (selection.Pen is { } stroke) argb = (stroke.Argb & 0xFF000000u) | (argb & 0xFFFFFFu);
+        if (argb == initialOutlineColor || argb == (selection.Pen?.Argb ?? selection.Shape?.OutlineArgb)) return;
+        DispatcherQueue.TryEnqueue(async () => await RunActionAsync("Changing color…", async () =>
         {
-            if (selectedAnnotationIndex != selection.Index || !session.IsAnnotationCurrent(selection) ||
-                !session.UpdateShapeOutlineColor(selection, argb)) return false;
+            if (selectedAnnotationIndex != selection.Index || !session.IsAnnotationCurrent(selection)) return false;
+            bool changed = selection.Pen is { } pen ? session.UpdatePenStyle(selection, argb, pen.Width)
+                : session.UpdateShapeOutlineColor(selection, argb);
+            if (!changed) return false;
             await RefreshPreviewAsync(resetView: false);
             UpdateSelection();
-            SetStatus($"Outline color changed to #{argb & 0xFFFFFF:X6}. Ctrl+Z to undo.");
+            SetStatus($"Color changed to #{argb & 0xFFFFFF:X6}. Ctrl+Z to undo.");
             return true;
         }));
     }
@@ -147,13 +152,15 @@ public sealed partial class MainWindow
     private void OnSelectionWidthOpening(object sender, object args)
     {
         widthSelection = session.GetAnnotation(selectedAnnotationIndex);
-        if (widthSelection?.Shape is { } shape) SelectionWidthBox.Value = shape.OutlineWidth;
+        SelectionWidthBox.Header = widthSelection?.Pen is null ? "Outline width (px)" : "Pen width (px)";
+        if ((widthSelection?.Pen?.Width ?? widthSelection?.Shape?.OutlineWidth) is float width)
+            SelectionWidthBox.Value = width;
     }
 
     private void OnApplySelectionWidthClicked(object sender, RoutedEventArgs args)
     {
         double width = SelectionWidthBox.Value;
-        if (widthSelection?.Shape is null || !double.IsFinite(width) || width is < 1 or > 100)
+        if (widthSelection is not ({ Shape: not null } or { Pen: not null }) || !double.IsFinite(width) || width is < 1 or > 100)
             return;
 
         pendingSelectionWidth = (float)width;
@@ -166,18 +173,20 @@ public sealed partial class MainWindow
         float? width = pendingSelectionWidth;
         widthSelection = null;
         pendingSelectionWidth = null;
-        if (selection is { Shape: not null } && width is float value)
+        if (selection is ({ Shape: not null } or { Pen: not null }) && width is float value)
             DispatcherQueue.TryEnqueue(async () => await ApplySelectionWidthAsync(selection, value));
     }
 
     private Task ApplySelectionWidthAsync(AnnotationSnapshot selection, float width) =>
-        RunActionAsync("Changing outline width…", async () =>
+        RunActionAsync("Changing width…", async () =>
         {
             if (selection.Index != selectedAnnotationIndex || !session.IsAnnotationCurrent(selection)) return false;
-            if (!session.UpdateShapeOutlineWidth(selection, width)) return false;
+            bool changed = selection.Pen is { } pen ? session.UpdatePenStyle(selection, pen.Argb, width)
+                : session.UpdateShapeOutlineWidth(selection, width);
+            if (!changed) return false;
             await RefreshPreviewAsync(resetView: false);
             UpdateSelection();
-            SetStatus(selection.Shape!.OutlineArgb.HasValue
+            SetStatus(selection.Pen is not null ? $"Pen width set to {width:0.##} px." : selection.Shape!.OutlineArgb.HasValue
                 ? $"Outline width set to {width:0.##} px."
                 : $"Outline width set to {width:0.##} px. Turn on the outline in Properties to see it.");
             return true;

@@ -38,6 +38,8 @@ public sealed record TextAnnotationSnapshot(string Text, string Rtf, string Font
     TextFontStyle FontStyle, ImagePoint Location, uint Argb, float FontSize,
     float LayoutWidth, float MinimumHeight, ImageRectangle InkBounds);
 
+public sealed record PenAnnotationSnapshot(uint Argb, float Width, PenTip Tip);
+
 public sealed record ShapeAnnotationSnapshot(AnnotationShape Shape, uint? FillArgb, uint? OutlineArgb,
     float OutlineWidth, int FillOpacity, int OutlineOpacity, ImageRectangle GeometryBounds,
     IReadOnlyList<ImagePoint> Endpoints)
@@ -59,6 +61,7 @@ public sealed record AnnotationSnapshot(int Index, long Revision, AnnotationKind
     ImageRectangle Bounds, TextAnnotationSnapshot? Text, ShapeAnnotationSnapshot? Shape,
     EmojiAnnotationSnapshot? Emoji)
 {
+    public PenAnnotationSnapshot? Pen { get; internal init; }
     internal object? Owner { get; init; }
 }
 

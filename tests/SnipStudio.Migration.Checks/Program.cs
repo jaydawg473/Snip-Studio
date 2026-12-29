@@ -111,6 +111,10 @@ internal static partial class Program
         await CheckIndependentMessageLoopLifecycleAsync();
         completedGroups.Add("Rich-text editing survives another STA's bounded message-loop startup and exit");
         await CheckEmojiAndEraseAsync();
+        await CheckPartialEraserAsync(output);
+        completedGroups.Add("Round and square partial erasing, history, editable projects and movement");
+        await CheckPenEditingAsync(output);
+        completedGroups.Add("Pen color, size, tip geometry, preserved cutouts and project round trips");
         CheckEmojiClickPlacement();
         completedGroups.Add("Emoji artwork, topmost erasing, delete and erase-all history");
         await CheckSelectionOwnershipAndContinuousEraseAsync();
@@ -445,6 +449,154 @@ internal static partial class Program
         session.Undo();
         Check(session.AnnotationCount == 4 && PixelHash((await session.RenderPreviewAsync()).PngBytes) == withLine,
             "Undo restores the exact pixels before the larger eraser click");
+
+        using EditorSession square = new();
+        square.OpenImageBytes(CreateImage(240, 160));
+        square.AddShape(AnnotationShape.Rectangle, new(20, 20), new(220, 140), 0xFF000000, 2);
+        var frameOnly = PixelHash((await square.RenderPreviewAsync()).PngBytes);
+        square.AddShape(AnnotationShape.Line, new(109, 89), new(160, 89), 0xFF000000, 1);
+        var both = PixelHash((await square.RenderPreviewAsync()).PngBytes);
+        long unchanged = square.Revision;
+        // The endpoint is within the square in both axes, but over 12 pixels away radially.
+        ImagePoint[] corner = [new(100, 80)];
+        Check(!square.ErasePath(corner, 10, square: false) && square.Revision == unchanged,
+            "Round eraser misses a fine line just inside the square corner");
+        Check(!square.ErasePath([new(98, 80)], 10, square: true) && square.Revision == unchanged,
+            "Square eraser misses a fine line one pixel beyond its edge and preserves hollow interiors");
+        Check(square.ErasePath(corner, 10, square: true) && square.AnnotationCount == 1 &&
+            PixelHash((await square.RenderPreviewAsync()).PngBytes) == frameOnly,
+            "Square corner removes the fine line while preserving the surrounding hollow frame");
+        square.Undo();
+        Check(square.AnnotationCount == 2 && PixelHash((await square.RenderPreviewAsync()).PngBytes) == both,
+            "Undo restores the square corner hit exactly");
+        Check(square.ErasePath([new(60, 80), new(190, 80)], 10, square: true) &&
+            PixelHash((await square.RenderPreviewAsync()).PngBytes) == frameOnly,
+            "Square drag hits the line between sparse samples without erasing a hollow frame");
+        square.Undo();
+        Check(square.AnnotationCount == 2 && PixelHash((await square.RenderPreviewAsync()).PngBytes) == both,
+            "Single Undo restores the complete square drag");
+    }
+
+    private static async Task CheckPartialEraserAsync(string output)
+    {
+        byte[] source = CreateImage(240, 160);
+        foreach (bool square in new[] { false, true })
+        {
+            string tip = square ? "Square" : "Round";
+            using EditorSession editor = new();
+            editor.OpenImageBytes(source);
+            editor.AddShape(AnnotationShape.Rectangle, new(20, 20), new(130, 120), 0xFF008000, 2, 0xFF008000);
+            editor.AddStroke([new(28, 70), new(125, 70)], 0xFF0000FF, 4, false);
+            byte[] original = (await editor.RenderPreviewAsync()).PngBytes;
+            Check(Pixel(original, 70, 70) == 0xFF0000FF && Pixel(original, 78, 78) == 0xFF008000,
+                $"{tip} partial eraser fixture has a blue stroke over a green fill");
+            ImagePoint[] path = [new(70, 70)];
+            Check(editor.ErasePath(path, 10, square: square, partial: true) && editor.AnnotationCount == 2,
+                $"{tip} partial erase retains both editable annotations");
+            byte[] cut = (await editor.RenderPreviewAsync()).PngBytes;
+            Check(Pixel(cut, 70, 70) == Pixel(source, 70, 70) &&
+                  Pixel(cut, 78, 78) == (square ? Pixel(source, 78, 78) : 0xFF008000),
+                $"{tip} tip reveals the source through both layers with the correct corner geometry");
+            Check(Pixel(cut, 45, 70) == 0xFF0000FF && Pixel(cut, 45, 80) == 0xFF008000,
+                $"{tip} partial erase leaves untouched stroke and fill intact");
+            long revision = editor.Revision;
+            Check(!editor.ErasePath(path, 10, square: square, partial: true) && editor.Revision == revision,
+                $"{tip} repeated partial erase creates no history");
+            editor.Undo();
+            Check(PixelHash((await editor.RenderPreviewAsync()).PngBytes) == PixelHash(original),
+                $"{tip} single Undo restores both layers exactly");
+            editor.Redo();
+            Check(PixelHash((await editor.RenderPreviewAsync()).PngBytes) == PixelHash(cut),
+                $"{tip} Redo restores the exact partial erasure");
+
+            string file = Path.Combine(output, $"partial-{tip}{EditorSession.EditableProjectExtension}");
+            await editor.SaveEditableProjectAsync(editor.PrepareEditableProjectSaveTarget(file));
+            using EditorSession reopened = new();
+            await reopened.OpenEditableProjectAsync(file);
+            Check(reopened.AnnotationCount == 2 && PixelHash((await reopened.RenderPreviewAsync()).PngBytes) == PixelHash(cut),
+                $"{tip} editable project preserves both partially erased layers");
+            Check(reopened.MoveAnnotation(0, new(80, 0)), $"{tip} partially erased shape remains movable");
+            byte[] moved = (await reopened.RenderPreviewAsync()).PngBytes;
+            Check(Pixel(moved, 150, 70) == Pixel(source, 150, 70) && Pixel(moved, 125, 80) == 0xFF008000 &&
+                  Pixel(moved, 70, 70) == Pixel(source, 70, 70) && Pixel(moved, 45, 70) == 0xFF0000FF,
+                $"{tip} shape cutout moves with its fill while the stroke cutout stays in place");
+        }
+    }
+
+    private static async Task CheckPenEditingAsync(string output)
+    {
+        byte[] source = CreateImage(240, 160);
+        ImagePoint[] path = [new(50, 70), new(170, 70)];
+        const uint blue = 0xFF0000FF, green = 0xFF008000;
+        using EditorSession editor = new();
+        editor.OpenImageBytes(source);
+        editor.AddStroke(path, blue, 20, false);
+        Check(editor.GetAnnotation(0)?.Pen is { Argb: blue, Width: 20, Tip: PenTip.Round },
+            "Default pen is round and exposes the original color and width");
+        Check(editor.ErasePath([new(100, 70)], 8, square: false, partial: true),
+            "A partial erasure cuts the middle of the pen stroke");
+        Check(!editor.ErasePath([new(100, 70)], 3, square: false),
+            "Whole eraser ignores a gap without visible pixels");
+        Check(editor.ErasePath([new(100, 70)], 12, square: false) && editor.AnnotationCount == 0,
+            "Whole eraser reaches ink outside a smaller gap");
+        editor.Undo();
+        byte[] cut = (await editor.RenderPreviewAsync()).PngBytes;
+        var selected = editor.GetAnnotation(0)!;
+        long revision = editor.Revision;
+        Check(!editor.UpdatePenStyle(selected, blue, 20) && editor.Revision == revision,
+            "Applying the current pen style creates no history");
+        Expect<ArgumentOutOfRangeException>(() => editor.UpdatePenStyle(selected, 0, 20), "Transparent pen color is rejected");
+        Expect<ArgumentOutOfRangeException>(() => editor.UpdatePenStyle(selected, blue, float.NaN), "Nonfinite pen width is rejected");
+        Expect<ArgumentOutOfRangeException>(() => editor.UpdatePenStyle(selected, blue, 20, (PenTip)99), "Unknown pen tip is rejected");
+        Check(editor.Revision == revision && editor.UpdatePenStyle(selected, green, 32),
+            "A valid style change still commits after invalid edits");
+        Expect<InvalidOperationException>(() => editor.UpdatePenStyle(selected, blue, 20), "Stale pen selection is rejected");
+        byte[] wider = (await editor.RenderPreviewAsync()).PngBytes;
+        Check(Pixel(cut, 75, 70) == blue && Pixel(cut, 75, 83) == Pixel(source, 75, 83) &&
+              Pixel(wider, 75, 70) == green && Pixel(wider, 75, 83) == green &&
+              Pixel(wider, 100, 70) == Pixel(source, 100, 70),
+            "Recoloring and widening the stroke preserves its erased center");
+        editor.Undo();
+        Check(PixelHash((await editor.RenderPreviewAsync()).PngBytes) == PixelHash(cut),
+            "Undo pen restyle restores the exact partially erased stroke");
+        editor.Redo();
+        Check(PixelHash((await editor.RenderPreviewAsync()).PngBytes) == PixelHash(wider),
+            "Redo pen restyle restores the wider stroke with its cutout");
+
+        foreach (PenTip tip in new[] { PenTip.Square, PenTip.Chisel, PenTip.Round })
+        {
+            Check(editor.UpdatePenStyle(editor.GetAnnotation(0)!, green, 32, tip), $"Existing stroke changes to {tip}");
+            byte[] styled = (await editor.RenderPreviewAsync()).PngBytes;
+            // The -45 degree chisel reaches the lower-left diagonal only. A square
+            // also fills the far corner outside the circle of radius 16.
+            Check(Pixel(styled, 41, 79) == green &&
+                  Pixel(styled, 41, 61) == (tip == PenTip.Chisel ? Pixel(source, 41, 61) : green) &&
+                  Pixel(styled, 36, 56) == (tip == PenTip.Square ? green : Pixel(source, 36, 56)) &&
+                  Pixel(styled, 100, 70) == Pixel(source, 100, 70),
+                $"{tip} has the correct endpoint geometry and retains the erased center");
+            using EditorSession fresh = new();
+            fresh.OpenImageBytes(source);
+            fresh.AddStroke(path, green, 32, false, tip: tip);
+            Check(fresh.ErasePath([new(100, 70)], 8, square: false, partial: true) &&
+                  PixelHash((await fresh.RenderPreviewAsync()).PngBytes) == PixelHash(styled),
+                $"{tip} drawing directly and changing the tip produce identical cut strokes");
+            string file = Path.Combine(output, $"pen-{tip}{EditorSession.EditableProjectExtension}");
+            await editor.SaveEditableProjectAsync(editor.PrepareEditableProjectSaveTarget(file));
+            using EditorSession reopened = new();
+            await reopened.OpenEditableProjectAsync(file);
+            var saved = reopened.GetAnnotation(0)!;
+            Check(saved.Pen is { Argb: green, Width: 32 } && saved.Pen.Tip == tip &&
+                  PixelHash((await reopened.RenderPreviewAsync()).PngBytes) == PixelHash(styled),
+                $"{tip} tip, style, cutout and pixels survive an editable project round trip");
+            Check(reopened.UpdatePenStyle(saved, blue, 20) && reopened.GetAnnotation(0)?.Pen?.Tip == tip,
+                $"Recoloring the reopened stroke preserves its {tip} tip");
+        }
+        editor.AddStroke(path, blue, 20, true);
+        var highlight = editor.GetAnnotation(1)!;
+        Check(highlight.Pen is null, "A highlighter has no editable pen properties");
+        Expect<ArgumentException>(() => editor.UpdatePenStyle(highlight, green, 20), "Pen style cannot change a highlight");
+        Expect<ArgumentException>(() => editor.AddStroke(path, blue, 20, true, tip: PenTip.Chisel),
+            "Highlighter rejects a nonround pen tip");
     }
 
     private static void CheckOcrDtoOwnership()

@@ -8,6 +8,22 @@ public sealed partial class MainWindow
     private void OnStrokeSizeStepClicked(object sender, RoutedEventArgs args) =>
         StepSize(StrokeWidthBox, sender, Viewport.InkWidth);
 
+    private void OnEraserModeClicked(object sender, RoutedEventArgs args)
+    {
+        bool partial = ReferenceEquals(sender, PartialEraserButton);
+        WholeEraserButton.IsChecked = !partial;
+        PartialEraserButton.IsChecked = partial;
+        Viewport.PartialEraser = partial;
+    }
+
+    private void OnEraserShapeClicked(object sender, RoutedEventArgs args)
+    {
+        bool square = ReferenceEquals(sender, SquareEraserButton);
+        RoundEraserButton.IsChecked = !square;
+        SquareEraserButton.IsChecked = square;
+        Viewport.SquareEraser = square;
+    }
+
     private void OnEraserStepClicked(object sender, RoutedEventArgs args) =>
         StepSize(EraserSizeBox, sender, Viewport.EraserDiameterDip);
 

@@ -244,6 +244,28 @@
                                         Click="OnShapeChoiceClicked" ToolTipService.ToolTip="Arrow">
                         <AppBarToggleButton.Icon><PathIcon Width="20" Height="20" Data="M11,1 H19 V9 H17.2 V4.1 L2.3,19 L1,17.7 L15.9,2.8 H11Z" /></AppBarToggleButton.Icon>
                     </AppBarToggleButton>
+                    <AppBarElementContainer x:Name="PenTipContainer" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="4" Margin="4,0,8,0" VerticalAlignment="Center">
+                            <ToggleButton x:Name="RoundPenTipButton" Click="OnPenTipClicked" Height="30" MinHeight="0" Padding="8,0" AutomationProperties.Name="Round pen tip">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Path Width="14" Height="14" Fill="{Binding Foreground, ElementName=RoundPenTipButton}" Data="M0,7 A7,7 0 1 0 14,7 A7,7 0 1 0 0,7 Z"/>
+                                    <TextBlock Text="Round" FontSize="12"/>
+                                </StackPanel>
+                            </ToggleButton>
+                            <ToggleButton x:Name="SquarePenTipButton" Click="OnPenTipClicked" Height="30" MinHeight="0" Padding="8,0" AutomationProperties.Name="Square pen tip">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Path Width="14" Height="14" Fill="{Binding Foreground, ElementName=SquarePenTipButton}" Data="M0,0 H14 V14 H0 Z"/>
+                                    <TextBlock Text="Square" FontSize="12"/>
+                                </StackPanel>
+                            </ToggleButton>
+                            <ToggleButton x:Name="ChiselPenTipButton" Click="OnPenTipClicked" Height="30" MinHeight="0" Padding="8,0" AutomationProperties.Name="Chisel pen tip">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Path Width="14" Height="14" Fill="{Binding Foreground, ElementName=ChiselPenTipButton}" Data="M0,10 L10,0 L14,4 L4,14 Z"/>
+                                    <TextBlock Text="Chisel" FontSize="12"/>
+                                </StackPanel>
+                            </ToggleButton>
+                        </StackPanel>
+                    </AppBarElementContainer>
                     <AppBarElementContainer x:Name="InkColorContainer">
                         <Button x:Name="ColorButton" Style="{StaticResource StudioCaptureActionStyle}" Padding="6,0"
                                 AutomationProperties.Name="Stroke color" ToolTipService.ToolTip="Stroke color">
@@ -269,6 +291,7 @@
                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                                         <Border Background="#FFFFFFFF" />
                                                         <Border Grid.Column="1" Background="#FFD8DDE6" />
+                                                        <Path x:Name="InkNibPreview" Grid.ColumnSpan="2" Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
                                                         <Line x:Name="InkSampleLine" Grid.ColumnSpan="2" X1="0" X2="150" Y1="0" Y2="0" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                                     </Grid>
                                                 </StackPanel>
@@ -311,6 +334,7 @@
                         <Canvas Width="108" Height="30" Margin="8,0,4,0" VerticalAlignment="Center"
                                 AutomationProperties.Name="Freehand stroke preview">
                             <Canvas.Clip><RectangleGeometry Rect="0,0,108,30" /></Canvas.Clip>
+                            <Path x:Name="InlineNibPreview" Stretch="None" Visibility="Collapsed"/>
                             <Path x:Name="InlineStrokePreviewLine" Stretch="None"
                                   Data="M 9,15 C 16,7 23,7 31,15 C 38,23 46,23 54,15 C 62,7 70,7 77,15 C 85,23 92,23 99,15"
                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
@@ -318,10 +342,25 @@
                     </AppBarElementContainer>
                     <AppBarElementContainer x:Name="EraserSizeContainer" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0,12,0" VerticalAlignment="Center">
-                            <TextBlock Text="Size" FontSize="12" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                            <ToggleButton x:Name="WholeEraserButton" Content="Whole" IsChecked="True" Click="OnEraserModeClicked" Height="30" MinHeight="0" FontSize="12" Padding="8,0" AutomationProperties.Name="Erase whole annotations" ToolTipService.ToolTip="Remove each annotation you touch"/>
+                            <ToggleButton x:Name="PartialEraserButton" Content="Partial" Click="OnEraserModeClicked" Height="30" MinHeight="0" FontSize="12" Padding="8,0" AutomationProperties.Name="Erase touched areas only" ToolTipService.ToolTip="Erase only the area under the tip"/>
+                            <Border Width="1" Height="18" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="5,0"/>
+                            <ToggleButton x:Name="RoundEraserButton" IsChecked="True" Click="OnEraserShapeClicked" Height="30" MinHeight="0" Padding="8,0" AutomationProperties.Name="Round eraser">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Ellipse Width="14" Height="14" StrokeThickness="1.5" Stroke="{Binding Foreground, ElementName=RoundEraserButton}"/>
+                                    <TextBlock Text="Round" FontSize="12"/>
+                                </StackPanel>
+                            </ToggleButton>
+                            <ToggleButton x:Name="SquareEraserButton" Click="OnEraserShapeClicked" Height="30" MinHeight="0" Padding="8,0" AutomationProperties.Name="Square eraser">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Rectangle Width="14" Height="14" StrokeThickness="1.5" Stroke="{Binding Foreground, ElementName=SquareEraserButton}"/>
+                                    <TextBlock Text="Square" FontSize="12"/>
+                                </StackPanel>
+                            </ToggleButton>
+                            <TextBlock Text="Size" FontSize="12" VerticalAlignment="Center" Margin="10,0,4,0"/>
                             <NumberBox x:Name="EraserSizeBox" Minimum="4" Maximum="100" Value="12" SmallChange="1" LargeChange="5"
                                        SpinButtonPlacementMode="Hidden" Width="62" MinWidth="0" Height="30" MinHeight="30"
-                                       ValueChanged="OnEraserSizeChanged" AutomationProperties.Name="Eraser diameter in screen pixels"/>
+                                       ValueChanged="OnEraserSizeChanged" AutomationProperties.Name="Eraser size in screen pixels"/>
                             <RepeatButton Content="−" Tag="Down" Click="OnEraserStepClicked" Style="{StaticResource StudioSizeStepStyle}" AutomationProperties.Name="Decrease eraser size"/>
                             <RepeatButton Content="+" Tag="Up" Click="OnEraserStepClicked" Style="{StaticResource StudioSizeStepStyle}" AutomationProperties.Name="Increase eraser size"/>
                             <TextBlock Text="px" FontSize="12" VerticalAlignment="Center"/>
@@ -400,7 +439,7 @@
                             <Flyout ShouldConstrainToRootBounds="False" Opening="OnSelectionColorOpening" Closed="OnSelectionColorClosed">
                                 <ScrollViewer x:Name="ShapeColorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
                                     <StackPanel Spacing="8">
-                                        <TextBlock Text="Outline color" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="SelectionColorHeading" Text="Outline color" FontWeight="SemiBold"/>
                                         <StackPanel x:Name="ShapeSwatches" Orientation="Horizontal" Spacing="5"/>
                                         <ColorPicker x:Name="SelectionColorPicker" IsAlphaEnabled="False" AutomationProperties.Name="Selected shape outline color"/>
                                     </StackPanel>
@@ -413,7 +452,7 @@
                                   HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                             <Button x:Name="SelectionWidthButton" Style="{StaticResource StudioCaptureActionStyle}" Visibility="Collapsed" IsEnabled="False"
-                                    ToolTipService.ToolTip="Change the selected shape's outline width">
+                                    ToolTipService.ToolTip="Change the selected stroke or outline width">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Path Width="16" Height="16" Fill="{Binding Foreground, ElementName=SelectionWidthButton}" Data="M1,2 H15 V3 H1Z M1,6 H15 V8 H1Z M1,11 H15 V14 H1Z"/>
                                     <TextBlock x:Name="SelectionWidthLabel" Text="Width" FontSize="12" VerticalAlignment="Center"/>
@@ -493,7 +532,7 @@
             <Image x:Name="PropertiesPreview" Stretch="Uniform" Margin="16" AutomationProperties.Name="Live object preview"/>
             <Grid Grid.Column="1" Width="410" Background="{ThemeResource StudioToolbarBrush}" Padding="18,12" RowSpacing="10">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <TextBlock Text="Object properties" FontSize="19" FontWeight="SemiBold"/>
+                <TextBlock x:Name="PropertiesHeading" Text="Object properties" FontSize="19" FontWeight="SemiBold"/>
                 <ScrollViewer Grid.Row="1" x:Name="PropertyFields" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0"/>
                 <Grid Grid.Row="2" ColumnSpacing="10">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>

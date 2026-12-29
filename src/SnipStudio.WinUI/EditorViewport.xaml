@@ -59,6 +59,7 @@
                 <Border BorderBrush="{ThemeResource TextActionsGlowBrush}" BorderThickness="6" Margin="6" CornerRadius="7" Opacity="0.32" />
                 <Border x:Name="TextActionsGlowRim" BorderBrush="{ThemeResource TextActionsGlowBrush}" BorderThickness="3" Margin="9" CornerRadius="4" />
             </Grid>
+            <Path x:Name="NibPreview" Visibility="Collapsed" IsHitTestVisible="False"/>
             <Polyline x:Name="StrokePreview" Visibility="Collapsed" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
             <Path x:Name="SnappedHighlighterPreview" Stretch="None" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
                 <Path.Data><GeometryGroup x:Name="SnappedHighlighterGeometry" FillRule="Nonzero" /></Path.Data>
@@ -84,8 +85,8 @@
             <Canvas x:Name="ObjectHandles" />
             <Canvas x:Name="CropOverlay" Visibility="Collapsed" />
             <Grid x:Name="EraserPreview" Visibility="Collapsed">
-                <Ellipse Stroke="#CC000000" StrokeThickness="3" />
-                <Ellipse Stroke="White" StrokeThickness="1" />
+                <Border x:Name="EraserRim" BorderBrush="#CC000000" BorderThickness="3" />
+                <Border x:Name="EraserEdge" BorderBrush="White" BorderThickness="1" Margin="1" />
             </Grid>
         </Canvas>
         <Canvas x:Name="TextLayer" Visibility="Collapsed">

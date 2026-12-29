@@ -15,6 +15,8 @@ namespace SnipStudio.WinUI.Backend;
 
 // Version 2 adds closed-shape rotation. Version 3 adds outline patterns and
 // makes the recorded freehand highlighter alpha authoritative.
+// Version 4 adds square and chisel stroke tags and appends an Int32 count
+// and that many erased rectangles to each object.
 // Only the pixel rows are compressed, and the payload contains no external
 // files or paths.
 internal static class EditableProjectFile
@@ -85,7 +87,7 @@ internal static class EditableProjectFile
         if (!input.ReadBytes(Magic.Length).AsSpan().SequenceEqual(Magic))
             throw new InvalidDataException("This file is not an editable Snip Studio project.");
         ProjectVersion version = (ProjectVersion)input.ReadInt32();
-        if (version is not (ProjectVersion.Original or ProjectVersion.ShapeRotation or ProjectVersion.AnnotationStyles))
+        if (version is not (ProjectVersion.Original or ProjectVersion.ShapeRotation or ProjectVersion.AnnotationStyles or ProjectVersion.PartialErase))
             throw new InvalidDataException("This editable snip was saved with an unsupported project version.");
         int length = input.ReadInt32();
         if (length is < 12 or > Document.MaximumEditableMetadataBytes ||

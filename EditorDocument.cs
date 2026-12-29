@@ -4,6 +4,12 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using PenTip = SnipStudio.WinUI.Backend.PenTip;
+
+namespace SnipStudio.WinUI.Backend
+{
+    public enum PenTip { Round, Square, Chisel }
+}
 
 namespace SnipStudio
 {
@@ -133,14 +139,14 @@ namespace SnipStudio
             for (int i = 0; i < Current.Annotations.Count; i++)
                 if (i != hiddenIndex)
                 {
-                    if (i != movingIndex) Current.Annotations[i].Draw(graphics);
+                    if (i != movingIndex) Current.Annotations[i].DrawVisible(graphics);
                     else
                     {
                         GraphicsState state = graphics.Save();
                         try
                         {
                             graphics.TranslateTransform(delta.X, delta.Y);
-                            Current.Annotations[i].Draw(graphics);
+                            Current.Annotations[i].DrawVisible(graphics);
                         }
                         finally { graphics.Restore(state); }
                     }
@@ -162,7 +168,7 @@ namespace SnipStudio
             RequireImage(); ValidatePoint(point); ValidatePositive(radius, "radius");
             if (point.X < 0 || point.Y < 0 || point.X >= ImageSize.Width || point.Y >= ImageSize.Height) return -1;
             for (int i = Current.Annotations.Count - 1; i >= 0; i--)
-                if (Current.Annotations[i].HitTest(point, radius)) return i;
+                if (!Current.Annotations[i].IsErased(point) && Current.Annotations[i].HitTest(point, radius)) return i;
             return -1;
         }
 
@@ -416,7 +422,7 @@ namespace SnipStudio
             delta = ConstrainMove(index, delta);
             if (Math.Abs(delta.X) < 0.0001f && Math.Abs(delta.Y) < 0.0001f) return false;
             List<Annotation> annotations = new List<Annotation>(Current.Annotations);
-            annotations[index] = annotations[index].Translate(delta);
+            annotations[index] = annotations[index].TranslateVisible(delta);
             Current.Frame.AddReference();
             Commit(new DocumentState(Current.Frame, annotations, ++nextRevision));
             return true;
@@ -452,6 +458,12 @@ namespace SnipStudio
         public void AddStroke(IEnumerable<PointF> points, Color color, float width, bool highlighter,
             byte? highlighterAlpha = null)
         {
+            AddStroke(points, color, width, highlighter, highlighterAlpha, PenTip.Round);
+        }
+
+        public void AddStroke(IEnumerable<PointF> points, Color color, float width, bool highlighter,
+            byte? highlighterAlpha, PenTip tip)
+        {
             RequireImage();
             if (points == null) throw new ArgumentNullException("points");
             ValidatePositive(width, "width");
@@ -463,7 +475,7 @@ namespace SnipStudio
             }
             if (copy.Count == 0) return;
             if (highlighter) color = Color.FromArgb(highlighterAlpha ?? DefaultHighlighterAlpha, color);
-            Add(new StrokeAnnotation(copy.ToArray(), color, width, highlighter));
+            Add(new StrokeAnnotation(copy.ToArray(), color, width, highlighter, tip));
         }
 
         public void AddArrow(PointF start, PointF end, Color color, float width)
@@ -682,7 +694,7 @@ namespace SnipStudio
                     foreach (TextAnnotation raster in text)
                         if (edit.Value.InkBounds.IntersectsWith(raster.InkBounds))
                             throw new ArgumentException("A reviewed note and an image line would overlap. Shorten their text.", "noteEdits");
-                    annotations[edit.Key] = edit.Value;
+                    annotations[edit.Key] = original.TransferErasure(edit.Value);
                     lastEditedNote = Math.Max(lastEditedNote, edit.Key);
                 }
             if (text.Count != 0)
@@ -773,7 +785,7 @@ namespace SnipStudio
             bool removed = false;
             for (int i = remaining.Count - 1; i >= 0; i--)
             {
-                if (remaining[i].HitTest(location, radius))
+                if (!remaining[i].IsErased(location) && remaining[i].HitTest(location, radius))
                 {
                     remaining.RemoveAt(i);
                     removed = true;
@@ -798,7 +810,7 @@ namespace SnipStudio
             {
                 List<Annotation> annotations = new List<Annotation>();
                 foreach (Annotation annotation in Current.Annotations)
-                    annotations.Add(annotation.Translate(new PointF(-clipped.X, -clipped.Y)));
+                    annotations.Add(annotation.TranslateVisible(new PointF(-clipped.X, -clipped.Y)));
                 Commit(new DocumentState(new ImageFrame(cropped), annotations, ++nextRevision));
             }
             catch
@@ -819,7 +831,7 @@ namespace SnipStudio
         private bool ReplaceAnnotation(int index, Annotation replacement)
         {
             List<Annotation> annotations = new List<Annotation>(Current.Annotations);
-            annotations[index] = replacement;
+            annotations[index] = annotations[index].TransferErasure(replacement);
             Current.Frame.AddReference();
             Commit(new DocumentState(Current.Frame, annotations, ++nextRevision));
             return true;
@@ -1020,6 +1032,93 @@ namespace SnipStudio
         internal abstract class Annotation
         {
             public abstract void Draw(Graphics graphics);
+            private RectangleF[] erasedAreas = Array.Empty<RectangleF>();
+            internal RectangleF[] ErasedAreas { get { return erasedAreas; } }
+
+            internal Annotation WithErasedAreas(RectangleF[] areas)
+            {
+                Annotation copy = (Annotation)MemberwiseClone();
+                copy.erasedAreas = areas;
+                return copy;
+            }
+
+            internal bool IsErased(PointF point)
+            {
+                foreach (RectangleF area in erasedAreas)
+                    if (area.Contains(point)) return true;
+                return false;
+            }
+
+            internal void DrawVisible(Graphics graphics)
+            {
+                if (erasedAreas.Length == 0) { Draw(graphics); return; }
+                GraphicsState state = graphics.Save();
+                try
+                {
+                    using (GraphicsPath holes = new GraphicsPath(FillMode.Winding))
+                    {
+                        holes.AddRectangles(erasedAreas);
+                        graphics.SetClip(holes, CombineMode.Exclude);
+                    }
+                    Draw(graphics);
+                }
+                finally { graphics.Restore(state); }
+            }
+
+            internal Annotation TranslateVisible(PointF delta)
+            {
+                Annotation moved = Translate(delta);
+                if (erasedAreas.Length == 0) return moved;
+                RectangleF[] areas = (RectangleF[])erasedAreas.Clone();
+                for (int i = 0; i < areas.Length; i++) areas[i].Offset(delta);
+                return moved.WithErasedAreas(areas);
+            }
+
+            private RectangleF ErasureFrame(out float angle)
+            {
+                angle = 0;
+                ClosedShapeAnnotation shape = this as ClosedShapeAnnotation;
+                if (shape != null) { angle = shape.RotationDegrees; return shape.GeometryBounds; }
+                EmojiAnnotation emoji = this as EmojiAnnotation;
+                if (emoji != null) { angle = emoji.RotationDegrees; return emoji.Frame; }
+                LineAnnotation line = this as LineAnnotation;
+                ArrowAnnotation arrow = this as ArrowAnnotation;
+                if (line == null && arrow == null) return this is StrokeAnnotation ? RectangleF.Empty : Bounds;
+                PointF a = line != null ? line.Start : arrow.Start;
+                PointF b = line != null ? line.End : arrow.End;
+                angle = (float)(Math.Atan2(b.Y - a.Y, b.X - a.X) * 180 / Math.PI);
+                float length = (float)Math.Sqrt(DistanceSquared(a, b));
+                return new RectangleF((a.X + b.X - length) / 2, (a.Y + b.Y - 1) / 2, length, 1);
+            }
+
+            internal Annotation TransferErasure(Annotation replacement)
+            {
+                if (erasedAreas.Length == 0) return replacement;
+                float fromAngle, toAngle;
+                RectangleF from = ErasureFrame(out fromAngle), to = replacement.ErasureFrame(out toAngle);
+                if ((from == to && fromAngle == toAngle) || from.IsEmpty || to.IsEmpty)
+                    return replacement.WithErasedAreas(erasedAreas);
+                using (Matrix transform = new Matrix())
+                using (GraphicsPath path = new GraphicsPath(FillMode.Winding))
+                using (Matrix identity = new Matrix())
+                {
+                    transform.Translate(-from.X - from.Width / 2, -from.Y - from.Height / 2, MatrixOrder.Append);
+                    transform.Rotate(-fromAngle, MatrixOrder.Append);
+                    transform.Scale(to.Width / from.Width, to.Height / from.Height, MatrixOrder.Append);
+                    transform.Rotate(toAngle, MatrixOrder.Append);
+                    transform.Translate(to.X + to.Width / 2, to.Y + to.Height / 2, MatrixOrder.Append);
+                    path.AddRectangles(erasedAreas);
+                    path.Transform(transform);
+                    using (Region region = new Region(path))
+                    {
+                        RectangleF[] areas = region.GetRegionScans(identity);
+                        if (areas.Length == 0 || areas.Length > 65536)
+                            throw new InvalidOperationException("Cannot preserve erased areas at this size. Try a different size.");
+                        return replacement.WithErasedAreas(areas);
+                    }
+                }
+            }
+
             public abstract bool HitTest(PointF point, float radius);
             public abstract RectangleF Bounds { get; }
             public abstract Annotation Translate(PointF delta);
@@ -1083,8 +1182,12 @@ namespace SnipStudio
             private readonly Color color;
             private readonly float width;
             private readonly bool highlighter;
-            public StrokeAnnotation(PointF[] points, Color color, float width, bool highlighter)
+            internal PenTip Tip { get; private set; }
+            public StrokeAnnotation(PointF[] points, Color color, float width, bool highlighter, PenTip tip = PenTip.Round)
             {
+                if (tip != PenTip.Round && (highlighter || (tip != PenTip.Square && tip != PenTip.Chisel)))
+                    throw new ArgumentOutOfRangeException("tip");
+                Tip = tip;
                 this.points = (PointF[])points.Clone();
                 this.color = color;
                 this.width = width;
@@ -1095,23 +1198,75 @@ namespace SnipStudio
             internal Color Ink { get { return color; } }
             internal float Width { get { return width; } }
             internal bool IsHighlighter { get { return highlighter; } }
+            internal StrokeAnnotation WithStyle(Color ink, float thickness, PenTip tip)
+            {
+                return new StrokeAnnotation(points, ink, thickness, highlighter, tip);
+            }
+
+            // Clockwise nib corners. Keep a fixed writing angle, including at direction changes.
+            internal static PointF[] NibCorners(float width, PenTip tip)
+            {
+                float half = width / 2;
+                if (tip == PenTip.Square)
+                    return new[] { new PointF(-half, -half), new PointF(half, -half),
+                        new PointF(half, half), new PointF(-half, half) };
+                if (tip != PenTip.Chisel) throw new ArgumentOutOfRangeException("tip");
+                float axis = half / (float)Math.Sqrt(2);
+                float major = axis * 1.35f, minor = axis * .65f;
+                return new[] { new PointF(-major, minor), new PointF(minor, -major),
+                    new PointF(major, -minor), new PointF(-minor, major) };
+            }
+
+            // The swept outline is the convex hull of two translated nibs. Start at the
+            // trailing corner so every segment has the same winding, even on backtracking.
+            internal static void SweepNib(PointF[] corners, PointF first, PointF last, PointF[] polygon)
+            {
+                float dx = last.X - first.X, dy = last.Y - first.Y;
+                PointF origin = corners[0];
+                bool left = dx * (corners[1].X - origin.X) + dy * (corners[1].Y - origin.Y) < 0;
+                bool up = dx * (corners[3].X - origin.X) + dy * (corners[3].Y - origin.Y) < 0;
+                int k = left ? (up ? 2 : 1) : (up ? 3 : 0);
+                PointF a = corners[k], b = corners[(k + 1) % 4], c = corners[(k + 2) % 4], d = corners[(k + 3) % 4];
+                polygon[0] = new PointF(first.X + a.X, first.Y + a.Y);
+                polygon[1] = new PointF(first.X + b.X, first.Y + b.Y);
+                polygon[2] = new PointF(last.X + b.X, last.Y + b.Y);
+                polygon[3] = new PointF(last.X + c.X, last.Y + c.Y);
+                polygon[4] = new PointF(last.X + d.X, last.Y + d.Y);
+                polygon[5] = new PointF(first.X + d.X, first.Y + d.Y);
+            }
             public override RectangleF Bounds
             {
                 get
                 {
                     float left = points[0].X, top = points[0].Y, right = left, bottom = top;
                     foreach (PointF point in points) { left = Math.Min(left, point.X); top = Math.Min(top, point.Y); right = Math.Max(right, point.X); bottom = Math.Max(bottom, point.Y); }
-                    return RectangleF.FromLTRB(left - width / 2, top - width / 2, right + width / 2, bottom + width / 2);
+                    float extent = Tip == PenTip.Chisel ? -NibCorners(width, Tip)[0].X : width / 2;
+                    return RectangleF.FromLTRB(left - extent, top - extent, right + extent, bottom + extent);
                 }
             }
             public override Annotation Translate(PointF delta)
             {
                 PointF[] moved = new PointF[points.Length];
                 for (int i = 0; i < moved.Length; i++) moved[i] = new PointF(points[i].X + delta.X, points[i].Y + delta.Y);
-                return new StrokeAnnotation(moved, color, width, highlighter);
+                return new StrokeAnnotation(moved, color, width, highlighter, Tip);
             }
             public override void Draw(Graphics graphics)
             {
+                if (Tip != PenTip.Round)
+                {
+                    PointF[] corners = NibCorners(width, Tip), polygon = new PointF[6];
+                    using (Brush brush = new SolidBrush(color))
+                    using (GraphicsPath path = new GraphicsPath(FillMode.Winding))
+                    {
+                        for (int i = points.Length == 1 ? 0 : 1; i < points.Length; i++)
+                        {
+                            SweepNib(corners, points[Math.Max(0, i - 1)], points[i], polygon);
+                            path.AddPolygon(polygon);
+                        }
+                        graphics.FillPath(brush, path);
+                    }
+                    return;
+                }
                 if (points.Length == 1)
                 {
                     using (Brush brush = new SolidBrush(color))
@@ -1128,9 +1283,49 @@ namespace SnipStudio
             }
             public override bool HitTest(PointF point, float radius)
             {
+                if (Tip != PenTip.Round) return TouchesNib(point, radius, false);
                 if (points.Length == 1) return Math.Sqrt(DistanceSquared(point, points[0])) <= radius + width / 2;
                 for (int i = 1; i < points.Length; i++)
                     if (DistanceToSegment(point, points[i - 1], points[i]) <= radius + width / 2) return true;
+                return false;
+            }
+
+            internal bool SquareTouches(PointF center, float radius)
+            {
+                return TouchesNib(center, radius, true);
+            }
+
+            private bool TouchesNib(PointF center, float radius, bool square)
+            {
+                PointF[] corners = NibCorners(width, Tip), polygon = new PointF[6];
+                float reach = radius - corners[0].X;
+                for (int i = points.Length == 1 ? 0 : 1; i < points.Length; i++)
+                {
+                    PointF first = points[Math.Max(0, i - 1)], last = points[i];
+                    if (center.X < Math.Min(first.X, last.X) - reach || center.X > Math.Max(first.X, last.X) + reach ||
+                        center.Y < Math.Min(first.Y, last.Y) - reach || center.Y > Math.Max(first.Y, last.Y) + reach) continue;
+                    SweepNib(corners, first, last, polygon);
+                    // The bounds check covers the square's two axes. Test each swept edge
+                    // normal against its support distance, or use disk-to-edge distance.
+                    bool inside = true;
+                    PointF a = polygon[5];
+                    foreach (PointF b in polygon)
+                    {
+                        double dx = b.X - a.X, dy = b.Y - a.Y;
+                        double outside = dy * (center.X - a.X) - dx * (center.Y - a.Y);
+                        if (square)
+                        {
+                            if (outside > radius * (Math.Abs(dx) + Math.Abs(dy))) { inside = false; break; }
+                        }
+                        else
+                        {
+                            if (outside > 0) inside = false;
+                            if (DistanceToSegment(center, a, b) <= radius) return true;
+                        }
+                        a = b;
+                    }
+                    if (inside) return true;
+                }
                 return false;
             }
         }
