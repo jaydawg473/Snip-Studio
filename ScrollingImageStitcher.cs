@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace SnipStudio
@@ -766,6 +767,9 @@ namespace SnipStudio
         // a guaranteed distance. Correlate vertical contrast profiles to measure
         // actual motion, including a clipped final step. The old 72-row probe
         // can miss entire lines in a tall view with widely spaced chat bubbles.
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+#endif
         private static Match MeasureDisplacement(SampleFrame a, SampleFrame b, int top, int bottom, int predicted)
         {
             int body = a.Height - top - bottom;
@@ -869,6 +873,11 @@ namespace SnipStudio
             return true;
         }
 
+        // A single selection can enter these two loops millions of times
+        // before tiered compilation catches up. Optimize on the first call.
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+#endif
         private static double Score(SampleFrame a, SampleFrame b, int offset, int top, int bottom, bool full, bool tolerateLocalizedAnimation)
         {
             if (tolerateLocalizedAnimation) return ScoreStableAnchors(a, b, offset, top, bottom, full);
@@ -962,6 +971,9 @@ namespace SnipStudio
             return anchorError / anchors + 2.0 * informativeOutliers / informative;
         }
 
+#if NET8_0_OR_GREATER
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+#endif
         private static double RowError(SampleFrame a, int rowA, SampleFrame b, int rowB, int stride, out int changed)
         {
             int startA = rowA * a.Columns * 3, startB = rowB * b.Columns * 3;
@@ -1008,6 +1020,9 @@ namespace SnipStudio
             internal byte[] Pixels;
             internal double[] Energy;
 
+#if NET8_0_OR_GREATER
+            [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+#endif
             internal static SampleFrame Read(Bitmap bitmap)
             {
                 int left = Math.Max(1, bitmap.Width / 100);
