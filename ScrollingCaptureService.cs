@@ -88,6 +88,8 @@ namespace SnipStudio
 
     public sealed class ScrollingCaptureService
     {
+        internal const int MinimumWidth = 80;
+        internal const int MinimumHeight = 100;
         public const int MaximumDurationSeconds = 180;
         public const int MaximumScrollActions = 300;
         private const int RecoveryDelayMilliseconds = 180;
@@ -505,7 +507,7 @@ namespace SnipStudio
 
         private static void ValidateRegion(Rectangle region)
         {
-            if (region.Width < 80 || region.Height < 100)
+            if (region.Width < MinimumWidth || region.Height < MinimumHeight)
                 throw new ArgumentException("Select a scrolling content area at least 80 pixels wide and 100 pixels high.", "physicalRegion");
             if (region.Width > ScrollingStitchSession.MaximumWidth || region.Height > ScrollingStitchSession.MaximumHeight ||
                 (long)region.Width * region.Height > ScrollingStitchSession.MaximumPixels)

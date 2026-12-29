@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -80,7 +81,8 @@ internal sealed class CaptureSessionHud : Form
 
     private void PlaceOutsideRegion()
     {
-        foreach (Screen screen in Screen.AllScreens)
+        var target = Screen.FromRectangle(captureRegion);
+        foreach (Screen screen in Screen.AllScreens.OrderByDescending(display => display.DeviceName == target.DeviceName))
         {
             Rectangle area = screen.WorkingArea;
             Point[] locations = [new(area.Left + 12, area.Top + 12), new(area.Right - Width - 12, area.Top + 12),
@@ -93,7 +95,7 @@ internal sealed class CaptureSessionHud : Form
                 { Location = location; return; }
             }
         }
-        Rectangle fallback = Screen.FromRectangle(captureRegion).WorkingArea;
+        Rectangle fallback = target.WorkingArea;
         Location = new Point(fallback.Left + 12, fallback.Top + 12);
     }
 

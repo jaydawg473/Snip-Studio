@@ -157,6 +157,26 @@ internal static partial class Program
             "Adjust area keeps the existing area and its confirmation control without showing a mode toolbar");
         using var scrolling = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows,
             CaptureOverlayPurpose.Scrolling, modeMonitors: monitors);
+        Check(scrolling.AccessibleDescription is { } instructions && instructions.Contains("fixed headers") &&
+            instructions.Contains("scrolls down") && instructions.Contains("Finish") && instructions.Contains("Esc"),
+            "The scrolling overlay explains selection, automatic movement, review and cancellation");
+        // Give the off-screen fixture a known monitor independent of the workstation layout.
+        typeof(CaptureOverlay).GetField("instructionMonitor", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(scrolling, new Rectangle(Point.Empty, desktop.Size));
+        using (var preview = new Bitmap(desktop.Width, desktop.Height))
+        {
+            using (var graphics = Graphics.FromImage(preview)) PaintControl(scrolling, graphics);
+            preview.Save(Path.Combine(output, "scrolling-instructions.png"), ImageFormat.Png);
+        }
+        press(scrolling, Mouse(MouseButtons.Left, 100, 50));
+        release(scrolling, Mouse(MouseButtons.Left, 179, 150));
+        Check(scrolling.DialogResult == DialogResult.None && scrolling.AccessibleName!.Contains("80 × 100"),
+            "An undersized scroll selection invites a retry on the same screen");
+        press(scrolling, Mouse(MouseButtons.Left, 100, 50));
+        move(scrolling, Mouse(MouseButtons.Left, 180, 150));
+        release(scrolling, Mouse(MouseButtons.Left, 180, 150));
+        Check(scrolling.DialogResult == DialogResult.OK && scrolling.SelectedScreenBounds.Size == new Size(80, 100),
+            "A valid retry accepts the minimum scrolling area");
         using var fixedScreenshot = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows);
         Check(!HasToolbar(scrolling) && !HasToolbar(fixedScreenshot),
             "Scrolling and legacy fixed-mode screenshot overlays have no capture toolbar");

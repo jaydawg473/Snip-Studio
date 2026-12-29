@@ -344,6 +344,7 @@ namespace SnipStudio
         private readonly Font instructionFont = new Font("Segoe UI", 11f, FontStyle.Regular);
         private readonly Font detailFont = new Font("Segoe UI", 9f, FontStyle.Regular);
         private readonly Color accent = Color.FromArgb(89, 184, 255);
+        private readonly bool scrollingSelection;
         private string instructionTitle;
         private string instructionDetail;
         private Size instructionTitleSize, instructionDetailSize;
@@ -399,8 +400,13 @@ namespace SnipStudio
             }
             else if (purpose == CaptureOverlayPurpose.Scrolling)
             {
-                instructionTitle = "Select scrolling content";
-                instructionDetail = "Drag around the content to scroll    |    Esc or right-click to cancel";
+                scrollingSelection = true;
+                instructionTitle = "Drag around the part that scrolls";
+                instructionDetail = "Leave out fixed headers, sidebars and scrollbars.\n" +
+                    "Release to start. Snip Studio scrolls down for you.\n" +
+                    "Choose Finish to review the result. Press Esc to cancel.";
+                AccessibleName = instructionTitle;
+                AccessibleDescription = instructionDetail;
             }
             if (existingRecordingRegion.HasValue)
             {
@@ -684,11 +690,16 @@ namespace SnipStudio
 
         private void DrawInstructions(Graphics graphics)
         {
+            if (scrollingSelection && dragging) return;
             if (instructionDpiX != graphics.DpiX || instructionDpiY != graphics.DpiY)
             {
                 Rectangle previous = instructionBox;
                 instructionTitleSize = TextRenderer.MeasureText(graphics, instructionTitle, instructionFont);
-                instructionDetailSize = TextRenderer.MeasureText(graphics, instructionDetail, detailFont);
+                instructionDetailSize = scrollingSelection
+                    ? TextRenderer.MeasureText(graphics, instructionDetail, detailFont,
+                        new Size(Math.Max(1, instructionMonitor.Width - 72), int.MaxValue),
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix)
+                    : TextRenderer.MeasureText(graphics, instructionDetail, detailFont);
                 instructionDpiX = graphics.DpiX; instructionDpiY = graphics.DpiY;
                 SetInstructionBox();
                 if (previous != instructionBox) { InvalidateHud(previous); InvalidateHud(instructionBox); }
@@ -703,7 +714,9 @@ namespace SnipStudio
                 flags | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(graphics, instructionDetail, detailFont,
                 new Rectangle(box.X + 12, box.Y + instructionTitleSize.Height + 13, box.Width - 24, instructionDetailSize.Height),
-                Color.FromArgb(198, 209, 224), flags);
+                Color.FromArgb(198, 209, 224), scrollingSelection
+                    ? TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix
+                    : flags);
         }
 
         private TextFormatFlags HudClipping { get { return useRecordingArea == null ? 0 : TextFormatFlags.PreserveGraphicsClipping; } }
@@ -713,6 +726,7 @@ namespace SnipStudio
             if (selectionToolbar != null) return;
             if (instructionMonitor.Width > 0 && instructionMonitor.Contains(current)) return;
             Point screenPoint = new Point(current.X + desktopBounds.Left, current.Y + desktopBounds.Top);
+            if (scrollingSelection) instructionDpiX = 0;
             instructionMonitor = Screen.FromPoint(screenPoint).Bounds;
             instructionMonitor.Offset(-desktopBounds.Left, -desktopBounds.Top);
             SetInstructionBox();
@@ -900,6 +914,7 @@ namespace SnipStudio
             }
 
             start = current;
+            if (scrollingSelection) InvalidateHud(instructionBox);
             dragging = true;
             Capture = true;
             selection = Rectangle.Empty;
@@ -1102,6 +1117,17 @@ namespace SnipStudio
             else
                 selection = CaptureService.NormalizeSelection(start, current, ClientRectangle);
 
+            if (scrollingSelection && (selection.Width < ScrollingCaptureService.MinimumWidth ||
+                selection.Height < ScrollingCaptureService.MinimumHeight))
+            {
+                instructionTitle = string.Format("Drag a larger area (at least {0} × {1} px)",
+                    ScrollingCaptureService.MinimumWidth, ScrollingCaptureService.MinimumHeight);
+                AccessibleName = instructionTitle;
+                instructionDpiX = 0;
+                ResetSelection(previousSelection, previousFreeform, previousDimensions, previousInstructions);
+                return;
+            }
+
             if (selection.Width >= 2 && selection.Height >= 2)
                 CompleteSelection();
             else
@@ -1199,6 +1225,7 @@ namespace SnipStudio
         private void ResetSelection(Rectangle previousSelection, Rectangle previousFreeform,
             Rectangle previousDimensions, Rectangle previousInstructions)
         {
+            if (scrollingSelection) InvalidateHud(instructionBox);
             selection = Rectangle.Empty;
             freeformPoints.Clear();
             if (freeformPath != null)
