@@ -252,18 +252,23 @@ internal static partial class Program
         if (ScrollingCaptureService.IsFullyInvisible(owner.Handle)) return 1;
         Console.WriteLine("Zero, partial and full window opacity checks passed.");
         using var outline = new CaptureStripOutline();
+        bool activated = false, painted = false;
+        outline.Activated += (_, _) => activated = true;
+        outline.Paint += (_, _) => painted = true;
         foreach (bool cancel in new[] { false, true })
         {
             using var cancellation = new CancellationTokenSource();
             var strip = owner.RectangleToScreen(new Rectangle(20, 30, 200, 50));
             Application.DoEvents();
             var active = Form.ActiveForm;
+            painted = false;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Task flash = outline.FlashAsync(strip, cancellation.Token);
-            bool placed = outline.Visible && outline.Bounds == strip && outline.TopMost && active == Form.ActiveForm
+            bool placed = outline.IsShowing && outline.Bounds == strip && outline.TopMost && active == Form.ActiveForm
                 && outline.Region?.IsVisible(1, 1) == true && !outline.Region.IsVisible(100, 25);
             Console.WriteLine($"Expected {strip}, actual {outline.Bounds}, topmost={outline.TopMost}, " +
-                $"visible={outline.Visible}, focusStable={active == Form.ActiveForm}, " +
+                $"visible={outline.IsShowing}, focusStable={active == Form.ActiveForm}, activated={activated}, " +
+                $"before={active?.GetType().Name}, after={Form.ActiveForm?.GetType().Name}, painted={painted}, " +
                 $"rim={outline.Region?.IsVisible(1, 1)}, center={outline.Region?.IsVisible(100, 25)}");
             if (cancel) cancellation.Cancel();
             while (!flash.IsCompleted && clock.ElapsedMilliseconds < 2000)
@@ -271,8 +276,8 @@ internal static partial class Program
                 Application.DoEvents();
                 Thread.Sleep(5);
             }
-            Console.WriteLine($"Strip cancel={cancel} placed={placed} hidden={!outline.Visible} completed={flash.Status}");
-            if (!placed || outline.Visible || !(cancel ? flash.IsCanceled : flash.IsCompletedSuccessfully)) return 1;
+            Console.WriteLine($"Strip cancel={cancel} placed={placed} hidden={!outline.IsShowing} completed={flash.Status}");
+            if (!placed || activated || !painted || outline.IsShowing || !(cancel ? flash.IsCanceled : flash.IsCompletedSuccessfully)) return 1;
         }
         foreach (var screen in Screen.AllScreens)
         {

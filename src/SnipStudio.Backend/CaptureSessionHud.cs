@@ -158,6 +158,14 @@ internal sealed class CaptureStripOutline : Form
             e.Graphics.DrawRectangle(Pens.White, 2, 2, ClientSize.Width - 5, ClientSize.Height - 5);
     }
 
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint window);
+
+    internal bool IsShowing => IsHandleCreated && IsWindowVisible(Handle);
+
     internal async System.Threading.Tasks.Task FlashAsync(Rectangle strip, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -170,13 +178,21 @@ internal sealed class CaptureStripOutline : Form
         var center = Rectangle.Inflate(ClientRectangle, -3, -3);
         if (center.Width > 0 && center.Height > 0) rim.Exclude(center);
         Region = rim;
+        // Form.Show can promote a window when the app is in the background.
+        // Explicitly preserve activation on both transitions.
+        const uint noActivate = 0x0010, show = 0x0040, hide = 0x0080;
+        const uint keepPosition = 0x0001 | 0x0002 | 0x0004; // NOSIZE | NOMOVE | NOZORDER
         try
         {
-            Show();
+            if (!SetWindowPos(Handle, -1, strip.X, strip.Y, strip.Width, strip.Height, noActivate | show)) return;
             Update();
             await System.Threading.Tasks.Task.Delay(global::SnipStudio.ScrollingCaptureService.StripFeedbackMilliseconds, token);
         }
-        finally { Hide(); }
+        finally
+        {
+            if (IsHandleCreated && !SetWindowPos(Handle, 0, 0, 0, 0, 0, keepPosition | noActivate | hide))
+                DestroyHandle();
+        }
     }
 }
 
