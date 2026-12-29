@@ -18,8 +18,17 @@ public sealed partial class MainWindow
     private bool syncingStrokeControls;
     private float penWidth = 3, highlighterWidth = 3, shapeWidth = 3;
 
+    private void ShowNibColor(uint argb)
+    {
+        if (RoundNibInk is null || SquareNibInk is null || ChiselNibInk is null) return;
+        var color = InkFromArgb(argb | 0xFF000000u);
+        if (RoundNibInk.Fill is SolidColorBrush current && current.Color == color) return;
+        RoundNibInk.Fill = SquareNibInk.Fill = ChiselNibInk.Fill = new SolidColorBrush(color);
+    }
+
     private void ShowPenTip(PenTip tip)
     {
+        ShowNibColor(session.GetAnnotation(selectedAnnotationIndex)?.Pen?.Argb ?? penColor);
         RoundPenTipButton.IsChecked = tip == PenTip.Round;
         SquarePenTipButton.IsChecked = tip == PenTip.Square;
         ChiselPenTipButton.IsChecked = tip == PenTip.Chisel;
@@ -165,7 +174,7 @@ public sealed partial class MainWindow
         Viewport.CancelGesture();
         if (selectedTool == PreviewTool.Highlighter) highlighterColor = argb;
         else if (selectedTool == PreviewTool.Text) textColor = argb;
-        else penColor = argb;
+        else { penColor = argb; ShowNibColor(argb); }
         Viewport.InkArgb = EffectiveInk(argb, selectedTool);
         if (selectedTool == PreviewTool.Text) Viewport.FormatText(null, null, argb, null);
         RefreshTextInkChip();
