@@ -434,13 +434,25 @@ namespace SnipStudio
         {
             Marshal.Copy(IntPtr.Add(a.Scan0, ay * a.Stride), left, 0, left.Length);
             Marshal.Copy(IntPtr.Add(b.Scan0, by * b.Stride), right, 0, right.Length);
+            int inkChanges = 0;
             for (int x = 0; x < left.Length; x++)
             {
                 int p = left[x], q = right[x];
                 if (p == q) continue;
-                if (Math.Abs((p & 255) - (q & 255)) > 8 ||
-                    Math.Abs(((p >> 8) & 255) - ((q >> 8) & 255)) > 8 ||
-                    Math.Abs(((p >> 16) & 255) - ((q >> 16) & 255)) > 8) return false;
+                int delta = Math.Max(Math.Abs((p & 255) - (q & 255)),
+                    Math.Max(Math.Abs(((p >> 8) & 255) - ((q >> 8) & 255)),
+                        Math.Abs(((p >> 16) & 255) - ((q >> 16) & 255))));
+                if (delta <= 8) continue;
+                // Minor edge shading can vary across separately rendered glyphs.
+                // Never waive a solid block, new stroke or large color change.
+                if (delta > 20 || ++inkChanges > left.Length / 16 || x == 0 || x == left.Length - 1)
+                    return false;
+                int start = Math.Max(0, x - 2), end = Math.Min(left.Length - 1, x + 2);
+                bool edge = false;
+                for (int i = start; i <= end && !edge; i++)
+                    edge = Math.Abs((left[i] & 255) - (p & 255)) >= 32 &&
+                           Math.Abs((right[i] & 255) - (q & 255)) >= 32;
+                if (!edge) return false;
             }
             return true;
         }

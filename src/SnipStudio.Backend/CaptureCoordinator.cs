@@ -125,7 +125,9 @@ public static partial class CaptureCoordinator
             linked.Token.ThrowIfCancellationRequested();
             string? restoreWarning = taskbars?.RestoreAfterCapture();
             string detail = result.VisibleExtension == null ? result.Detail :
-                "Scrolling stopped. The end of the page wasn't confirmed. Review the extra text below the last view and choose whether to include it.";
+                (result.EndReason == global::SnipStudio.ScrollingCaptureEndReason.ScrollingStalled
+                    ? "Scrolling stopped. The end of the page wasn't confirmed."
+                    : result.Detail) + " Review the extra text below the box and choose whether to include it.";
             string warning = string.IsNullOrEmpty(restoreWarning) ? detail : detail + " " + restoreWarning;
             if (!string.IsNullOrEmpty(pickerWarning)) warning = pickerWarning + " " + warning;
             Bitmap selected = result.Image;
@@ -161,7 +163,9 @@ public static partial class CaptureCoordinator
             token.ThrowIfCancellationRequested();
             // Older Windows builds may not support capture exclusion.
             // Always hide an intersecting HUD for the actual pixel read.
-            bool hideHud = controller.Visible && (!controller.IsOutsideCapture || bounds != region);
+            Rectangle occupied = controller.Bounds;
+            occupied.Inflate(16, 16);
+            bool hideHud = controller.Visible && occupied.IntersectsWith(bounds);
             if (hideHud) controller.Hide();
             try
             {

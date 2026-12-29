@@ -79,6 +79,7 @@ namespace SnipStudio
     {
         internal Func<Rectangle, CancellationToken, Task> ShowStripAsync;
         internal Func<Bitmap> ReadFrame;
+        internal Func<Bitmap> ReadFullView;
         internal Func<Bitmap> ReadReferencePane;
         internal int SelectionTop;
         internal Func<Bitmap> ReadVisiblePane;
@@ -168,6 +169,22 @@ namespace SnipStudio
             driver.ReadFrame = delegate { return ReadFrame(target); };
             if (FindVisibleBottom != null)
             {
+                // Pin a single taller viewport before sending the first wheel
+                // request. Never move the wheel target or widen the selection.
+                TargetWindow full = target.VisiblePane();
+                if (full != null)
+                {
+                    int bottom = ValidatedBottom(physicalRegion.Bottom, full.Region.Bottom, delegate(int edge)
+                    {
+                        full.Region = Rectangle.FromLTRB(physicalRegion.Left, physicalRegion.Top, physicalRegion.Right, edge);
+                        return full.GetProblem() == null;
+                    });
+                    if (bottom > physicalRegion.Bottom)
+                    {
+                        full.Region = Rectangle.FromLTRB(physicalRegion.Left, physicalRegion.Top, physicalRegion.Right, bottom);
+                        driver.ReadFullView = delegate { return ReadFrame(full); };
+                    }
+                }
                 // Keep a temporary vertical reference in the same validated
                 // scrolling pane. It is never used as the output bitmap.
                 driver.ReadReferencePane = delegate
@@ -203,7 +220,61 @@ namespace SnipStudio
             if (driver == null || driver.ReadFrame == null || driver.ScrollWheel == null || driver.CheckInterruption == null ||
                 driver.DelayAsync == null || driver.ElapsedMilliseconds == null) throw new ArgumentException("A complete scrolling capture driver is required.", "driver");
             cancellationToken.ThrowIfCancellationRequested();
-            Bitmap acceptedFrame = ReadDriverFrame(driver, region);
+            // Keep the box and its visible continuation from the SAME screen
+            // read. A late redraw, failed jump or end-of-page stall must not
+            // throw away rows that were already visible when we started.
+            Bitmap full = TryReadFullView(driver, region);
+            if (full == null)
+                return await CaptureFramesAsync(region, driver, report, cancellationToken, ReadDriverFrame(driver, region));
+            int extraRows = full.Height - region.Height;
+            var expanded = new ScrollingCaptureDriver
+            {
+                ReadFrame = driver.ReadFullView, ScrollWheel = driver.ScrollWheel,
+                CheckInterruption = driver.CheckInterruption, DelayAsync = driver.DelayAsync,
+                ElapsedMilliseconds = driver.ElapsedMilliseconds, ShowStripAsync = driver.ShowStripAsync
+            };
+            using (var result = await CaptureFramesAsync(new Rectangle(region.Location, full.Size),
+                expanded, report, cancellationToken, full))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int selectedHeight = result.Height - extraRows;
+                int bottom = FindVisibleBottom(result.Image, selectedHeight);
+                Bitmap original = result.Image.Clone(new Rectangle(0, 0, region.Width, selectedHeight), PixelFormat.Format32bppRgb);
+                var reviewed = new ScrollingCaptureResult(original, result.FrameCount, result.EndReason, result.Detail, result.JoinRows);
+                try
+                {
+                    if (bottom > selectedHeight && bottom <= result.Height)
+                        reviewed.VisibleExtension = result.Image.Clone(new Rectangle(0, 0, region.Width, bottom), PixelFormat.Format32bppRgb);
+                    return reviewed;
+                }
+                catch (OutOfMemoryException) { return reviewed; }
+                catch { reviewed.Dispose(); throw; }
+            }
+        }
+
+        private Bitmap TryReadFullView(ScrollingCaptureDriver driver, Rectangle region)
+        {
+            if (FindVisibleBottom == null || driver.ReadFullView == null) return null;
+            try
+            {
+                Bitmap pane = driver.ReadFullView();
+                if (pane == null) return null;
+                if (pane.Width == region.Width && pane.Height > region.Height && pane.Height <= 4096 &&
+                    (long)pane.Width * pane.Height <= 16000000) return pane;
+                pane.Dispose();
+            }
+            catch (Exception error) when (error is InvalidOperationException || error is ArgumentException ||
+                error is ExternalException || error is TimeoutException || error is OutOfMemoryException)
+            {
+                // The ordinary selection is independently validated on read.
+            }
+            return null;
+        }
+
+        private async Task<ScrollingCaptureResult> CaptureFramesAsync(Rectangle region,
+            ScrollingCaptureDriver driver, Action<ScrollingCaptureProgress> report, CancellationToken cancellationToken,
+            Bitmap acceptedFrame)
+        {
             try
             {
                 using (ScrollingStitchSession session = new ScrollingStitchSession(acceptedFrame))
@@ -809,6 +880,23 @@ namespace SnipStudio
             byte alpha;
             uint key, flags;
             return GetLayeredWindowAttributes(window, out key, out alpha, out flags) && (flags & useAlpha) != 0 && alpha == 0;
+        }
+
+        // A child control or covering window near the bottom can invalidate the
+        // last rows without blocking the entire visible part of the document.
+        // Test whole prefixes, including the identity and obstruction guards.
+        internal static int ValidatedBottom(int selectedBottom, int paneBottom, Func<int, bool> visible)
+        {
+            if (paneBottom <= selectedBottom) return selectedBottom;
+            if (visible(paneBottom)) return paneBottom;
+            int low = selectedBottom, high = paneBottom;
+            while (high - low > 1)
+            {
+                int middle = low + (high - low) / 2;
+                if (visible(middle)) low = middle;
+                else high = middle;
+            }
+            return low;
         }
 
         internal static Rectangle VisiblePaneBounds(Rectangle region, Rectangle client, Rectangle pane, Rectangle monitor, bool reference = false)

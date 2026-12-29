@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using SnipStudio.WinUI.Backend;
+using ScrollingCaptureService = SnipStudio.ScrollingCaptureService;
 
 internal static partial class Program
 {
@@ -23,6 +24,9 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         if (args is ["--scroll-review-smoke"]) return CheckScrollReviewWindow();
+        if (args.Length == 5 && args[0] == "--scroll-replay" &&
+            int.TryParse(args[3], out int xShift) && int.TryParse(args[4], out int yShift))
+            return CheckScrollReplay(args[1], args[2], xShift, yShift);
         if (args is ["--scroll-edge-fixture"]) return RunScrollDesktopFixture(0);
         if (args is ["--scroll-edge-check"]) return CheckScrollDesktop(edge: true);
         if (args is ["--scroll-desktop-fixture"]) return RunScrollDesktopFixture(12);
@@ -236,6 +240,12 @@ internal static partial class Program
         await CheckMultipleViewTailAsync();
         await CheckBackgroundReferenceAsync();
         await CheckSparseChatJoinAsync();
+        await CheckFullPaneCaptureAsync();
+        Check(ScrollingCaptureService.ValidatedBottom(411, 900, edge => edge <= 842) == 842 &&
+            ScrollingCaptureService.ValidatedBottom(-510, -30, edge => edge <= -86) == -86 &&
+            ScrollingCaptureService.ValidatedBottom(411, 900, _ => false) == 411 &&
+            ScrollingCaptureService.ValidatedBottom(411, 900, _ => true) == 900,
+            "Keep every verified row above a footer or covering window, including on a negative-coordinate screen");
         CheckCaptureDelayHud(output);
         completedGroups.Add("Compact capture countdown layout, timer and cancellation");
         await CheckWindowsShareAttachmentAsync();
