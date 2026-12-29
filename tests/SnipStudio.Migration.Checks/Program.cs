@@ -24,6 +24,7 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         if (args is ["--scroll-review-smoke"]) return CheckScrollReviewWindow();
+        if (args.Length == 2 && args[0] == "--scroll-overlay-replay") return CheckOverlayReplay(args[1]);
         if (args.Length == 5 && args[0] == "--scroll-replay" &&
             int.TryParse(args[3], out int xShift) && int.TryParse(args[4], out int yShift))
             return CheckScrollReplay(args[1], args[2], xShift, yShift);
@@ -241,6 +242,7 @@ internal static partial class Program
         await CheckBackgroundReferenceAsync();
         await CheckSparseChatJoinAsync();
         await CheckFullPaneCaptureAsync();
+        await CheckFloatingFooterAsync();
         Check(ScrollingCaptureService.ValidatedBottom(411, 900, edge => edge <= 842) == 842 &&
             ScrollingCaptureService.ValidatedBottom(-510, -30, edge => edge <= -86) == -86 &&
             ScrollingCaptureService.ValidatedBottom(411, 900, _ => false) == 411 &&

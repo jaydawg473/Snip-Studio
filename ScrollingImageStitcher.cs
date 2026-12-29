@@ -51,6 +51,11 @@ namespace SnipStudio
         internal int ScrollableHeight { get; private set; }
         internal Rectangle LatestStrip { get; private set; }
         internal int PredictedOffset { get; set; }
+        // Nonzero only when the driver supplied the visible continuation
+        // below the box. Keep the original box as the minimum output extent.
+        internal int SelectionHeight { get; set; }
+        internal int FixedFooterHeight { get; private set; }
+        private int previousFooterHeight;
 
         internal ScrollingStitchSession(Bitmap firstFrame)
         {
@@ -127,8 +132,23 @@ namespace SnipStudio
             if (lastFrame.Size != nextFrame.Size || lastFrame.Height > 4096 ||
                 (long)lastFrame.Width * lastFrame.Height > 16000000) return failure;
             int offset, top, bottom;
-            if (!TryTextOverlap(lastFrame, nextFrame, out offset, out top, out bottom) ||
-                (expectedOffset != 0 && offset != expectedOffset)) return failure;
+            int height = lastFrame.Height;
+            if (!TryTextOverlap(lastFrame, nextFrame, height, out offset, out top, out bottom))
+            {
+                // Sparse conversations may have just one unique line above
+                // the controls. Require the same full-resolution RGB proof.
+                if (SelectionHeight <= 0) return failure;
+                var next = SampleFrame.Read(nextFrame);
+                int stationary = StableEdge(previous, next, false);
+                int footer = FixedFooter(previous, next, stationary);
+                if (footer == 0) return failure;
+                int guard = FooterGuard(height, footer);
+                if (guard <= stationary ||
+                    !TryTextOverlap(lastFrame, nextFrame, height - guard, out offset, out top, out bottom)) return failure;
+                bottom += guard;
+                if (offset > MaximumOffset(height, height - top - bottom)) return failure;
+            }
+            if (expectedOffset != 0 && offset != expectedOffset) return failure;
             return AppendCore(nextFrame, offset, top, bottom);
         }
 
@@ -152,16 +172,40 @@ namespace SnipStudio
                     return Result(ScrollingAppendStatus.Unchanged, 0, 0, 1, "No further movement was detected.");
 
                 int top = verifiedTop, bottom = verifiedBottom;
+                int stationary = StableEdge(previous, next, false);
+                int footer = FixedFooter(previous, next, stationary);
                 Match best;
                 if (verifiedOffset > 0 && verifiedOffset <= MaximumOffset(next.Height, next.Height - top - bottom))
                     best = new Match(verifiedOffset, 0) { Confidence = 1 };
                 else
                 {
                     top = StableEdge(previous, next, true);
-                    bottom = StableEdge(previous, next, false);
-                    Match measured = MeasureDisplacement(previous, next, top, bottom, PredictedOffset);
-                    best = FindMatch(previous, next, top, bottom, false, measured);
-                    if (best == null && measured == null) best = FindMatch(previous, next, top, bottom, true, null);
+                    bottom = stationary;
+                    best = null;
+                    if (footer > 0)
+                    {
+                        // A floating button immediately above a composer hides
+                        // different glyphs in each view. Verify translation on
+                        // the unobstructed body, then replace the covered rows
+                        // from the new frame. No pixels are scaled or skipped.
+                        int guard = FooterGuard(next.Height, footer);
+                        if (guard > stationary)
+                        {
+                            var candidate = FindMatch(previous, next, top, guard, false,
+                                MeasureDisplacement(previous, next, top, guard, PredictedOffset));
+                            if (candidate != null && candidate.Confidence >= .90)
+                            {
+                                best = candidate;
+                                bottom = guard;
+                            }
+                        }
+                    }
+                    if (best == null)
+                    {
+                        Match measured = MeasureDisplacement(previous, next, top, bottom, PredictedOffset);
+                        best = FindMatch(previous, next, top, bottom, false, measured);
+                        if (best == null && measured == null) best = FindMatch(previous, next, top, bottom, true, null);
+                    }
                 }
                 if (best == null)
                     return Result(ScrollingAppendStatus.NoReliableOverlap, 0, 0, 0, "A unique overlap could not be confirmed. The accepted image has been kept.");
@@ -211,6 +255,10 @@ namespace SnipStudio
                 previous = next;
                 Height = (int)proposedHeight;
                 FrameCount++;
+                // Require the footer on two consecutive accepted motions before
+                // excluding its controls from the optional extra text in review.
+                FixedFooterHeight = Math.Min(footer, previousFooterHeight);
+                previousFooterHeight = footer;
                 ScrollableHeight = next.Height - top - bottom;
                 LatestStrip = new Rectangle(0, start, Width, best.Offset);
                 for (int i = retainedWholeStrips; i < oldStrips.Count; i++) oldStrips[i].Image.Dispose();
@@ -329,6 +377,27 @@ namespace SnipStudio
             return total <= a.Pixels.Length * 0.15 && changed <= a.Height * a.Columns * 0.002;
         }
 
+        private int FixedFooter(SampleFrame a, SampleFrame b, int stationary)
+        {
+            if (SelectionHeight <= 0) return 0;
+            // Matching white space alone cannot establish a pinned control.
+            // Measure from the first stationary ink, not from the blank gap
+            // between it and the final message.
+            int first = a.Height, rows = 0;
+            for (int y = Math.Max(SelectionHeight, a.Height - stationary); y < a.Height; y++)
+            {
+                if (a.Energy[y] < .6 || b.Energy[y] < .6) continue;
+                first = Math.Min(first, y);
+                if (++rows >= 5) return a.Height - first;
+            }
+            return 0;
+        }
+
+        private static int FooterGuard(int height, int footer)
+        {
+            return Math.Min(height * 45 / 100, Math.Max(height / 4, footer + height / 9));
+        }
+
         private static int StableEdge(SampleFrame a, SampleFrame b, bool fromTop)
         {
             // A chat composer can occupy more than a quarter of the viewport.
@@ -353,11 +422,10 @@ namespace SnipStudio
         // feature span. Look for its ink at native resolution before backing up.
         // The thresholded rows only propose motion. Check actual RGB values
         // across the entire overlap before using the proposed displacement.
-        private static bool TryTextOverlap(Bitmap first, Bitmap second, out int offset, out int top, out int bottom)
+        private static bool TryTextOverlap(Bitmap first, Bitmap second, int height, out int offset, out int top, out int bottom)
         {
             offset = top = bottom = 0;
-            int height = first.Height;
-            Rectangle bounds = new Rectangle(Point.Empty, first.Size);
+            Rectangle bounds = new Rectangle(0, 0, first.Width, height);
             BitmapData a = null, b = null;
             try
             {
