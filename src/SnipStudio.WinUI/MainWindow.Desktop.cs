@@ -353,8 +353,9 @@ public sealed partial class MainWindow
             {
                 if (!closed && DirectCapture.RevealAfterCapture(editorWasVisible, capture != null, newWindow, failed))
                 {
-                    AppWindow.Show();
-                    Activate();
+                    // Restore the old editor without competing with a new result window.
+                    if (capture != null) AppWindow.Show(false);
+                    else { AppWindow.Show(); Activate(); }
                 }
             }
             if (capture is null) { SetStatus("Capture canceled. Your previous snip is kept."); return false; }
@@ -419,6 +420,9 @@ public sealed partial class MainWindow
             baseline = OpenCaptureDocument(capture.PngBytes, captureName);
             await RefreshPreviewAsync(resetView: true);
         }
+        // Other hidden windows are restored asynchronously. Raise the actual result
+        // after rendering, before any potentially slow clipboard or file operations.
+        capturedEditor.RevealCaptureResult();
         string feedback = capture.Warning ?? "";
         if (clipboardIntent != 0 && !capturedEditor.closed)
         {
@@ -456,6 +460,61 @@ public sealed partial class MainWindow
             capturedEditor.SetStatus((scrolling ? $"Captured {capture.FrameCount} scrolling frames. " : "Capture ready. ") +
                 feedback + " " + capturedEditor.ToolInstruction());
         return true;
+    }
+
+    private DispatcherQueueTimer? capturePromotionTimer;
+    private OverlappedPresenter? promotedCapturePresenter;
+
+    private void RevealCaptureResult()
+    {
+        if (closed || closePending || applicationExitPending) return;
+        try
+        {
+            BringEditorForward();
+            // Briefly clear full-screen topmost clients without pinning the editor
+            // or repeatedly stealing focus when the user switches applications.
+            if (capturePromotionTimer is null)
+            {
+                if (AppWindow.Presenter is not OverlappedPresenter { IsAlwaysOnTop: false } presenter) return;
+                capturePromotionTimer = DispatcherQueue.CreateTimer();
+                capturePromotionTimer.Interval = TimeSpan.FromMilliseconds(1200);
+                capturePromotionTimer.IsRepeating = false;
+                capturePromotionTimer.Tick += OnCapturePromotionExpired;
+                promotedCapturePresenter = presenter;
+                presenter.IsAlwaysOnTop = true;
+                Activated += OnCaptureActivationChanged;
+            }
+            capturePromotionTimer?.Start();
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // A failed z-order request must not prevent copying or saving this snip.
+            EndCapturePromotion();
+        }
+    }
+
+    private void OnCaptureActivationChanged(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated) EndCapturePromotion();
+    }
+
+    private void OnCapturePromotionExpired(DispatcherQueueTimer sender, object args) => EndCapturePromotion();
+
+    private void EndCapturePromotion()
+    {
+        if (capturePromotionTimer is null) return;
+        capturePromotionTimer.Stop();
+        capturePromotionTimer.Tick -= OnCapturePromotionExpired;
+        capturePromotionTimer = null;
+        Activated -= OnCaptureActivationChanged;
+        var presenter = promotedCapturePresenter;
+        promotedCapturePresenter = null;
+        if (closed || presenter is null) return;
+        try { presenter.IsAlwaysOnTop = false; }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            // The native presenter may already be detached during shutdown.
+        }
     }
 
     private static List<nint> RecordingTransientWindowHandles()

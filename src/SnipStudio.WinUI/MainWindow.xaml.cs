@@ -300,7 +300,7 @@ public sealed partial class MainWindow : Window
             // Let Windows finish dispatching the close request before activating its owner.
             await Task.Yield();
             if (closed) return false;
-            RevealClosePromptOwner();
+            BringEditorForward();
         }
         var dialog = new ContentDialog
         {
@@ -849,7 +849,7 @@ public sealed partial class MainWindow : Window
         {
             args.Cancel = true;
             await Task.Yield();
-            if (!closed && closePromptOpen) RevealClosePromptOwner();
+            if (!closed && closePromptOpen) BringEditorForward();
             return;
         }
         if (applicationExitPending) { args.Cancel = true; return; }
@@ -897,7 +897,7 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-    private void RevealClosePromptOwner()
+    private void BringEditorForward()
     {
         AppWindow window = AppWindow;
         if (window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
@@ -910,6 +910,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         closed = true;
+        EndCapturePromotion();
         if (ReferenceEquals(helpOwner, this)) helpWindow?.Close();
         ++previewGeneration;
         previewCancellation?.Cancel();
