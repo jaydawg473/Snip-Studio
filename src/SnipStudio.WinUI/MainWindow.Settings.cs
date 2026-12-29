@@ -129,13 +129,13 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("Settings were not saved. " + failure.Message + detail, failure);
         }
 
-        bool captureShapeChanged = draft.LastScreenshotCaptureKind != baseline.LastScreenshotCaptureKind;
+        bool captureShapeChanged = ScreenshotMode.From(draft) != ScreenshotMode.From(baseline);
         foreach (MainWindow editor in editorWindows.Where(window => !window.closed).ToArray())
         {
             bool initializeInk = editor.preferences.InkArgb != saved.InkArgb ||
                 editor.preferences.HighlighterArgb != saved.HighlighterArgb || editor.preferences.StrokeWidth != saved.StrokeWidth;
             editor.preferences = saved.Clone();
-            if (captureShapeChanged) editor.selectedCaptureKind = saved.LastScreenshotCaptureKind;
+            if (captureShapeChanged) editor.selectedScreenshotMode = ScreenshotMode.From(saved);
             try
             {
                 editor.ApplyVisualPreferences(initializeInk);
@@ -149,20 +149,19 @@ public sealed partial class MainWindow
         if (desktopOwner is { } owner) _ = owner.CheckForAutomaticUpdateAsync();
     }
 
-    private bool RememberScreenshotCaptureKind(CaptureKind kind)
+    private bool RememberScreenshotMode(ScreenshotMode mode)
     {
-        if (!Enum.IsDefined(kind)) return false;
-        selectedCaptureKind = kind;
+        selectedScreenshotMode = mode;
         try
         {
             var store = new DesktopPreferencesStore();
             DesktopPreferences saved = store.Load();
-            if (saved.LastScreenshotCaptureKind != kind)
+            if (ScreenshotMode.From(saved) != mode)
             {
-                saved.LastScreenshotCaptureKind = kind;
+                mode.ApplyTo(saved);
                 store.Save(saved);
             }
-            preferences.LastScreenshotCaptureKind = kind;
+            foreach (MainWindow editor in editorWindows) mode.ApplyTo(editor.preferences);
             return true;
         }
         catch (Exception failure) when (failure is not OutOfMemoryException and not AccessViolationException)

@@ -27,10 +27,10 @@ public sealed partial class MainWindow
     private bool explicitExit;
     private bool desktopVisualInitialized;
     private string? externalSnapshotPath;
-    private CaptureKind selectedCaptureKind = CaptureKind.Rectangle;
+    private ScreenshotMode selectedScreenshotMode = new(CaptureKind.Rectangle);
     private CaptureKind selectedRecordingCaptureKind = CaptureKind.Rectangle;
     private bool recordingCaptureMode;
-    private CaptureKind ActiveCaptureKind => recordingCaptureMode ? selectedRecordingCaptureKind : selectedCaptureKind;
+    private ScreenshotMode ActiveCaptureMode => recordingCaptureMode ? new(selectedRecordingCaptureKind) : selectedScreenshotMode;
     private int ScreenshotDelaySeconds => preferences.RememberCaptureDelay ? preferences.CaptureDelaySeconds : sessionCaptureDelaySeconds;
     private int ActiveCaptureDelaySeconds => recordingCaptureMode ? 0 : ScreenshotDelaySeconds;
     private nint WindowHandle => WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -43,7 +43,7 @@ public sealed partial class MainWindow
             if (!desktopVisualInitialized)
             {
                 preferences = preferencesStore.Load();
-                selectedCaptureKind = preferences.LastScreenshotCaptureKind;
+                selectedScreenshotMode = ScreenshotMode.From(preferences);
                 ApplyVisualPreferences();
                 desktopVisualInitialized = true;
             }
@@ -194,7 +194,7 @@ public sealed partial class MainWindow
     {
         if (busy || closed || closePending || applicationExitPending) return Task.CompletedTask;
         return recordingCaptureMode ? BeginRecordingCaptureAsync()
-            : CaptureAsync(selectedCaptureKind, scrolling: false);
+            : CaptureAsync(selectedScreenshotMode.Kind, selectedScreenshotMode.Scrolling);
     }
 
     private void OnScreenshotModeClicked(object sender, RoutedEventArgs args)
@@ -206,22 +206,18 @@ public sealed partial class MainWindow
     }
     private void OnCaptureModeSelected(object sender, RoutedEventArgs args)
     {
-        if (busy || closed) return;
-        if (sender is FrameworkElement { Tag: string tag } && Enum.TryParse(tag, out CaptureKind mode))
+        if (busy || closed || closePending || applicationExitPending) return;
+        if (sender is not FrameworkElement { Tag: string tag } ||
+            !ScreenshotMode.TrySelect(tag, recordingCaptureMode, out var mode)) return;
+        if (recordingCaptureMode)
+            selectedRecordingCaptureKind = mode.Kind;
+        else if (!RememberScreenshotMode(mode))
         {
-            if (recordingCaptureMode)
-            {
-                if (mode is not CaptureKind.Rectangle and not CaptureKind.Window) return;
-                selectedRecordingCaptureKind = mode;
-            }
-            else if (!RememberScreenshotCaptureKind(mode))
-            {
-                UpdateCaptureControls();
-                return;
-            }
             UpdateCaptureControls();
-            SetStatus(CaptureModeLabel.Text + " capture ready. Select New to start.");
+            return;
         }
+        UpdateCaptureControls();
+        SetStatus(CaptureModeLabel.Text + " ready. Select New or press Ctrl+N to start.");
     }
     private async void OnCaptureDelayClicked(object sender, RoutedEventArgs args)
     {
@@ -254,10 +250,16 @@ public sealed partial class MainWindow
     }
     private void UpdateCaptureControls()
     {
-        CaptureModeLabel.Text = ActiveCaptureKind switch { CaptureKind.AllMonitors => "All monitors", CaptureKind.Monitor => "Full screen", _ => ActiveCaptureKind.ToString() };
-        foreach (FrameworkElement icon in new FrameworkElement[] { RectangleCaptureIcon, WindowCaptureIcon, FullScreenCaptureIcon, FreeformCaptureIcon, AllMonitorsCaptureIcon })
+        var mode = ActiveCaptureMode;
+        CaptureModeLabel.Text = mode.Scrolling ? "Scrolling capture" : mode.Kind switch
+        {
+            CaptureKind.AllMonitors => "All monitors",
+            CaptureKind.Monitor => "Full screen",
+            _ => mode.Kind.ToString()
+        };
+        foreach (FrameworkElement icon in new FrameworkElement[] { RectangleCaptureIcon, WindowCaptureIcon, FullScreenCaptureIcon, FreeformCaptureIcon, AllMonitorsCaptureIcon, ScrollingCaptureIcon })
             icon.Visibility = Visibility.Collapsed;
-        FrameworkElement selectedIcon = ActiveCaptureKind switch
+        FrameworkElement selectedIcon = mode.Scrolling ? ScrollingCaptureIcon : mode.Kind switch
         {
             CaptureKind.Window => WindowCaptureIcon,
             CaptureKind.Monitor => FullScreenCaptureIcon,
@@ -272,13 +274,15 @@ public sealed partial class MainWindow
         RecordButton.IsChecked = recordingCaptureMode;
         ScreenshotModeUnderline.Visibility = recordingCaptureMode ? Visibility.Collapsed : Visibility.Visible;
         RecordingModeUnderline.Visibility = recordingCaptureMode ? Visibility.Visible : Visibility.Collapsed;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CaptureButton, recordingCaptureMode ? "New recording" : "New snip");
-        SetWorkspaceToolTip(CaptureButton, recordingCaptureMode ? "New recording (Ctrl+N)" : "New snip (Ctrl+N)");
+        string action = recordingCaptureMode ? "New recording" : mode.Scrolling ? "New scrolling capture" : "New snip";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CaptureButton, action);
+        SetWorkspaceToolTip(CaptureButton, action + " (Ctrl+N)");
         string shapeDescription = (recordingCaptureMode ? "Recording area: " : "Capture shape: ") + CaptureModeLabel.Text;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CaptureOptionsButton, shapeDescription);
         SetWorkspaceToolTip(CaptureOptionsButton, shapeDescription + ". Select New to start.");
         SetWorkspaceToolTip(DelayButton, recordingCaptureMode ? "Capture delay is unavailable in video mode" : "Screenshot capture delay");
-        LauncherHint.Text = recordingCaptureMode ? "Press Ctrl+N to select a recording area." : "Press Ctrl+N to take a screenshot.";
+        LauncherHint.Text = recordingCaptureMode ? "Press Ctrl+N to select a recording area." :
+            mode.Scrolling ? "Press Ctrl+N to choose a scrolling area." : "Press Ctrl+N to take a screenshot.";
         SetCaptureMenuChecks(CaptureModeMenu.Items);
         SetCaptureMenuChecks(CaptureDelayMenu.Items);
         if (CaptureMoreButton.Flyout is MenuFlyout more) SetCaptureMenuChecks(more.Items);
@@ -289,7 +293,7 @@ public sealed partial class MainWindow
         foreach (MenuFlyoutItemBase item in items)
         {
             if (item.Tag is string itemTag)
-                item.Visibility = recordingCaptureMode && itemTag is ("Freeform" or "Monitor" or "AllMonitors" or "ScreenshotOnly")
+                item.Visibility = recordingCaptureMode && itemTag is ("Freeform" or "Monitor" or "AllMonitors" or "Scrolling")
                     ? Visibility.Collapsed : Visibility.Visible;
             if (item is MenuFlyoutSubItem submenu)
             {
@@ -303,18 +307,14 @@ public sealed partial class MainWindow
                 {
                     "ScreenshotMode" => !recordingCaptureMode,
                     "RecordingMode" => recordingCaptureMode,
-                    _ => int.TryParse(tag, out int seconds) ? seconds == ActiveCaptureDelaySeconds : tag == ActiveCaptureKind.ToString()
+                    _ => int.TryParse(tag, out int seconds) ? seconds == ActiveCaptureDelaySeconds : tag == ActiveCaptureMode.Tag
                 };
             }
         }
     }
-    private async void OnScrollingClicked(object sender, RoutedEventArgs args)
-    {
-        if (!recordingCaptureMode) await CaptureAsync(CaptureKind.Rectangle, true);
-    }
 
     private async void OnCaptureOpenSnipsClicked(object sender, RoutedEventArgs args) =>
-        await CaptureAsync(selectedCaptureKind, scrolling: false, includeOpenSnips: true);
+        await CaptureAsync(selectedScreenshotMode.Kind, scrolling: false, includeOpenSnips: true);
 
     private async Task CaptureAsync(CaptureKind kind, bool scrolling, bool includeOpenSnips = false,
         int? delayOverride = null)
@@ -340,12 +340,9 @@ public sealed partial class MainWindow
             bool failed = false;
             try
             {
-                if (scrolling)
-                    capture = await CaptureCoordinator.CaptureScrollingAsync(request,
-                        new Progress<CaptureProgress>(progress => SetStatus(progress.Status)),
-                        cancellationToken: ActionToken, previewAppearance: Root.ActualTheme == ElementTheme.Dark
-                            ? ScrollingReviewAppearance.Dark : ScrollingReviewAppearance.Light);
-                else capture = await CaptureCoordinator.CaptureAsync(request, ActionToken);
+                capture = await CaptureCoordinator.CaptureInteractiveAsync(request, scrolling,
+                    Root.ActualTheme == ElementTheme.Dark ? ScrollingReviewAppearance.Dark : ScrollingReviewAppearance.Light,
+                    new Progress<CaptureProgress>(progress => SetStatus(progress.Status)), ActionToken);
             }
             catch (OperationCanceledException) { throw; }
             catch { failed = true; throw; }
@@ -359,7 +356,7 @@ public sealed partial class MainWindow
                 }
             }
             if (capture is null) { SetStatus("Capture canceled. Your previous snip is kept."); return false; }
-            return await CompleteCaptureAsync(capture, newWindow, scrolling);
+            return await CompleteCaptureAsync(capture, newWindow);
         }, commitDraft: false);
     }
 
@@ -383,7 +380,8 @@ public sealed partial class MainWindow
                 await TaskbarEditorCloseRequest.ReceiveScreenshotAsync(sender, seconds =>
                 {
                     if (!CanReuseForTaskbar) return false;
-                    capture = CaptureAsync(preferences.LastScreenshotCaptureKind, scrolling: false, delayOverride: seconds);
+                    var mode = ScreenshotMode.From(preferences);
+                    capture = CaptureAsync(mode.Kind, mode.Scrolling, delayOverride: seconds);
                     return true;
                 });
                 if (capture != null) await capture;
@@ -399,10 +397,10 @@ public sealed partial class MainWindow
     }
 
     internal Task OpenTaskbarCaptureAsync(CapturedImage capture) =>
-        RunActionAsync("Opening capture…", () => CompleteCaptureAsync(capture, newWindow: false, scrolling: false),
+        RunActionAsync("Opening capture…", () => CompleteCaptureAsync(capture, newWindow: false),
             commitDraft: false);
 
-    private async Task<bool> CompleteCaptureAsync(CapturedImage capture, bool newWindow, bool scrolling)
+    private async Task<bool> CompleteCaptureAsync(CapturedImage capture, bool newWindow)
     {
         string captureName = "Screenshot " + DateTime.Now.ToString("yyyy-MM-dd HHmmss");
         MainWindow capturedEditor = this;
@@ -457,7 +455,7 @@ public sealed partial class MainWindow
         }
         if (newWindow) SetStatus("New capture opened in a separate window. Your current snip is kept.");
         if (!capturedEditor.closed)
-            capturedEditor.SetStatus((scrolling ? $"Captured {capture.FrameCount} scrolling frames. " : "Capture ready. ") +
+            capturedEditor.SetStatus((capture.IsScrolling ? $"Captured {capture.FrameCount} scrolling frames. " : "Capture ready. ") +
                 feedback + " " + capturedEditor.ToolInstruction());
         return true;
     }

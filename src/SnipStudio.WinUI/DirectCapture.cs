@@ -2,6 +2,35 @@ using SnipStudio.WinUI.Backend;
 
 namespace SnipStudio.WinUI;
 
+// Scrolling has its own capture workflow but uses a rectangular region.
+internal readonly record struct ScreenshotMode(CaptureKind Kind, bool Scrolling = false)
+{
+    internal string Tag => Scrolling ? "Scrolling" : Kind.ToString();
+
+    internal static ScreenshotMode From(DesktopPreferences settings) =>
+        new(settings.LastScreenshotCaptureKind, settings.LastScreenshotScrolling);
+
+    internal void ApplyTo(DesktopPreferences settings)
+    {
+        settings.LastScreenshotCaptureKind = Kind;
+        settings.LastScreenshotScrolling = Scrolling;
+    }
+
+    internal static bool TrySelect(string tag, bool recording, out ScreenshotMode mode)
+    {
+        mode = default;
+        if (tag == "Scrolling" && !recording)
+        {
+            mode = new(CaptureKind.Rectangle, true);
+            return true;
+        }
+        if (!Enum.TryParse(tag, out CaptureKind kind) || !Enum.IsDefined(kind) || tag != kind.ToString() ||
+            (recording && kind is not (CaptureKind.Rectangle or CaptureKind.Window))) return false;
+        mode = new(kind);
+        return true;
+    }
+}
+
 internal readonly record struct DirectCapture(bool Recording, int Seconds)
 {
     internal static bool NeedsAnotherEditor(bool hasImage, DesktopPreferences settings) =>
@@ -26,7 +55,7 @@ internal readonly record struct DirectCapture(bool Recording, int Seconds)
     // A taskbar launch has no existing document or owner HWND. Keep
     // selection separate from constructing and activating the first editor.
     internal async Task<bool> RunAsync(Func<DesktopPreferences> load,
-        Func<CaptureRequest, Task<CapturedImage?>> select,
+        Func<CaptureRequest, bool, string, Task<CapturedImage?>> select,
         Func<CaptureRequest, Task<CaptureRectangle?>> selectRecording,
         Func<CapturedImage, Task> open, Action<DesktopPreferences, CaptureRectangle, int> record,
         Action<Exception> reportFailure)
@@ -44,7 +73,9 @@ internal readonly record struct DirectCapture(bool Recording, int Seconds)
                 record(preferences, chosen, Seconds);
                 return true;
             }
-            capture = await select(CreateRequest(preferences, preferences.LastScreenshotCaptureKind, Seconds));
+            var mode = ScreenshotMode.From(preferences);
+            var request = CreateRequest(preferences, mode.Kind, Seconds);
+            capture = await select(request, mode.Scrolling, preferences.Theme);
         }
         catch (OperationCanceledException) { return false; }
         catch (Exception failure) when (failure is not OutOfMemoryException and not AccessViolationException)

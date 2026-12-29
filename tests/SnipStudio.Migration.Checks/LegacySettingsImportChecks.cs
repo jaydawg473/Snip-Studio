@@ -114,6 +114,28 @@ internal static partial class Program
             "Import preserves current extension data and ignores unknown legacy settings");
         Check(File.ReadAllBytes(source).SequenceEqual(originalBytes), "Legacy preferences file remains byte-for-byte intact");
 
+        string modeSource = Path.Combine(output, "legacy-capture-mode.xml");
+        File.WriteAllText(modeSource, "<Preferences><CaptureModeIndex>4</CaptureModeIndex></Preferences>");
+        DesktopPreferences scrolling = LegacySettingsImport.Import(modeSource, draft);
+        Check(scrolling.LastScreenshotCaptureKind == CaptureKind.Rectangle && scrolling.LastScreenshotScrolling &&
+            draft.LastScreenshotCaptureKind == CaptureKind.AllMonitors && !draft.LastScreenshotScrolling,
+            "Legacy index 4 selects scrolling without changing the current profile");
+        foreach (var (index, expected) in new[] { (0, CaptureKind.Rectangle), (1, CaptureKind.Freeform),
+            (2, CaptureKind.Window), (3, CaptureKind.Monitor), (5, CaptureKind.AllMonitors) })
+        {
+            File.WriteAllText(modeSource, $"<Preferences><CaptureModeIndex>{index}</CaptureModeIndex></Preferences>");
+            DesktopPreferences selected = LegacySettingsImport.Import(modeSource, scrolling);
+            Check(selected.LastScreenshotCaptureKind == expected && !selected.LastScreenshotScrolling,
+                $"Legacy shape {expected} replaces scrolling mode");
+        }
+        foreach (string value in new[] { "", "<CaptureModeIndex>99</CaptureModeIndex>" })
+        {
+            File.WriteAllText(modeSource, $"<Preferences><Theme>Light</Theme>{value}</Preferences>");
+            Check(LegacySettingsImport.Import(modeSource, scrolling) is
+                { Theme: "Light", LastScreenshotCaptureKind: CaptureKind.Rectangle, LastScreenshotScrolling: true },
+                "An omitted or unknown legacy shape leaves the scrolling choice in place");
+        }
+
         string invalidSource = Path.Combine(output, "legacy-preferences-rejection.xml");
         File.WriteAllText(invalidSource, "<!DOCTYPE Preferences [<!ENTITY name 'Dark'>]><Preferences><Theme>&name;</Theme></Preferences>");
         Expect<InvalidDataException>(() => LegacySettingsImport.Import(invalidSource, current), "Legacy import rejects document type declarations");

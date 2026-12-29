@@ -1196,6 +1196,9 @@ internal static partial class Program
         canceled.Cancel();
         var request = new CaptureRequest { OwnerWindow = 0, Kind = CaptureKind.Rectangle };
         await ExpectAsync<OperationCanceledException>(() => CaptureCoordinator.CaptureAsync(request, canceled.Token), "Pre-canceled screenshot capture exits without selecting a region");
+        foreach (bool scrolling in new[] { false, true })
+            await ExpectAsync<OperationCanceledException>(() => CaptureCoordinator.CaptureInteractiveAsync(request, scrolling,
+                ScrollingReviewAppearance.Light, cancellationToken: canceled.Token), "Cancel the interactive picker before showing either starting mode");
         await ExpectAsync<OperationCanceledException>(() => CaptureCoordinator.CaptureScrollingAsync(request, cancellationToken: canceled.Token), "Pre-canceled scrolling capture exits without selecting a region");
         await ExpectAsync<OperationCanceledException>(() => CaptureCoordinator.SelectRecordingRegionAsync(request, canceled.Token), "Pre-canceled recording-region selection exits without selecting a region");
         await ExpectAsync<OperationCanceledException>(() => CaptureCoordinator.AdjustRecordingRegionAsync(0,

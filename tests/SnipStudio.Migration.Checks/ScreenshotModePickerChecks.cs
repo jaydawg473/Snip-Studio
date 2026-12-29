@@ -101,6 +101,62 @@ internal static partial class Program
         Click(cancelToolbar.Controls.OfType<Button>().Single(button => button.Name == "Cancel"));
         Check(cancelOverlay.DialogResult == DialogResult.Cancel, "The toolbar Cancel button dismisses the capture");
 
+        // New and Ctrl+N allow the user to switch workflows on the frozen desktop.
+        using var interactive = ScreenshotPicker(CaptureMode.Window);
+        Panel interactiveToolbar = GetCaptureToolbar(interactive);
+        Button[] commands = interactiveToolbar.Controls.OfType<Button>().ToArray();
+        Check(commands.Length == 7 && commands.Select(button => button.Name).ToHashSet().SetEquals(
+                  ["Rectangle", "Window", "FullScreen", "Freeform", "AllMonitors", "Scrolling", "Cancel"]) &&
+              commands.Single(button => button.Name == "Scrolling") is { AccessibleName: "Scrolling capture", TabStop: true },
+            "The interactive picker adds a keyboard-accessible scrolling capture button alongside all screenshot modes");
+        CheckSelected(commands, "Window");
+        press(interactive, Mouse(MouseButtons.Left, 78, 90));
+        Click(commands.Single(button => button.Name == "Scrolling"));
+        release(interactive, Mouse(MouseButtons.Left, 78, 90));
+        CheckSelected(commands, "Scrolling");
+        Check(interactive.IsScrolling && interactive.DialogResult == DialogResult.None &&
+              interactive.SelectedScreenBounds.Size.IsEmpty && interactive.AccessibleDescription is { } details &&
+              details.Contains("fixed headers") && details.Contains("Finish"),
+            "Switching to scrolling drops the pending window and explains how to choose the region");
+        move(interactive, Mouse(MouseButtons.None, 630, 150));
+        Check(interactiveToolbar.Left >= 480 && interactiveToolbar.Right <= 960,
+            "The scrolling picker fits on the display under the pointer");
+        SaveToolbarPreview(interactive, interactiveToolbar, commands, "scrolling-selection-toolbar-preview.png");
+        press(interactive, Mouse(MouseButtons.Left, 700, 90));
+        release(interactive, Mouse(MouseButtons.Left, 780, 189));
+        Check(interactive.DialogResult == DialogResult.None && interactive.AccessibleName!.Contains("80 × 100"),
+            "A short drag after changing modes keeps the picker open with the minimum region size");
+        press(interactive, Mouse(MouseButtons.Left, 180, 190));
+        move(interactive, Mouse(MouseButtons.Left, 100, 90));
+        release(interactive, Mouse(MouseButtons.Left, 100, 90));
+        using (Bitmap? still = interactive.CopySelection())
+            Check(interactive.IsScrolling && interactive.DialogResult == DialogResult.OK && still is null &&
+                  interactive.SelectedScreenBounds == new Rectangle(-380, 50, 80, 100),
+                "A valid scrolling retry returns physical bounds on a negative display instead of a still image");
+
+        using var remembered = ScreenshotPicker(CaptureMode.Scrolling);
+        Button[] rememberedCommands = GetCaptureToolbar(remembered).Controls.OfType<Button>().ToArray();
+        CheckSelected(rememberedCommands, "Scrolling");
+        Check(remembered.IsScrolling && remembered.DialogResult == DialogResult.None,
+            "A saved scrolling choice opens the picker and waits for a drag");
+        Click(rememberedCommands.Single(button => button.Name == "Rectangle"));
+        CheckSelected(rememberedCommands, "Rectangle");
+        Check(remembered.AccessibleDescription?.Contains("scrolls down") != true,
+            "Changing to a still screenshot clears the scrolling instructions");
+        press(remembered, Mouse(MouseButtons.Left, 100, 110));
+        release(remembered, Mouse(MouseButtons.Left, 120, 123));
+        using (Bitmap? still = remembered.CopySelection())
+            Check(!remembered.IsScrolling && remembered.DialogResult == DialogResult.OK &&
+                  still is { Width: 20, Height: 13 } && still.GetPixel(0, 0) == desktop.GetPixel(100, 110),
+                "Switching out of scrolling restores ordinary rectangle sizing and frozen image capture");
+
+        using var canceledScroll = ScreenshotPicker(CaptureMode.Rectangle);
+        Button[] cancelCommands = GetCaptureToolbar(canceledScroll).Controls.OfType<Button>().ToArray();
+        Click(cancelCommands.Single(button => button.Name == "Scrolling"));
+        Click(cancelCommands.Single(button => button.Name == "Cancel"));
+        Check(canceledScroll.DialogResult == DialogResult.Cancel && canceledScroll.SelectedScreenBounds.Size.IsEmpty,
+            "Cancel after choosing scrolling returns no region");
+
         using var recording = RecordingPicker(CaptureMode.Rectangle);
         Panel recordingToolbar = GetCaptureToolbar(recording);
         Button[] recordingButtons = recordingToolbar.Controls.OfType<Button>().ToArray();
@@ -179,7 +235,10 @@ internal static partial class Program
             "A valid retry accepts the minimum scrolling area");
         using var fixedScreenshot = new CaptureOverlay(desktop, desktopBounds, CaptureMode.Rectangle, windows);
         Check(!HasToolbar(scrolling) && !HasToolbar(fixedScreenshot),
-            "Scrolling and legacy fixed-mode screenshot overlays have no capture toolbar");
+            "Legacy fixed-mode scrolling and screenshot overlays have no capture toolbar");
+
+        CaptureOverlay ScreenshotPicker(CaptureMode mode) => new(desktop, desktopBounds, mode, windows,
+            CaptureOverlayPurpose.Screenshot, modeMonitors: monitors, allowScrolling: true);
 
         CaptureOverlay RecordingPicker(CaptureMode mode) => new(desktop, desktopBounds, mode, windows,
             CaptureOverlayPurpose.Recording, modeMonitors: monitors);

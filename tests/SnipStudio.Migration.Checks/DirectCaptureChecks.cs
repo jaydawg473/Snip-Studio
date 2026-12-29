@@ -50,6 +50,39 @@ internal static partial class Program
             AddScreenshotBorder = true, ScreenshotBorderArgb = 0xFF234567, ScreenshotBorderWidth = 5
         };
         var png = new CapturedImage([1, 2, 3], 2, 2);
+        var remembered = new DesktopPreferences { Theme = "Dark", CaptureDelaySeconds = 10 };
+        Check(ScreenshotMode.TrySelect("Scrolling", false, out var chosen) && chosen.Scrolling &&
+            chosen.Kind == CaptureKind.Rectangle && chosen.Tag == "Scrolling", "Scrolling is a distinct selection from rectangle");
+        chosen.ApplyTo(remembered);
+        Check(ScreenshotMode.From(remembered) == chosen && !ScreenshotMode.TrySelect("Scrolling", true, out _) &&
+            !ScreenshotMode.TrySelect("0", false, out _) && !ScreenshotMode.TrySelect("Unknown", false, out _),
+            "Only screenshot mode accepts scrolling and delay tags cannot select a shape");
+        foreach (var kind in Enum.GetValues<CaptureKind>())
+        {
+            Check(ScreenshotMode.TrySelect(kind.ToString(), false, out var shape) && shape.Kind == kind &&
+                !shape.Scrolling && shape.Tag == kind.ToString(), $"Switch from scrolling to {kind}");
+            Check(ScreenshotMode.TrySelect(kind.ToString(), true, out _) == (kind is CaptureKind.Rectangle or CaptureKind.Window),
+                $"Recording picker availability for {kind}");
+        }
+        foreach (int seconds in new[] { 0, 3 })
+        {
+            int starts = 0, results = 0;
+            bool completed = await new DirectCapture(false, seconds).RunAsync(() => remembered,
+                (request, scrolling, theme) =>
+                {
+                    starts++;
+                    Check(scrolling && theme == "Dark" && request.Kind == CaptureKind.Rectangle &&
+                        request.AllowScreenshotModeChange && request.DelaySeconds == seconds, "Quick screenshot uses saved scrolling mode and its requested timer");
+                    return Task.FromResult<CapturedImage?>(seconds == 0 ? png with { IsScrolling = true } : null);
+                }, _ => throw new InvalidOperationException(), image =>
+                {
+                    Check(image.IsScrolling, "Scrolling handoff preserves actual mode even with only one frame");
+                    results++;
+                    return Task.CompletedTask;
+                }, (_, _, _) => throw new InvalidOperationException(), failure => throw failure);
+            Check(starts == 1 && results == (seconds == 0 ? 1 : 0) && completed == (seconds == 0) &&
+                remembered.LastScreenshotScrolling && remembered.CaptureDelaySeconds == 10, "Finish or cancel a scrolling task without changing preferences");
+        }
         var region = new CaptureRectangle(-500, 200, 300, 140);
         foreach (var (video, delay, args) in new (bool, int, string[])[]
         {
@@ -69,9 +102,9 @@ internal static partial class Program
                 var area = new TaskCompletionSource<CaptureRectangle?>(TaskCreationOptions.RunContinuationsAsynchronously);
                 CaptureRequest? request = null;
                 int selections = 0, opened = 0;
-                var launch = action.RunAsync(() => settings, input =>
+                var launch = action.RunAsync(() => settings, (input, scrolling, theme) =>
                 {
-                    Check(!video, "Screenshot overlay only for screenshot tasks");
+                    Check(!video && !scrolling && theme == settings.Theme, "Screenshot overlay only for screenshot tasks");
                     request = input;
                     selections++;
                     return selection.Task;
@@ -128,7 +161,7 @@ internal static partial class Program
         var error = new IOException("Simulated capture failure");
         Exception? reported = null;
         bool shown = await new DirectCapture(false, 0).RunAsync(() => settings,
-            _ => Task.FromException<CapturedImage?>(error), _ => throw new InvalidOperationException(),
+            (_, _, _) => Task.FromException<CapturedImage?>(error), _ => throw new InvalidOperationException(),
             _ => throw new InvalidOperationException(), (_, _, _) => throw new InvalidOperationException(),
             failure => reported = failure);
         Check(shown && ReferenceEquals(reported, error), "Show the actual failure without opening a fake capture");
@@ -144,7 +177,7 @@ internal static partial class Program
 
         reported = null;
         bool handled = await new DirectCapture(true, 0).RunAsync(() => settings,
-            _ => throw new InvalidOperationException(), _ => Task.FromResult<CaptureRectangle?>(region),
+            (_, _, _) => throw new InvalidOperationException(), _ => Task.FromResult<CaptureRectangle?>(region),
             _ => throw new InvalidOperationException(), (_, _, _) => throw error, failure => reported = failure);
         Check(handled && ReferenceEquals(reported, error), "A failed recorder handoff shows a recoverable error");
     }

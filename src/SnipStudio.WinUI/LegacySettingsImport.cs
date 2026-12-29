@@ -48,7 +48,11 @@ internal static class LegacySettingsImport
         draft.TranslationTargetLanguage = ReadLanguage("TranslationTargetLanguage") ?? draft.TranslationTargetLanguage;
 
         draft.CaptureDelaySeconds = ReadInteger("DelaySeconds", 0, 10) ?? draft.CaptureDelaySeconds;
-        if (ReadCaptureKind() is CaptureKind captureKind) draft.LastScreenshotCaptureKind = captureKind;
+        if (ReadCaptureMode() is { } captureMode)
+        {
+            draft.LastScreenshotCaptureKind = captureMode.Kind;
+            draft.LastScreenshotScrolling = captureMode.Scrolling;
+        }
         draft.RememberCaptureDelay = ReadBoolean("RememberCaptureDelay") ?? draft.RememberCaptureDelay;
         draft.CaptureInNewWindow = ReadBoolean("MultipleWindows") ?? draft.CaptureInNewWindow;
         draft.AutoCopyCaptures = ReadBoolean("AutoCopyScreenshotChanges") ?? draft.AutoCopyCaptures;
@@ -92,16 +96,20 @@ internal static class LegacySettingsImport
 
         string? ReadScalar(string name) => ReadElement(name) is { HasElements: false } element ? element.Value : null;
 
-        CaptureKind? ReadCaptureKind()
+        (CaptureKind Kind, bool Scrolling)? ReadCaptureMode()
         {
-            // Legacy index 4 invokes scrolling capture and is not a screenshot shape.
-            CaptureKind? kind = ReadScalar("CaptureModeIndex")?.Trim() switch
+            (CaptureKind, bool)? mode = ReadScalar("CaptureModeIndex")?.Trim() switch
             {
-                "0" => CaptureKind.Rectangle, "1" => CaptureKind.Freeform, "2" => CaptureKind.Window,
-                "3" => CaptureKind.Monitor, "5" => CaptureKind.AllMonitors, _ => null
+                "0" => (CaptureKind.Rectangle, false),
+                "1" => (CaptureKind.Freeform, false),
+                "2" => (CaptureKind.Window, false),
+                "3" => (CaptureKind.Monitor, false),
+                "4" => (CaptureKind.Rectangle, true),
+                "5" => (CaptureKind.AllMonitors, false),
+                _ => null
             };
-            if (kind.HasValue) imported++;
-            return kind;
+            if (mode.HasValue) imported++;
+            return mode;
         }
 
         uint[]? ReadRecentInkColors()

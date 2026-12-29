@@ -53,6 +53,7 @@ internal static partial class Program
         DesktopPreferences firstEdit = first.Load(), secondEdit = second.Load();
         Check(!File.Exists(path) && first.LoadWarning is null && firstEdit.Theme == "System" && firstEdit.StrokeWidth == 3, "Reading fresh settings uses defaults without writing a file");
         Check(firstEdit.AutoCopyCaptures, "New profiles automatically copy captures and committed edits");
+        CheckScreenshotModePreferences(folder, firstEdit);
         CheckDrawingChoices(folder, firstEdit);
         string clipboardPath = Path.Combine(folder, "clipboard-choice.json");
         File.WriteAllText(clipboardPath, "{\"Preferences\":{\"AutoCopyCaptures\":false},\"RecentPaths\":[]}");
@@ -148,6 +149,58 @@ internal static partial class Program
         CheckSettingsBackupRefresh(folder);
         await CheckSettingsAtomicSharingAsync(folder);
         await CheckSettingsConcurrentRepetitionAsync(folder);
+    }
+
+    private static void CheckScreenshotModePreferences(string folder, DesktopPreferences fresh)
+    {
+        Check(fresh.LastScreenshotCaptureKind == CaptureKind.Rectangle && !fresh.LastScreenshotScrolling,
+            "New profiles start with a plain rectangle");
+        string path = Path.Combine(folder, "screenshot-mode.json");
+        File.WriteAllText(path, """{"Preferences":{"LastScreenshotCaptureKind":2}}""");
+        var shape = new DesktopPreferencesStore(path);
+        var settings = new DesktopPreferencesStore(path);
+        var editor = new DesktopPreferencesStore(path);
+        var plain = shape.Load();
+        var olderSettings = settings.Load();
+        var scroll = editor.Load();
+        Check(plain.LastScreenshotCaptureKind == CaptureKind.Window && !plain.LastScreenshotScrolling && shape.LoadWarning is null,
+            "A profile predating scrolling mode keeps its saved Window choice");
+
+        scroll.LastScreenshotCaptureKind = CaptureKind.Rectangle;
+        scroll.LastScreenshotScrolling = true;
+        editor.Save(scroll);
+        olderSettings.CaptureDelaySeconds = 3;
+        settings.Save(olderSettings);
+        Check(new DesktopPreferencesStore(path).Load() is
+            { LastScreenshotCaptureKind: CaptureKind.Rectangle, LastScreenshotScrolling: true, CaptureDelaySeconds: 3 },
+            "Reopening after a stale delay change retains the selected scrolling mode");
+
+        plain.LastScreenshotCaptureKind = CaptureKind.Rectangle;
+        shape.Save(plain);
+        Check(new DesktopPreferencesStore(path).Load() is
+            { LastScreenshotCaptureKind: CaptureKind.Rectangle, LastScreenshotScrolling: false, CaptureDelaySeconds: 3 },
+            "An explicit Window to Rectangle change also clears a newer scrolling flag");
+
+        var toggle = new DesktopPreferencesStore(path);
+        var toggleDraft = toggle.Load();
+        var other = new DesktopPreferencesStore(path);
+        var freeform = other.Load();
+        freeform.LastScreenshotCaptureKind = CaptureKind.Freeform;
+        other.Save(freeform);
+        toggleDraft.LastScreenshotScrolling = true;
+        toggle.Save(toggleDraft);
+        Check(new DesktopPreferencesStore(path).Load() is
+            { LastScreenshotCaptureKind: CaptureKind.Rectangle, LastScreenshotScrolling: true },
+            "Changing only the scrolling flag restores its paired rectangle after a competing shape change");
+
+        foreach (var kind in new[] { CaptureKind.Window, CaptureKind.Freeform, CaptureKind.Monitor, CaptureKind.AllMonitors, (CaptureKind)99 })
+        {
+            File.WriteAllText(path, JsonSerializer.Serialize(new { Preferences = new { LastScreenshotCaptureKind = kind, LastScreenshotScrolling = true } }));
+            var normalized = new DesktopPreferencesStore(path).Load();
+            Check(!normalized.LastScreenshotScrolling && normalized.LastScreenshotCaptureKind ==
+                (kind == (CaptureKind)99 ? CaptureKind.Rectangle : kind),
+                $"A mismatched scrolling flag cannot turn {kind} into a scrolling selection");
+        }
     }
 
     private static void CheckMainToolbarPreferences(string folder)

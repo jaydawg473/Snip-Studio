@@ -72,6 +72,7 @@ public sealed class DesktopPreferences
     public string LastUpdateCheckUtc { get; set; } = "";
     public string EditorApplicationPath { get; set; } = "";
     public CaptureKind LastScreenshotCaptureKind { get; set; } = CaptureKind.Rectangle;
+    public bool LastScreenshotScrolling { get; set; }
     public uint[] RecentInkColors { get; set; } = [];
     public string LastSaveFolder { get; set; } = "";
     public bool UseConfiguredTranslationServer { get; set; }
@@ -121,6 +122,7 @@ public sealed class DesktopPreferences
         DefaultSystemAudioDeviceId ??= "";
         LastUpdateCheckUtc ??= "";
         EditorApplicationPath ??= "";
+        if (LastScreenshotCaptureKind != CaptureKind.Rectangle) LastScreenshotScrolling = false;
         if (!Enum.IsDefined(LastScreenshotCaptureKind)) LastScreenshotCaptureKind = CaptureKind.Rectangle;
         RecentInkColors = (RecentInkColors ?? []).Distinct().Take(8).ToArray();
         LastSaveFolder ??= "";
@@ -302,9 +304,16 @@ public sealed class DesktopPreferencesStore
             JsonObject baseline = JsonSerializer.SerializeToNode(baselinePreferences)!.AsObject();
             JsonObject incoming = JsonSerializer.SerializeToNode(copy)!.AsObject();
             JsonObject merged = JsonSerializer.SerializeToNode(latest.Preferences)!.AsObject();
+            // Scrolling and plain rectangles share a shape. Merge the pair as
+            // one choice so a concurrent shape change cannot split the mode.
+            bool modeChanged = copy.LastScreenshotCaptureKind != baselinePreferences.LastScreenshotCaptureKind ||
+                copy.LastScreenshotScrolling != baselinePreferences.LastScreenshotScrolling;
             foreach (var property in incoming)
             {
-                if (!baseline.TryGetPropertyValue(property.Key, out JsonNode? old) || !JsonNode.DeepEquals(old, property.Value))
+                bool modeField = property.Key is nameof(DesktopPreferences.LastScreenshotCaptureKind)
+                    or nameof(DesktopPreferences.LastScreenshotScrolling);
+                if ((modeChanged && modeField) || !baseline.TryGetPropertyValue(property.Key, out JsonNode? old) ||
+                    !JsonNode.DeepEquals(old, property.Value))
                     merged[property.Key] = property.Value?.DeepClone();
             }
             copy = merged.Deserialize<DesktopPreferences>()!;

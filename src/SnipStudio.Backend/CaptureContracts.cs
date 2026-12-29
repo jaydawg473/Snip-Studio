@@ -26,7 +26,11 @@ public sealed class CaptureRequest
 }
 
 public sealed record CapturedImage(byte[] PngBytes, int Width, int Height,
-    int FrameCount = 1, string? Warning = null, bool StoppedEarly = false);
+    int FrameCount = 1, string? Warning = null, bool StoppedEarly = false)
+{
+    // The floating picker can change the workflow after New was pressed.
+    public bool IsScrolling { get; init; }
+}
 
 public sealed record CaptureProgress(int FrameCount, int Height, string Status);
 

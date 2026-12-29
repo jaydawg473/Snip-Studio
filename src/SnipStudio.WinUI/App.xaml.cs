@@ -56,7 +56,9 @@ public partial class App : Application
                     return;
                 }
                 bool opened = await action.RunAsync(store.Load,
-                    request => CaptureCoordinator.CaptureAsync(request),
+                    (request, scrolling, theme) => CaptureCoordinator.CaptureInteractiveAsync(request, scrolling,
+                        theme == "Dark" || (theme == "System" && RequestedTheme == ApplicationTheme.Dark)
+                            ? ScrollingReviewAppearance.Dark : ScrollingReviewAppearance.Light),
                     request => CaptureCoordinator.SelectRecordingRegionAsync(request),
                     capture => OpenEditor().OpenTaskbarCaptureAsync(capture),
                     (settings, area, delay) => MainWindow.OpenTaskbarRecording(store, settings, area, delay),

@@ -16,7 +16,7 @@ namespace SnipStudio
         Freeform,
         Window,
         FullScreen,
-        // UI index 4 is reserved for the scrolling-capture workflow.
+        Scrolling = 4,
         AllMonitors = 5
     }
 
@@ -48,8 +48,24 @@ namespace SnipStudio
 
         internal static Bitmap CaptureWithWarnings(CaptureMode mode, out string warning, bool allowModeChange = false)
         {
+            Rectangle? unused;
+            return SelectScreenshot(mode, out warning, allowModeChange, false, out unused);
+        }
+
+        // Only callers that can continue a live capture may offer scrolling.
+        // A successful selection returns either frozen pixels or a screen region.
+        internal static Bitmap CaptureWithWarnings(CaptureMode mode, out string warning, bool allowModeChange,
+            out Rectangle? scrollingRegion)
+        {
+            return SelectScreenshot(mode, out warning, allowModeChange, true, out scrollingRegion);
+        }
+
+        private static Bitmap SelectScreenshot(CaptureMode mode, out string warning, bool allowModeChange,
+            bool allowScrolling, out Rectangle? scrollingRegion)
+        {
             warning = null;
-            if (!Enum.IsDefined(typeof(CaptureMode), mode))
+            scrollingRegion = null;
+            if (!Enum.IsDefined(typeof(CaptureMode), mode) || (!allowScrolling && mode == CaptureMode.Scrolling))
                 throw new ArgumentOutOfRangeException("mode");
 
             Rectangle desktopBounds = SystemInformation.VirtualScreen;
@@ -91,10 +107,16 @@ namespace SnipStudio
             {
                 using (CaptureOverlay overlay = new CaptureOverlay(desktop, desktopBounds, mode,
                     mode == CaptureMode.FullScreen && !allowModeChange ? monitors : windows,
-                    CaptureOverlayPurpose.Screenshot, modeMonitors: allowModeChange ? monitors : null))
+                    CaptureOverlayPurpose.Screenshot, modeMonitors: allowModeChange ? monitors : null,
+                    allowScrolling: allowScrolling))
                 {
                     if (overlay.ShowDialog() != DialogResult.OK)
                         return null;
+                    if (overlay.IsScrolling)
+                    {
+                        scrollingRegion = overlay.SelectedScreenBounds;
+                        return null;
+                    }
                     return overlay.CopySelection();
                 }
             }
@@ -344,7 +366,7 @@ namespace SnipStudio
         private readonly Font instructionFont = new Font("Segoe UI", 11f, FontStyle.Regular);
         private readonly Font detailFont = new Font("Segoe UI", 9f, FontStyle.Regular);
         private readonly Color accent = Color.FromArgb(89, 184, 255);
-        private readonly bool scrollingSelection;
+        internal bool IsScrolling { get { return mode == CaptureMode.Scrolling; } }
         private string instructionTitle;
         private string instructionDetail;
         private Size instructionTitleSize, instructionDetailSize;
@@ -384,11 +406,15 @@ namespace SnipStudio
         }
 
         internal CaptureOverlay(Bitmap desktop, Rectangle desktopBounds, CaptureMode mode, List<CaptureWindow> windows,
-            CaptureOverlayPurpose purpose, Rectangle? existingRecordingRegion = null, List<CaptureWindow> modeMonitors = null)
+            CaptureOverlayPurpose purpose, Rectangle? existingRecordingRegion = null, List<CaptureWindow> modeMonitors = null,
+            bool allowScrolling = false)
         {
+            if (mode == CaptureMode.Scrolling && purpose != CaptureOverlayPurpose.Scrolling &&
+                (!allowScrolling || purpose != CaptureOverlayPurpose.Screenshot))
+                throw new ArgumentOutOfRangeException("mode");
             this.desktop = desktop;
             this.desktopBounds = desktopBounds;
-            this.mode = mode;
+            this.mode = purpose == CaptureOverlayPurpose.Scrolling ? CaptureMode.Scrolling : mode;
             this.windows = windows;
             this.modeMonitors = modeMonitors;
             SetScreenshotInstructions();
@@ -397,16 +423,6 @@ namespace SnipStudio
                 instructionTitle = mode == CaptureMode.Window ? "Click a window to record" : "Drag to select a recording area";
                 instructionDetail = mode == CaptureMode.Window ? "Visible window area    |    Esc or right-click to cancel" :
                     "Release to choose the recording area    |    Esc or right-click to cancel";
-            }
-            else if (purpose == CaptureOverlayPurpose.Scrolling)
-            {
-                scrollingSelection = true;
-                instructionTitle = "Drag around the part that scrolls";
-                instructionDetail = "Leave out fixed headers, sidebars and scrollbars.\n" +
-                    "Release to start. Snip Studio scrolls down for you.\n" +
-                    "Choose Finish to review the result. Press Esc to cancel.";
-                AccessibleName = instructionTitle;
-                AccessibleDescription = instructionDetail;
             }
             if (existingRecordingRegion.HasValue)
             {
@@ -427,7 +443,7 @@ namespace SnipStudio
                 Controls.Add(useRecordingArea);
             }
             Text = purpose == CaptureOverlayPurpose.Recording ? "Choose a recording area - Snip Studio" :
-                purpose == CaptureOverlayPurpose.Scrolling ? "Choose scrolling content - Snip Studio" : "Choose a snip - Snip Studio";
+                IsScrolling ? "Choose scrolling content - Snip Studio" : "Choose a snip - Snip Studio";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
@@ -453,6 +469,8 @@ namespace SnipStudio
                 selectionToolbar = new SelectionToolbar(recordingPicker);
                 foreach (CaptureMode choice in recordingPicker ? recordingModes : screenshotModes)
                     selectionToolbar.AddCommand(choice, () => ChangeSelectionMode(choice));
+                if (allowScrolling && !recordingPicker)
+                    selectionToolbar.AddCommand(CaptureMode.Scrolling, () => ChangeSelectionMode(CaptureMode.Scrolling));
                 selectionToolbar.AddCommand(null, CancelSelection);
                 selectionToolbar.SelectMode(mode);
                 Controls.Add(selectionToolbar);
@@ -467,6 +485,14 @@ namespace SnipStudio
         {
             switch (mode)
             {
+                case CaptureMode.Scrolling:
+                    instructionTitle = "Drag around the part that scrolls";
+                    instructionDetail = "Leave out fixed headers, sidebars and scrollbars.\n" +
+                        "Release to start. Snip Studio scrolls down for you.\n" +
+                        "Choose Finish to review the result. Press Esc to cancel.";
+                    AccessibleName = instructionTitle;
+                    AccessibleDescription = instructionDetail;
+                    return;
                 case CaptureMode.Window: instructionTitle = "Click a window to capture"; break;
                 case CaptureMode.FullScreen: instructionTitle = "Click a monitor to capture"; break;
                 case CaptureMode.Freeform: instructionTitle = "Draw around the area to capture"; break;
@@ -486,8 +512,21 @@ namespace SnipStudio
             dragging = false;
             Capture = false;
             ResetSelection();
+            bool wasScrolling = IsScrolling;
             mode = next;
             selectionToolbar.SelectMode(mode);
+            if (IsScrolling || wasScrolling)
+            {
+                SetScreenshotInstructions();
+                Text = IsScrolling ? "Choose scrolling content - Snip Studio" : "Choose a snip - Snip Studio";
+                if (IsScrolling) LayoutSelectionToolbar();
+                else
+                {
+                    AccessibleName = null;
+                    AccessibleDescription = null;
+                    instructionBox = Rectangle.Empty;
+                }
+            }
             hoveredWindow = null;
             Cursor = SelectsWholeTarget ? Cursors.Hand : Cursors.Cross;
             Point pointer = PointToClient(Cursor.Position);
@@ -515,6 +554,12 @@ namespace SnipStudio
         {
             if (selectionToolbar == null) return;
             selectionToolbar.Place(toolbarMonitor, DeviceDpi);
+            if (IsScrolling)
+            {
+                instructionMonitor = toolbarMonitor;
+                instructionDpiX = 0;
+                SetInstructionBox();
+            }
         }
 
         protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -589,6 +634,7 @@ namespace SnipStudio
 
         internal Bitmap CopySelection()
         {
+            if (IsScrolling) return null;
             Rectangle crop = Rectangle.Intersect(selection, new Rectangle(Point.Empty, desktop.Size));
             if (crop.Width < 1 || crop.Height < 1)
                 return null;
@@ -656,7 +702,7 @@ namespace SnipStudio
             }
             if (useRecordingArea != null) DrawAdjustmentHandles(graphics);
 
-            if (selectionToolbar == null) DrawInstructions(graphics);
+            if (selectionToolbar == null || IsScrolling) DrawInstructions(graphics);
             if (!selection.IsEmpty)
                 DrawDimensions(graphics);
             if (adjustmentState != null) graphics.Restore(adjustmentState);
@@ -690,12 +736,12 @@ namespace SnipStudio
 
         private void DrawInstructions(Graphics graphics)
         {
-            if (scrollingSelection && dragging) return;
+            if (IsScrolling && dragging) return;
             if (instructionDpiX != graphics.DpiX || instructionDpiY != graphics.DpiY)
             {
                 Rectangle previous = instructionBox;
                 instructionTitleSize = TextRenderer.MeasureText(graphics, instructionTitle, instructionFont);
-                instructionDetailSize = scrollingSelection
+                instructionDetailSize = IsScrolling
                     ? TextRenderer.MeasureText(graphics, instructionDetail, detailFont,
                         new Size(Math.Max(1, instructionMonitor.Width - 72), int.MaxValue),
                         TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix)
@@ -714,7 +760,7 @@ namespace SnipStudio
                 flags | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(graphics, instructionDetail, detailFont,
                 new Rectangle(box.X + 12, box.Y + instructionTitleSize.Height + 13, box.Width - 24, instructionDetailSize.Height),
-                Color.FromArgb(198, 209, 224), scrollingSelection
+                Color.FromArgb(198, 209, 224), IsScrolling
                     ? TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix
                     : flags);
         }
@@ -726,7 +772,7 @@ namespace SnipStudio
             if (selectionToolbar != null) return;
             if (instructionMonitor.Width > 0 && instructionMonitor.Contains(current)) return;
             Point screenPoint = new Point(current.X + desktopBounds.Left, current.Y + desktopBounds.Top);
-            if (scrollingSelection) instructionDpiX = 0;
+            if (IsScrolling) instructionDpiX = 0;
             instructionMonitor = Screen.FromPoint(screenPoint).Bounds;
             instructionMonitor.Offset(-desktopBounds.Left, -desktopBounds.Top);
             SetInstructionBox();
@@ -736,7 +782,8 @@ namespace SnipStudio
         {
             int width = Math.Min(Math.Max(instructionTitleSize.Width, instructionDetailSize.Width) + 40, Math.Max(180, instructionMonitor.Width - 32));
             int height = instructionTitleSize.Height + instructionDetailSize.Height + 28;
-            instructionBox = new Rectangle(instructionMonitor.Left + (instructionMonitor.Width - width) / 2, instructionMonitor.Top + 22, width, height);
+            int top = selectionToolbar == null ? instructionMonitor.Top + 22 : selectionToolbar.Bottom + 8 * DeviceDpi / 96;
+            instructionBox = new Rectangle(instructionMonitor.Left + (instructionMonitor.Width - width) / 2, top, width, height);
             if (useRecordingArea == null) return;
             double scale = Math.Max(96, DeviceDpi) / 96d;
             Size preferred = useRecordingArea.GetPreferredSize(Size.Empty);
@@ -914,7 +961,7 @@ namespace SnipStudio
             }
 
             start = current;
-            if (scrollingSelection) InvalidateHud(instructionBox);
+            if (IsScrolling) InvalidateHud(instructionBox);
             dragging = true;
             Capture = true;
             selection = Rectangle.Empty;
@@ -1117,7 +1164,7 @@ namespace SnipStudio
             else
                 selection = CaptureService.NormalizeSelection(start, current, ClientRectangle);
 
-            if (scrollingSelection && (selection.Width < ScrollingCaptureService.MinimumWidth ||
+            if (IsScrolling && (selection.Width < ScrollingCaptureService.MinimumWidth ||
                 selection.Height < ScrollingCaptureService.MinimumHeight))
             {
                 instructionTitle = string.Format("Drag a larger area (at least {0} × {1} px)",
@@ -1225,7 +1272,7 @@ namespace SnipStudio
         private void ResetSelection(Rectangle previousSelection, Rectangle previousFreeform,
             Rectangle previousDimensions, Rectangle previousInstructions)
         {
-            if (scrollingSelection) InvalidateHud(instructionBox);
+            if (IsScrolling) InvalidateHud(instructionBox);
             selection = Rectangle.Empty;
             freeformPoints.Clear();
             if (freeformPath != null)
@@ -1367,6 +1414,7 @@ namespace SnipStudio
                     ? mode == CaptureMode.Rectangle ? "Draw recording area" :
                         mode == CaptureMode.Window ? "Select window to record" : "Cancel recording selection"
                     : mode == CaptureMode.FullScreen ? "Full screen" :
+                        mode == CaptureMode.Scrolling ? "Scrolling capture" :
                         mode == CaptureMode.AllMonitors ? "All monitors" : mode.HasValue ? Name : "Cancel snip";
                 FlatStyle = FlatStyle.Flat;
                 Cursor = Cursors.Default;
@@ -1463,6 +1511,16 @@ namespace SnipStudio
                         g.DrawLine(pen, 1, 13, 6, 13);
                         g.DrawRectangle(pen, 6, 7, 13, 9);
                         g.DrawLine(pen, 10, 18, 15, 18);
+                        break;
+                    case CaptureMode.Scrolling:
+                        g.DrawLines(pen, new[] { new Point(12, 4), new Point(12, 2), new Point(2, 2),
+                            new Point(2, 18), new Point(12, 18), new Point(12, 16) });
+                        g.DrawLine(pen, 5, 7, 9, 7);
+                        g.DrawLine(pen, 5, 10, 9, 10);
+                        g.DrawLine(pen, 5, 13, 8, 13);
+                        g.DrawLine(pen, 16, 4, 16, 16);
+                        g.DrawLines(pen, new[] { new Point(13, 7), new Point(16, 4), new Point(19, 7) });
+                        g.DrawLines(pen, new[] { new Point(13, 13), new Point(16, 16), new Point(19, 13) });
                         break;
                     default:
                         g.DrawLine(pen, 5, 5, 15, 15);

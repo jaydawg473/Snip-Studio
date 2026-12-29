@@ -25,23 +25,13 @@ public static partial class CaptureCoordinator
     private static readonly object flushGate = new();
     private static Task<int>? compositorFlush;
 
-    public static Task<CapturedImage?> CaptureAsync(CaptureRequest request, CancellationToken cancellationToken = default)
-    {
-        Validate(request, recording: false);
-        return RunOnCaptureThreadAsync(async token =>
-        {
-            using var windows = await HiddenCaptureWindows.HideAsync(request, token);
-            if (!await WaitForDelayAsync(request.DelaySeconds, token)) return null;
-            await SettleCompositorAsync(token);
-            using var options = new CaptureOptionScope(request, token);
-            ValidateDesktopSize();
-            token.ThrowIfCancellationRequested();
-            using Bitmap? image = global::SnipStudio.CaptureService.CaptureWithWarnings(
-                ToLegacyMode(request.Kind), out string warning, request.AllowScreenshotModeChange);
-            token.ThrowIfCancellationRequested();
-            return image is null ? null : await EncodeAsync(image, request, 1, warning, false, token);
-        }, cancellationToken);
-    }
+    public static Task<CapturedImage?> CaptureAsync(CaptureRequest request, CancellationToken cancellationToken = default) =>
+        CaptureCoreAsync(request, false, null, null, cancellationToken, null);
+
+    public static Task<CapturedImage?> CaptureInteractiveAsync(CaptureRequest request, bool startScrolling,
+        ScrollingReviewAppearance appearance, IProgress<CaptureProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        CaptureCoreAsync(request, startScrolling, progress, null, cancellationToken, appearance);
 
     public static Task<CaptureRectangle?> SelectRecordingRegionAsync(CaptureRequest request, CancellationToken cancellationToken = default) =>
         SelectRecordingRegionAsync(request, null, cancellationToken);
@@ -76,7 +66,12 @@ public static partial class CaptureCoordinator
 
     public static Task<CapturedImage?> CaptureScrollingAsync(CaptureRequest request,
         IProgress<CaptureProgress>? progress = null, Func<bool>? finishRequested = null,
-        CancellationToken cancellationToken = default, ScrollingReviewAppearance? previewAppearance = null)
+        CancellationToken cancellationToken = default, ScrollingReviewAppearance? previewAppearance = null) =>
+        CaptureCoreAsync(request, true, progress, finishRequested, cancellationToken, previewAppearance);
+
+    private static Task<CapturedImage?> CaptureCoreAsync(CaptureRequest request, bool startScrolling,
+        IProgress<CaptureProgress>? progress, Func<bool>? finishRequested,
+        CancellationToken cancellationToken, ScrollingReviewAppearance? previewAppearance)
     {
         Validate(request, recording: false);
         return RunOnCaptureThreadAsync(async token =>
@@ -86,7 +81,29 @@ public static partial class CaptureCoordinator
             await SettleCompositorAsync(token);
             using var options = new CaptureOptionScope(request, token);
             ValidateDesktopSize();
-            Rectangle? chosen = global::SnipStudio.CaptureService.SelectScrollingRegion(request.HideTaskbars, request.KeepPrimaryTaskbarVisible);
+            token.ThrowIfCancellationRequested();
+            Rectangle? chosen = null;
+            string? pickerWarning = null;
+            // The picker returns either frozen screenshot pixels or a live region.
+            // Keep the same capture lease, hidden windows and countdown for both.
+            if (request.AllowScreenshotModeChange && previewAppearance.HasValue)
+            {
+                var mode = startScrolling ? global::SnipStudio.CaptureMode.Scrolling : ToLegacyMode(request.Kind);
+                using Bitmap? image = global::SnipStudio.CaptureService.CaptureWithWarnings(
+                    mode, out pickerWarning, true, out chosen);
+                token.ThrowIfCancellationRequested();
+                if (image != null)
+                    return await EncodeAsync(image, request, 1, pickerWarning, false, token);
+            }
+            else if (startScrolling)
+                chosen = global::SnipStudio.CaptureService.SelectScrollingRegion(request.HideTaskbars, request.KeepPrimaryTaskbarVisible);
+            else
+            {
+                using Bitmap? image = global::SnipStudio.CaptureService.CaptureWithWarnings(
+                    ToLegacyMode(request.Kind), out string selectionWarning, request.AllowScreenshotModeChange);
+                token.ThrowIfCancellationRequested();
+                return image is null ? null : await EncodeAsync(image, request, 1, selectionWarning, false, token);
+            }
             token.ThrowIfCancellationRequested();
             if (chosen is not { } region) return null;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -107,6 +124,7 @@ public static partial class CaptureCoordinator
             linked.Token.ThrowIfCancellationRequested();
             string? restoreWarning = taskbars?.RestoreAfterCapture();
             string warning = string.IsNullOrEmpty(restoreWarning) ? result.Detail : result.Detail + " " + restoreWarning;
+            if (!string.IsNullOrEmpty(pickerWarning)) warning = pickerWarning + " " + warning;
             if (previewAppearance is { } appearance)
             {
                 windows.Dispose();
@@ -119,7 +137,8 @@ public static partial class CaptureCoordinator
                 linked.Token.ThrowIfCancellationRequested();
                 if (answer != DialogResult.OK) return null;
             }
-            return await EncodeAsync(result.Image, request, result.FrameCount, warning, result.StoppedEarly, linked.Token);
+            var encoded = await EncodeAsync(result.Image, request, result.FrameCount, warning, result.StoppedEarly, linked.Token);
+            return encoded with { IsScrolling = true };
         }, cancellationToken);
     }
 
