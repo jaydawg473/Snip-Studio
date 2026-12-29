@@ -768,8 +768,8 @@ public sealed partial class MainWindow : Window
         CaptureOptionsButton.Visibility = args.NewSize.Width < 380 ? Visibility.Collapsed : Visibility.Visible;
         CaptureMoreButton.Visibility = args.NewSize.Width < 440 ? Visibility.Visible : Visibility.Collapsed;
         CaptureModeGroup.Visibility = args.NewSize.Width < 300 ? Visibility.Collapsed : Visibility.Visible;
-        RotateLeftButton.LabelPosition = RotateRightButton.LabelPosition = args.NewSize.Width < 660
-            ? CommandBarLabelPosition.Collapsed : CommandBarLabelPosition.Default;
+        RotateLeftLabel.Visibility = RotateRightLabel.Visibility = args.NewSize.Width < 800
+            ? Visibility.Collapsed : Visibility.Visible;
         bool narrow = args.NewSize.Width < 560;
         Grid.SetRow(ZoomPanel, narrow ? 1 : 0);
         Grid.SetColumn(ZoomPanel, narrow ? 0 : 1);

@@ -125,8 +125,8 @@ public sealed partial class MainWindow
             ShowSelectionColor(selectedShape.OutlineArgb);
         SelectionWidthButton.IsEnabled = enabled && hasShape;
         SelectionWidthButton.Visibility = hasShape ? Visibility.Visible : Visibility.Collapsed;
-        if (selection?.Shape is { } shape) SelectionWidthButton.Label = $"Width {shape.OutlineWidth:0.##} px";
-        SelectionLinePatternContainer.Visibility = move ? Visibility.Visible : Visibility.Collapsed;
+        if (selection?.Shape is { } shape) SelectionWidthLabel.Text = $"Width {shape.OutlineWidth:0.##} px";
+        SelectionLinePatternButton.Visibility = move ? Visibility.Visible : Visibility.Collapsed;
         SelectionLinePatternButton.IsEnabled = enabled && hasShape;
         ShowLinePattern(SelectionLinePatternButton, selection?.Shape?.OutlinePattern);
     }
