@@ -186,7 +186,8 @@ public sealed partial class MainWindow
             if (ContextRow.Visibility == Visibility.Collapsed)
             {
                 double optionsHeight = (double)InkContextBar.Resources["AppBarThemeCompactHeight"];
-                chromeHeight += (int)Math.Ceiling((optionsHeight + ContextRow.Padding.Top + ContextRow.Padding.Bottom) * raster);
+                chromeHeight += (int)Math.Ceiling((optionsHeight + ContextRow.Padding.Top + ContextRow.Padding.Bottom +
+                    ContextRow.BorderThickness.Top + ContextRow.BorderThickness.Bottom) * raster);
             }
             // Prefer native image pixels with the current viewport's DPI-scaled
             // fit padding and the same minimum used for manual resizing.

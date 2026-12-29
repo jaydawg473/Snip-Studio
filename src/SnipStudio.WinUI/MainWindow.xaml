@@ -6,7 +6,6 @@
                 <ResourceDictionary.ThemeDictionaries>
                     <ResourceDictionary x:Key="Light">
                         <SolidColorBrush x:Key="StudioToolbarBrush" Color="#FFFFFF" />
-                        <SolidColorBrush x:Key="StudioOptionsBrush" Color="#EEF5FE" />
                         <SolidColorBrush x:Key="StudioPrimaryBrush" Color="#0067C0" />
                         <SolidColorBrush x:Key="StudioPrimaryForegroundBrush" Color="#FFFFFF" />
                         <SolidColorBrush x:Key="StudioSelectedBrush" Color="#DDEDFD" />
@@ -18,7 +17,6 @@
                     <x:Double x:Key="AppBarThemeCompactHeight">34</x:Double><x:Double x:Key="AppBarThemeMinHeight">34</x:Double><x:Double x:Key="AppBarButtonContentHeight">20</x:Double><Thickness x:Key="AppBarButtonInnerBorderMargin">2,1,2,1</Thickness><Thickness x:Key="AppBarButtonInnerBorderCompactMargin">2,1,2,1</Thickness><Thickness x:Key="AppBarButtonContentViewboxMargin">12,7,0,7</Thickness><Thickness x:Key="AppBarButtonContentViewboxCollapsedMargin">0,7,0,7</Thickness><Thickness x:Key="AppBarButtonTextLabelOnRightMargin">8,9,12,3</Thickness><Thickness x:Key="AppBarToggleButtonTextLabelOnRightMargin">8,9,12,3</Thickness><Thickness x:Key="AppBarButtonSubItemChevronMargin">-23,13,12,0</Thickness><Thickness x:Key="AppBarButtonSubItemChevronLabelOnRightMargin">-7,13,12,0</Thickness></ResourceDictionary>
                     <ResourceDictionary x:Key="Dark">
                         <SolidColorBrush x:Key="StudioToolbarBrush" Color="#202020" />
-                        <SolidColorBrush x:Key="StudioOptionsBrush" Color="#263444" />
                         <SolidColorBrush x:Key="StudioPrimaryBrush" Color="#0067C0" />
                         <SolidColorBrush x:Key="StudioPrimaryForegroundBrush" Color="#FFFFFF" />
                         <SolidColorBrush x:Key="StudioSelectedBrush" Color="#244A70" />
@@ -30,7 +28,6 @@
                     <x:Double x:Key="AppBarThemeCompactHeight">34</x:Double><x:Double x:Key="AppBarThemeMinHeight">34</x:Double><x:Double x:Key="AppBarButtonContentHeight">20</x:Double><Thickness x:Key="AppBarButtonInnerBorderMargin">2,1,2,1</Thickness><Thickness x:Key="AppBarButtonInnerBorderCompactMargin">2,1,2,1</Thickness><Thickness x:Key="AppBarButtonContentViewboxMargin">12,7,0,7</Thickness><Thickness x:Key="AppBarButtonContentViewboxCollapsedMargin">0,7,0,7</Thickness><Thickness x:Key="AppBarButtonTextLabelOnRightMargin">8,9,12,3</Thickness><Thickness x:Key="AppBarToggleButtonTextLabelOnRightMargin">8,9,12,3</Thickness><Thickness x:Key="AppBarButtonSubItemChevronMargin">-23,13,12,0</Thickness><Thickness x:Key="AppBarButtonSubItemChevronLabelOnRightMargin">-7,13,12,0</Thickness></ResourceDictionary>
                     <ResourceDictionary x:Key="HighContrast">
                         <SolidColorBrush x:Key="StudioToolbarBrush" Color="{ThemeResource SystemColorWindowColor}" />
-                        <SolidColorBrush x:Key="StudioOptionsBrush" Color="{ThemeResource SystemColorWindowColor}" />
                         <SolidColorBrush x:Key="StudioPrimaryBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                         <SolidColorBrush x:Key="StudioPrimaryForegroundBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
                         <SolidColorBrush x:Key="StudioSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -227,7 +224,7 @@
                 </CommandBar.SecondaryCommands>
             </CommandBar>
         </Border>
-        <Grid x:Name="ContextRow" Grid.Row="2" Grid.ColumnSpan="3" Visibility="Collapsed" Background="{ThemeResource StudioOptionsBrush}" Padding="8,0,6,0" ColumnSpacing="6">
+        <Grid x:Name="ContextRow" Grid.Row="2" Grid.ColumnSpan="3" Visibility="Collapsed" Background="{ThemeResource StudioToolbarBrush}" BorderBrush="{ThemeResource StudioFrameBrush}" BorderThickness="0,1,0,1" Padding="8,0,6,0" ColumnSpacing="6">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <CommandBar x:Name="InkContextBar" VerticalAlignment="Center" Height="34" MinHeight="0" Visibility="Collapsed" DefaultLabelPosition="Right" ClosedDisplayMode="Compact" IsOpen="False" IsDynamicOverflowEnabled="True" OverflowButtonVisibility="Auto" HorizontalAlignment="Left" Background="Transparent" Padding="0">
                 <CommandBar.Resources><ResourceDictionary><x:Double x:Key="AppBarThemeCompactHeight">34</x:Double><x:Double x:Key="AppBarThemeMinHeight">34</x:Double></ResourceDictionary></CommandBar.Resources>
