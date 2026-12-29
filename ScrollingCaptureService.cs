@@ -79,6 +79,8 @@ namespace SnipStudio
     {
         internal Func<Rectangle, CancellationToken, Task> ShowStripAsync;
         internal Func<Bitmap> ReadFrame;
+        internal Func<Bitmap> ReadReferencePane;
+        internal int SelectionTop;
         internal Func<Bitmap> ReadVisiblePane;
         internal Func<int, bool> ScrollWheel;
         internal Func<ScrollingCaptureInterruption> CheckInterruption;
@@ -165,12 +167,24 @@ namespace SnipStudio
             ScrollingCaptureDriver driver = new ScrollingCaptureDriver { ShowStripAsync = ShowStripAsync };
             driver.ReadFrame = delegate { return ReadFrame(target); };
             if (FindVisibleBottom != null)
+            {
+                // Keep a temporary vertical reference in the same validated
+                // scrolling pane. It is never used as the output bitmap.
+                driver.ReadReferencePane = delegate
+                {
+                    TargetWindow pane = target.VisiblePane(true);
+                    if (pane == null || pane.GetProblem() != null) pane = target.VisiblePane();
+                    if (pane == null || pane.GetProblem() != null) return null;
+                    driver.SelectionTop = physicalRegion.Top - pane.Region.Top;
+                    return ReadFrame(pane);
+                };
                 driver.ReadVisiblePane = delegate
                 {
                     TargetWindow pane = target.VisiblePane();
                     if (pane == null || pane.GetProblem() != null) return null;
                     return ReadFrame(pane);
                 };
+            }
             driver.ScrollWheel = delegate(int delta) { return target.ScrollWheel(delta); };
             driver.CheckInterruption = delegate
             {
@@ -194,6 +208,7 @@ namespace SnipStudio
             {
                 using (ScrollingStitchSession session = new ScrollingStitchSession(acceptedFrame))
                 {
+                    var reference = ReadReference(driver, acceptedFrame, cancellationToken);
                     Report(report, session, "Captured the first view. Scrolling down...");
                     int wheelDelta = -120, scrollActions = 0, unchangedCount = 0, unchangedWheel = 0;
                     int wheelCeiling = MaximumWheelDelta;
@@ -223,7 +238,8 @@ namespace SnipStudio
                             {
                                 if (settled.Image == null) return Complete(session, settled.Reason, settled.Detail, report);
                                 session.PredictedOffset = (int)Math.Round(pixelsPerUnit * Math.Abs(wheelDelta));
-                                ScrollingAppendResult appended = session.Append(settled.Image);
+                                var currentReference = ReadReference(driver, settled.Image, cancellationToken);
+                                ScrollingAppendResult appended = AppendWithReference(session, acceptedFrame, settled.Image, reference, currentReference);
                                 if (appended.Status == ScrollingAppendStatus.NoReliableOverlap)
                                 {
                                     // Some pages temporarily paint a placeholder while loading.
@@ -234,12 +250,13 @@ namespace SnipStudio
                                     using (SettledFrame refreshed = await WaitForSettledFrameAsync(driver, region, acceptedFrame, false, cancellationToken))
                                     {
                                         if (refreshed.Image == null) return Complete(session, refreshed.Reason, refreshed.Detail, report);
-                                        if (!FramesIdentical(settled.Image, refreshed.Image))
+                                        if (reference != null || !FramesIdentical(settled.Image, refreshed.Image))
                                         {
                                             settled.Image.Dispose();
                                             settled.Image = refreshed.Image;
                                             refreshed.Image = null;
-                                            appended = session.Append(settled.Image);
+                                            currentReference = ReadReference(driver, settled.Image, cancellationToken);
+                                            appended = AppendWithReference(session, acceptedFrame, settled.Image, reference, currentReference);
                                         }
                                     }
                                 }
@@ -247,6 +264,7 @@ namespace SnipStudio
                                 {
                                     acceptedFrame.Dispose();
                                     acceptedFrame = settled.Image;
+                                    reference = currentReference;
                                     settled.Image = null;
                                     unchangedCount = unchangedWheel = 0;
                                     // Don't repeat a jump that already required backing up on this page.
@@ -272,7 +290,7 @@ namespace SnipStudio
                                     unchangedCount++;
                                     unchangedWheel += Math.Abs(wheelDelta);
                                     if (unchangedCount >= 4 && unchangedWheel >= 480)
-                                        return CompleteStall(session, driver, report, cancellationToken);
+                                        return CompleteStall(session, driver, acceptedFrame, report, cancellationToken);
                                     // Partial wheel deltas can legitimately be
                                     // accumulated by the destination until 120.
                                     // Respect a smaller step learned during overlap recovery.
@@ -312,7 +330,7 @@ namespace SnipStudio
                                         "The page changed or scrolled back to a different position. Try selecting just the moving text, leaving out fixed controls. You can keep the portion shown here.", report);
                             }
                             recoveryAttempts++;
-                            wheelDelta = -Math.Max(30, Math.Min(120, Math.Abs(wheelDelta) / 2));
+                            wheelDelta = -Math.Max(30, Math.Abs(wheelDelta) / 2);
                         }
                     }
                     return Complete(session, ScrollingCaptureEndReason.LimitReached,
@@ -322,14 +340,56 @@ namespace SnipStudio
             finally { if (acceptedFrame != null) acceptedFrame.Dispose(); }
         }
 
-        private ScrollingCaptureResult CompleteStall(ScrollingStitchSession session, ScrollingCaptureDriver driver,
+        private static ScrollingStitchSession.Reference ReadReference(ScrollingCaptureDriver driver,
+            Bitmap selection, CancellationToken token)
+        {
+            if (driver.ReadReferencePane == null) return null;
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                using (Bitmap pane = driver.ReadReferencePane())
+                {
+                    token.ThrowIfCancellationRequested();
+                    int top = driver.SelectionTop;
+                    if (pane == null || pane.Width != selection.Width || pane.Height <= selection.Height ||
+                        pane.Height > 4096 || top < 0 || top > pane.Height - selection.Height ||
+                        !RowsIdentical(selection, 0, pane, top, selection.Height)) return null;
+                    return new ScrollingStitchSession.Reference(pane, top);
+                }
+            }
+            catch (Exception error) when (error is InvalidOperationException || error is ArgumentException ||
+                error is ExternalException || error is TimeoutException || error is OutOfMemoryException)
+            {
+                // A covered or unavailable margin cannot invalidate the selection.
+                return null;
+            }
+        }
+
+        private static ScrollingAppendResult AppendWithReference(ScrollingStitchSession session,
+            Bitmap previous, Bitmap next, ScrollingStitchSession.Reference before, ScrollingStitchSession.Reference after)
+        {
+            var result = session.Append(next);
+            if (result.Status != ScrollingAppendStatus.NoReliableOverlap && result.Status != ScrollingAppendStatus.Unchanged)
+                return result;
+            int offset = ScrollingStitchSession.Reference.Displacement(before, after, session.PredictedOffset);
+            if (offset == 0) return result;
+            // A blank selection can look identical while text beyond it moves.
+            // Demand an unbroken, pixel-exact overlap inside the user's box too.
+            if (offset > ScrollingStitchSession.MaximumOffset(next.Height, next.Height) ||
+                !RowsIdentical(previous, offset, next, 0, next.Height - offset))
+                return new ScrollingAppendResult(ScrollingAppendStatus.NoReliableOverlap, 0, 0, 0,
+                    "The reference moved but the selected views could not be joined safely.");
+            return session.Append(next, offset);
+        }
+
+        private ScrollingCaptureResult CompleteStall(ScrollingStitchSession session, ScrollingCaptureDriver driver, Bitmap acceptedFrame,
             Action<ScrollingCaptureProgress> report, CancellationToken token)
         {
             const string noMovement = "The page didn't move. If you're already at the bottom, draw the box down to the last visible line.";
             const string stalled = "Scrolling stopped because no new content appeared. The bottom is not confirmed. Review the captured portion.";
             ScrollingCaptureResult result = Complete(session, ScrollingCaptureEndReason.ScrollingStalled,
                 session.FrameCount == 1 ? noMovement : stalled, report);
-            if (session.FrameCount != 1 || driver.ReadVisiblePane == null || FindVisibleBottom == null) return result;
+            if (driver.ReadVisiblePane == null || FindVisibleBottom == null) return result;
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -337,15 +397,29 @@ namespace SnipStudio
                 using (Bitmap pane = driver.ReadVisiblePane())
                 {
                     token.ThrowIfCancellationRequested();
-                    if (pane == null || pane.Width != result.Image.Width || pane.Height <= result.Height) return result;
-                    // The page may have loaded or moved since the last wheel
-                    // request. Never combine a different view with the first one.
-                    using (Bitmap prefix = pane.Clone(new Rectangle(Point.Empty, result.Image.Size), PixelFormat.Format32bppRgb))
-                        if (!FramesIdentical(result.Image, prefix)) return result;
-                    int bottom = FindVisibleBottom(pane, result.Height);
+                    int height = acceptedFrame.Height;
+                    if (pane == null || pane.Width != acceptedFrame.Width || pane.Height <= height ||
+                        !RowsIdentical(acceptedFrame, 0, pane, 0, height)) return result;
+                    int bottom = FindVisibleBottom(pane, height);
                     token.ThrowIfCancellationRequested();
-                    if (bottom > result.Height && bottom <= pane.Height && driver.CheckInterruption() == null)
-                        result.VisibleExtension = pane.Clone(new Rectangle(0, 0, pane.Width, bottom), PixelFormat.Format32bppRgb);
+                    if (bottom <= height || bottom > pane.Height || driver.CheckInterruption() != null) return result;
+                    int extended = result.Height + (bottom - height);
+                    if (extended > ScrollingStitchSession.MaximumHeight ||
+                        (long)extended * pane.Width > ScrollingStitchSession.MaximumPixels) return result;
+                    Bitmap alternative = new Bitmap(pane.Width, extended, PixelFormat.Format32bppRgb);
+                    try
+                    {
+                        using (Graphics g = Graphics.FromImage(alternative))
+                        {
+                            g.DrawImageUnscaled(result.Image, 0, 0);
+                            g.SetClip(new Rectangle(0, result.Height, pane.Width, bottom - height));
+                            g.DrawImageUnscaled(pane, 0, result.Height - height);
+                        }
+                        token.ThrowIfCancellationRequested();
+                        result.VisibleExtension = alternative;
+                        alternative = null;
+                    }
+                    finally { if (alternative != null) alternative.Dispose(); }
                 }
                 return result;
             }
@@ -353,7 +427,8 @@ namespace SnipStudio
             catch (Exception error)
             {
                 // Failure to read the extra area cannot invalidate the original.
-                if (error is InvalidOperationException || error is ArgumentException || error is ExternalException) return result;
+                if (error is InvalidOperationException || error is ArgumentException || error is ExternalException ||
+                    error is OutOfMemoryException || error is TimeoutException) return result;
                 result.Dispose();
                 throw;
             }
@@ -546,14 +621,18 @@ namespace SnipStudio
         {
             if (first == null || second == null || first.Size != second.Size) return false;
             if (Object.ReferenceEquals(first, second)) return true;
+            return RowsIdentical(first, 0, second, 0, first.Height);
+        }
+
+        private static bool RowsIdentical(Bitmap first, int startFirst, Bitmap second, int startSecond, int height)
+        {
             BitmapData left = null, right = null;
             try
             {
-                Rectangle bounds = new Rectangle(Point.Empty, first.Size);
-                left = first.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-                right = second.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                left = first.LockBits(new Rectangle(0, startFirst, first.Width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                right = second.LockBits(new Rectangle(0, startSecond, first.Width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 byte[] a = new byte[first.Width * 4], b = new byte[first.Width * 4];
-                for (int y = 0; y < first.Height; y++)
+                for (int y = 0; y < height; y++)
                 {
                     Marshal.Copy(IntPtr.Add(left.Scan0, y * left.Stride), a, 0, a.Length);
                     Marshal.Copy(IntPtr.Add(right.Scan0, y * right.Stride), b, 0, b.Length);
@@ -723,12 +802,12 @@ namespace SnipStudio
             return GetLayeredWindowAttributes(window, out key, out alpha, out flags) && (flags & useAlpha) != 0 && alpha == 0;
         }
 
-        internal static Rectangle VisiblePaneBounds(Rectangle region, Rectangle client, Rectangle pane, Rectangle monitor)
+        internal static Rectangle VisiblePaneBounds(Rectangle region, Rectangle client, Rectangle pane, Rectangle monitor, bool reference = false)
         {
             Rectangle visible = Rectangle.Intersect(Rectangle.Intersect(client, pane), monitor);
-            if (!visible.Contains(region) || visible.Bottom <= region.Bottom ||
+            if (!visible.Contains(region) || (visible.Bottom <= region.Bottom && (!reference || visible.Top >= region.Top)) ||
                 region.Width < MinimumWidth || region.Height < MinimumHeight) return Rectangle.Empty;
-            Rectangle candidate = Rectangle.FromLTRB(region.Left, region.Top, region.Right, visible.Bottom);
+            Rectangle candidate = Rectangle.FromLTRB(region.Left, reference ? visible.Top : region.Top, region.Right, visible.Bottom);
             if (candidate.Height > ScrollingStitchSession.MaximumHeight ||
                 (long)candidate.Width * candidate.Height > 16000000L) return Rectangle.Empty;
             return candidate;
@@ -774,17 +853,17 @@ namespace SnipStudio
                 return target;
             }
 
-            internal TargetWindow VisiblePane()
+            internal TargetWindow VisiblePane(bool reference = false)
             {
                 Rectangle client;
                 if (!ScrollNative.TryGetClientBounds(recipient, out client)) return null;
-                Rectangle bounds = VisiblePaneBounds(Region, clientBounds, client, Screen.FromRectangle(Region).Bounds);
+                Rectangle bounds = VisiblePaneBounds(Region, clientBounds, client, Screen.FromRectangle(Region).Bounds, reference);
                 if (bounds.IsEmpty) return null;
                 // Preserve the originally pinned identities, geometry and wheel
                 // target. Never bind another window to obtain a longer image.
                 TargetWindow pane = (TargetWindow)MemberwiseClone();
                 pane.Region = bounds;
-                pane.extensionStart = Region.Bottom;
+                pane.extensionStart = reference ? bounds.Top : Region.Bottom;
                 return pane;
             }
 

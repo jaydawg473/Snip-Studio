@@ -394,6 +394,8 @@ internal static partial class Program
                     if (previous && wheels > 0) delta = -(viewport / 4);
                     if (mode == "Two-notch cap" && wheels > 0) delta = -240;
                     if (delta > 0) reversals++;
+                    if (mode == "Adaptive with overshoot" && wheels == 3)
+                        Check(delta == -168, "A 337-unit overshoot retries half the jump without collapsing to a single notch");
                     wheels++;
                     int motion = overshoot && Math.Abs(delta) > 120 ? delta * 2 : delta;
                     if (mode == "Whole wheel notches")

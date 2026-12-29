@@ -67,7 +67,38 @@ namespace SnipStudio
             catch { owned.Dispose(); throw; }
         }
 
-        internal ScrollingAppendResult Append(Bitmap nextFrame)
+        // Only sampled rows survive a reference read. No out-of-selection
+        // image is held by the session or added to the exported strips.
+        internal sealed class Reference
+        {
+            private readonly SampleFrame sample;
+            private readonly int selectionTop;
+
+            internal Reference(Bitmap pane, int top)
+            {
+                sample = SampleFrame.Read(pane);
+                selectionTop = top;
+            }
+
+            internal static int Displacement(Reference before, Reference after, int predicted)
+            {
+                if (before == null || after == null || before.selectionTop != after.selectionTop) return 0;
+                SampleFrame a = before.sample, b = after.sample;
+                if (a.Height != b.Height || a.Columns != b.Columns || IsUnchanged(a, b)) return 0;
+                // Try the entire pane first. Long stretches of white can look
+                // like a stationary header to the fixed-edge detector.
+                Match match = FindMatch(a, b, 0, 0, false, MeasureDisplacement(a, b, 0, 0, predicted));
+                if (match == null)
+                {
+                    int top = StableEdge(a, b, true), bottom = StableEdge(a, b, false);
+                    if (top == 0 && bottom == 0) return 0;
+                    match = FindMatch(a, b, top, bottom, false, MeasureDisplacement(a, b, top, bottom, predicted));
+                }
+                return match != null && match.Confidence >= .95 ? match.Offset : 0;
+            }
+        }
+
+        internal ScrollingAppendResult Append(Bitmap nextFrame, int verifiedOffset = 0)
         {
             ThrowIfDisposed();
             if (nextFrame == null) throw new ArgumentNullException("nextFrame");
@@ -83,14 +114,21 @@ namespace SnipStudio
             {
                 normalized = Normalize(nextFrame);
                 SampleFrame next = SampleFrame.Read(normalized);
-                if (IsUnchanged(previous, next))
+                if (verifiedOffset == 0 && IsUnchanged(previous, next))
                     return Result(ScrollingAppendStatus.Unchanged, 0, 0, 1, "No further movement was detected.");
 
-                int top = StableEdge(previous, next, true);
-                int bottom = StableEdge(previous, next, false);
-                Match measured = MeasureDisplacement(previous, next, top, bottom, PredictedOffset);
-                Match best = FindMatch(previous, next, top, bottom, false, measured);
-                if (best == null && measured == null) best = FindMatch(previous, next, top, bottom, true, null);
+                int top = 0, bottom = 0;
+                Match best;
+                if (verifiedOffset > 0 && verifiedOffset <= MaximumOffset(next.Height, next.Height))
+                    best = new Match(verifiedOffset, 0) { Confidence = 1 };
+                else
+                {
+                    top = StableEdge(previous, next, true);
+                    bottom = StableEdge(previous, next, false);
+                    Match measured = MeasureDisplacement(previous, next, top, bottom, PredictedOffset);
+                    best = FindMatch(previous, next, top, bottom, false, measured);
+                    if (best == null && measured == null) best = FindMatch(previous, next, top, bottom, true, null);
+                }
                 if (best == null)
                     return Result(ScrollingAppendStatus.NoReliableOverlap, 0, 0, 0, "A unique overlap could not be confirmed. The accepted image has been kept.");
 

@@ -39,14 +39,48 @@ internal static partial class Program
             Check(ReferenceEquals(review.SelectedImage, extended) && summary.Text.Contains("807 × 900 px") &&
                 ShowsExtraRows(), "Rechecking the box restores the extension for preview and export");
 
+            using var stitched = new ScrollingCaptureReview(original, [60, 120], 3, "Review the visible text.", true,
+                appearance, region, extended);
+            var extra = (CheckBox)stitched.Controls.Find("IncludeVisibleText", true).Single();
+            var joins = (CheckBox)stitched.Controls.Find("ShowStitchJoins", true).Single();
+            var stitchedPreview = (ScrollableControl)stitched.Controls.Find("CapturePreview", true).Single();
+            stitchedPreview.Dock = DockStyle.None;
+            stitchedPreview.Size = new Size(320, 300);
+            Check(!stitched.Visible && joins.Enabled && joins.TabStop && !joins.Checked && extra.Checked &&
+                !HasJoinMarkers(), "A stitched extension keeps the optional join display available and off by default");
+            joins.Checked = true;
+            Check(HasJoinMarkers() && ReferenceEquals(stitched.SelectedImage, extended),
+                "Show the joins over the extended image without changing the export");
+            extra.Checked = false;
+            Check(joins.Checked && HasJoinMarkers() && ReferenceEquals(stitched.SelectedImage, original),
+                "Removing the extra text preserves the join overlay and restores the original stitched capture");
+            joins.Checked = false;
+            Check(!HasJoinMarkers() && !extra.Checked, "Hiding joins leaves the extra text excluded");
+
+            bool HasJoinMarkers()
+            {
+                using var rendered = Render(stitchedPreview);
+                for (int y = 0; y < rendered.Height; y++)
+                    if (rendered.GetPixel(rendered.Width / 2, y).ToArgb() == Color.FromArgb(60, 203, 255).ToArgb() ||
+                        rendered.GetPixel(rendered.Width / 2, y).ToArgb() == Color.FromArgb(46, 46, 46).ToArgb())
+                        return true;
+                return false;
+            }
+
             bool ShowsExtraRows()
             {
-                using var rendered = new Bitmap(preview.Width, preview.Height);
-                using var graphics = Graphics.FromImage(rendered);
-                using var paint = new PaintEventArgs(graphics, preview.ClientRectangle);
-                preview.GetType().GetMethod("OnPaint", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .Invoke(preview, [paint]);
+                using var rendered = Render(preview);
                 return rendered.GetPixel(preview.Width / 2, preview.Height / 2).ToArgb() == Color.MediumBlue.ToArgb();
+            }
+
+            static Bitmap Render(ScrollableControl target)
+            {
+                var rendered = new Bitmap(target.Width, target.Height);
+                using var graphics = Graphics.FromImage(rendered);
+                using var paint = new PaintEventArgs(graphics, target.ClientRectangle);
+                target.GetType().GetMethod("OnPaint", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(target, [paint]);
+                return rendered;
             }
         }
         using var standard = new ScrollingCaptureReview(original, [], 1, "No motion.", true,

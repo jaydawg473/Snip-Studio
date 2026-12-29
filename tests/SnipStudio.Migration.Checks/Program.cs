@@ -233,6 +233,8 @@ internal static partial class Program
         CheckVisibleTextExtent();
         CheckVisibleExtensionReview();
         await CheckStationaryPageAsync();
+        await CheckMultipleViewTailAsync();
+        await CheckBackgroundReferenceAsync();
         CheckCaptureDelayHud(output);
         completedGroups.Add("Compact capture countdown layout, timer and cancellation");
         await CheckWindowsShareAttachmentAsync();

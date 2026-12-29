@@ -125,7 +125,7 @@ public static partial class CaptureCoordinator
             linked.Token.ThrowIfCancellationRequested();
             string? restoreWarning = taskbars?.RestoreAfterCapture();
             string detail = result.VisibleExtension == null ? result.Detail :
-                "The page didn't move. Review the extra text below your box. Uncheck the option to keep just your selection.";
+                "Scrolling stopped. The end of the page wasn't confirmed. Review the extra text below the last view and choose whether to include it.";
             string warning = string.IsNullOrEmpty(restoreWarning) ? detail : detail + " " + restoreWarning;
             if (!string.IsNullOrEmpty(pickerWarning)) warning = pickerWarning + " " + warning;
             Bitmap selected = result.Image;
@@ -143,7 +143,7 @@ public static partial class CaptureCoordinator
                 selected = preview.SelectedImage;
                 if (result.VisibleExtension != null)
                     warning = warning.Replace(detail, selected == result.Image
-                        ? "The page didn't move. Kept the original selection."
+                        ? "Kept the capture without extra text below the last view. The end of the page wasn't confirmed."
                         : "Included the visible text below the selection. The end of the page wasn't confirmed.");
             }
             var encoded = await EncodeAsync(selected, request, result.FrameCount, warning, result.StoppedEarly, linked.Token);

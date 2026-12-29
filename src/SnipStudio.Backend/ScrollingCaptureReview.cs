@@ -111,12 +111,12 @@ internal sealed class ScrollingCaptureReview : Form
             };
             toolbar.Controls.Add(include);
         }
-        else
+        else MarkZoom(ScrollPreviewZoom.Width);
+        if (visibleExtension == null || joinRows.Length > 0)
         {
-            MarkZoom(ScrollPreviewZoom.Width);
             var joins = new CheckBox
             {
-                Text = "Show stitch joins", AutoSize = true, Enabled = joinRows.Length > 0,
+                Name = "ShowStitchJoins", Text = "Show stitch joins", AutoSize = true, Enabled = joinRows.Length > 0,
                 Margin = new Padding(8, 9, 0, 0)
             };
             joins.CheckedChanged += (_, _) => canvas.SetJoinVisibility(joins.Checked);
