@@ -10,13 +10,14 @@ namespace SnipStudio;
 
 internal static partial class OcrFontProof
 {
-    internal static bool TryVerifyPanel(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    internal static bool TryVerifyPanel(TextRecognitionResult result, Bitmap source, CancellationToken token,
+        WinUI.Backend.OcrMonospace.GreenPlane? plane = null)
     {
         if (!result.Available || result.IsCodeLayout || result.Lines.Count is < 3 or > 160) return false;
         try
         {
             if (TryReadBandedGrid(result, source, token, requireUnique:true)) return true;
-            return TryReadMonoRows(result, source, token);
+            return TryReadMonoRows(result, source, token, plane);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or
             System.Runtime.InteropServices.ExternalException)
@@ -35,6 +36,7 @@ internal static partial class OcrFontProof
             result.IsCodeLayout || Math.Abs(result.TextAngle ?? 0)>1 ||
             result.Lines.Any(l=>l.Words.Any(w=>w.Footprint!=null))) return false;
         var pixels=TextRecognition.ReadPixels(source);
+        if(TryReadRuledGrid(result,source,pixels,token,requireUnique)) return true;
         byte Shade(int x,int y) => pixels[(y*width+x)*4+1];
         int[] counts=new int[256];
         var bands=new List<(int Top,int Bottom,int Color)>();
@@ -356,7 +358,7 @@ internal static partial class OcrFontProof
             icons.Any(r=>r.Left!=icons[0].Left || r.Size!=icons[0].Size))) return false;
         using var canvas=new Bitmap(928,Cell);
         using var g=Graphics.FromImage(canvas);
-        using var fmt=StringFormat.GenericTypographic;
+        using var fmt=(StringFormat)StringFormat.GenericTypographic.Clone();
         fmt.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         var budget=new WorkBudget();
         var labels=new HashSet<RectangleF>();

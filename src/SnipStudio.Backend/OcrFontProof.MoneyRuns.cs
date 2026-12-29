@@ -82,7 +82,10 @@ internal static partial class OcrFontProof
     private static (string Value, List<TextWordRegion> Words)? VerifyMoneyRun(
         Bitmap image, Strip strip, string[] choices, CancellationToken token)
     {
-        using var format = StringFormat.GenericTypographic;
+        // GDI+ shares the native generic format, including alignment set by
+        // other callers. Keep the proof at a fixed top-left origin.
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+        format.Alignment = format.LineAlignment = StringAlignment.Near;
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var canvas = new Bitmap(strip.W + 96, Cell);
         using var draw = Graphics.FromImage(canvas);

@@ -21,6 +21,7 @@ internal static partial class OcrFontProof
         var files = result.Lines.Where(l => Filename(l.Text) && l.Words.Count > 0).ToArray();
         if (files.Length == 0) return;
         bool changed = false;
+        int restored = 0;
         foreach (var row in result.Lines.Where(l => l.Words.Count > 0 && l.Words[0].Text.Length is 1 or 2 &&
             l.ExcludedGraphicBounds.IsEmpty && l.RecognitionClipBounds.IsEmpty &&
             l.Words.All(w => w.Footprint == null)).Take(160).ToArray())
@@ -31,7 +32,10 @@ internal static partial class OcrFontProof
             var mark = prefix.Bounds;
             if (mark.Width is < 9 or > 36 || mark.Height is < 10 or > 40) continue;
             bool joined = row.Words.Count > 1;
-            if (joined && (!Filename(row.Text) || !row.Text.StartsWith(prefix.Text + " ", StringComparison.Ordinal))) continue;
+            if (joined && !row.Text.StartsWith(prefix.Text + " ", StringComparison.Ordinal)) continue;
+            bool truncated = joined && !Filename(row.Text);
+            if (truncated && (row.Words.Count != 2 || files.Length < 3 ||
+                row.Words[1].Text.Length is < 3 or > 40 || !row.Words[1].Text.Any(char.IsLetter))) continue;
             float tolerance = Math.Max(5, mark.Height * .32f);
             var label = joined ? row : files.FirstOrDefault(f => f.Bounds.Left - mark.Right is >= 2 and <= 32 &&
                 Math.Abs(Mid(f.Bounds) - Mid(mark)) <= tolerance);
@@ -47,6 +51,16 @@ internal static partial class OcrFontProof
                 result.Lines.Any(l => l != row && l.Bounds.IntersectsWith(icon.Area))) continue;
             var area = icon.Area;
             byte[] pixels = TextRecognition.ReadPixels(image, area);
+            if (truncated)
+            {
+                if (restored >= 6 || !RepeatedPageTab(image, area, pixels, files, start, frame, token)) continue;
+                restored++;
+                if (!RestoreBadgeFilename(result, image, row, area, token)) continue;
+                row.ExcludedGraphicBounds = area;
+                result.ProtectedGraphics.Add(area);
+                changed = true;
+                continue;
+            }
             bool sheet = HasDocumentBadge(area, pixels);
             bool besideSize = sheet && result.Lines.Any(other =>
                 other.Bounds.Left > label.Bounds.Right && Math.Abs(Mid(other.Bounds) - Mid(start)) < 5 &&

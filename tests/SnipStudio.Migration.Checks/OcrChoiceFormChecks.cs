@@ -5,6 +5,7 @@ internal static partial class Program
 {
     private static void CheckOcrChoiceForms()
     {
+        CheckOcrDrawnClose();
         static TextRecognitionResult Sample(bool hole = false, bool clipped = false)
         {
             using var image = new Bitmap(600, 320);
@@ -69,5 +70,52 @@ internal static partial class Program
             Check(skipped.Lines[3].Text == "O Accept" && skipped.Lines[7].Text == "O Defer" &&
                 !OcrFontProof.TryOrderChoiceForm(skipped, order),
                 "A paper-coloured hole or clipped peer preserves both O tokens and provider order");
+    }
+
+    private static void CheckOcrDrawnClose()
+    {
+        static TextRecognitionResult Sample(bool buttons = true, bool damaged = false)
+        {
+            using var image = new Bitmap(440, 190);
+            using (var g = Graphics.FromImage(image))
+            {
+                g.Clear(Color.AliceBlue);
+                if (buttons)
+                {
+                    g.DrawRectangle(Pens.SlateGray, 28, 136, 170, 32);
+                    g.DrawRectangle(Pens.SlateGray, 232, 136, 170, 32);
+                }
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var pen = new Pen(Color.DarkSlateGray, 2);
+                g.DrawLine(pen, 405, 20, 419, 34);
+                g.DrawLine(pen, 419, 20, 405, 34);
+            }
+            if (damaged) image.SetPixel(412, 27, Color.Magenta);
+            var read = new TextRecognitionResult { Available = true, RawText = "x" };
+            Add("Layout", 25, 19, 67, 16);
+            Add("6 x 8", 24, 68, 48, 16);
+            Add("Apply", 93, 145, 40, 14);
+            Add("Today", 317, 20, 40, 14);
+            Add("Skip", 302, 145, 30, 14);
+            Add("x", 405, 20, 15, 15);
+            OcrFontProof.ProtectFormChoices(read, image, CancellationToken.None);
+            return read;
+
+            void Add(string text, int x, int y, int width, int height)
+            {
+                var bounds = new Rectangle(x, y, width, height);
+                var line = new TextLineRegion { Text = text, Bounds = bounds };
+                line.Words.Add(new TextWordRegion { Text = text, Bounds = bounds });
+                read.Lines.Add(line);
+            }
+        }
+
+        var read = Sample();
+        Check(read.Lines.Select(l => l.Text).SequenceEqual(["Layout", "Today", "6 x 8", "Apply", "Skip"]) &&
+            read.IsCaptionedDialog && read.RawText == "x" && read.ProtectedGraphics.Single().Contains(412, 27),
+            "A drawn close button stays protected while its header metadata and real text read in row order");
+        foreach (var kept in new[] { Sample(buttons: false), Sample(damaged: true) })
+            Check(kept.Lines.Count == 6 && kept.Lines[^1].Text == "x" && !kept.IsCaptionedDialog,
+                "A mismatched cross or missing button row preserves a possible literal x and native order");
     }
 }

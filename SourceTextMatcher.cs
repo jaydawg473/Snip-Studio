@@ -319,7 +319,7 @@ namespace SnipStudio
             try
             {
                 using (FontFamily family = new FontFamily(match.Family))
-                using (StringFormat format = StringFormat.GenericTypographic)
+                using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
                 using (SolidBrush brush = new SolidBrush(foreground))
                 using (Bitmap measure = new Bitmap(1, 1))
                 using (Graphics measuring = Graphics.FromImage(measure))
@@ -374,7 +374,7 @@ namespace SnipStudio
         private static Match Compare(FontFamily family, FontStyle style, string text, Coverage original, byte[] observed, int width, int height, CancellationToken token)
         {
             using (Font font = new Font(family, TemplateFontSize, style, GraphicsUnit.Pixel))
-            using (StringFormat format = StringFormat.GenericTypographic)
+            using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
             {
                 format.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
                 format.Trimming = StringTrimming.None;

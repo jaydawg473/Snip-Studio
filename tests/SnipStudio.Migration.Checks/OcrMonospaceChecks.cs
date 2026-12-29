@@ -13,6 +13,7 @@ internal static partial class Program
         CheckScaledEditorRows();
         CheckLogWithFooterLink();
         CheckNativeEditorRows();
+        CheckConsoleSymbolEdge();
         using (var tile = new Bitmap(16, 16, PixelFormat.Format32bppArgb))
         {
             var key = EditorSession.StyleSampleKey(tile, "Line", Color.White, Color.Black);
@@ -167,6 +168,44 @@ internal static partial class Program
         }
     }
 
+    private static void CheckConsoleSymbolEdge()
+    {
+        using var image = new Bitmap(440, 142, PixelFormat.Format32bppArgb);
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+        using var face = new Font("Consolas", 16, GraphicsUnit.Pixel);
+        using var ink = new SolidBrush(Color.FromArgb(224, 224, 224));
+        string[] rows = ["[Start] Read report", "[Check] A & B", "[Item] Valve1 valid", "[End] Result 11"];
+        var native = new Recognition { Available = true, Language = "en-US" };
+        int x;
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.Black);
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            float pitch = g.MeasureString("M", face, 4096, format).Width;
+            for (int i = 0; i < rows.Length; i++)
+            {
+                g.DrawString(rows[i], face, ink, 14, 10 + i * 30, format);
+                native.Lines.Add(new LineRegion { Text = rows[i].Replace("Valve1", "Va1vel"),
+                    Bounds = new RectangleF(16, 14 + i * 30, rows[i].Length * pitch - 4, 13) });
+            }
+            x = 14 + (int)((rows[1].IndexOf('&') + .5f) * pitch);
+        }
+        // Change one interior shade without adding or removing a stroke.
+        int y = 47;
+        while (y < 53 && image.GetPixel(x, y).G == 0) y++;
+        byte green = image.GetPixel(x, y).G;
+        Check(green != 0, "The synthetic symbol has a visible interior stroke");
+        image.SetPixel(x, y, Color.FromArgb(green, green - 1, green));
+        native.Text = native.RawText = string.Join(Environment.NewLine, native.Lines.Select(l => l.Text));
+        native.RecoveryRawText = rows[1].Replace('&', '+');
+        Check(!SnipStudio.OcrFontProof.TryReadMonoRows(native, image, default) && native.Text == native.RawText,
+            "An unconfirmed symbol edge must preserve the native reading");
+        native.RecoveryRawText = rows[1];
+        Check(SnipStudio.OcrFontProof.TryReadMonoRows(native, image, default) &&
+            native.Lines.Select(l => l.Text).SequenceEqual(rows),
+            "A confirmed symbol edge cannot suppress a verified letter or change a genuine digit");
+    }
+
     private static void CheckNativeEditorRows()
     {
         const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
@@ -231,7 +270,7 @@ internal static partial class Program
 
     private static void CheckLogWithFooterLink()
     {
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var body = new Font("Consolas", 16.5f, GraphicsUnit.Pixel);
         using var heading = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -293,7 +332,7 @@ internal static partial class Program
 
     private static void CheckScaledEditorRows()
     {
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var title = new Font("Segoe UI", 14, GraphicsUnit.Pixel);
         foreach (bool terminal in new[] { false, true })

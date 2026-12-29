@@ -55,7 +55,7 @@ internal static partial class OcrFontProof
         }
         if (captions.Count == 0) return;
         const TextRenderingHint mode = TextRenderingHint.SingleBitPerPixelGridFit;
-        using var fmt = StringFormat.GenericTypographic;
+        using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
         fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var standard = StringFormat.GenericDefault;
         using var canvas = new Bitmap(captions.Max(s => s.W)+64,Cell);

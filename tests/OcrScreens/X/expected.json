@@ -1,0 +1,451 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "1983009723ACF80C2383310FA2E7D993B1C01DF637F0B3683C168A046343CF4A",
+    "ExpectedLines": [
+      "Name",
+      "Bench logs",
+      "AX-220_07 (approved).pdf",
+      "Coil check_2027-03-04.xlsx",
+      "cold-room.layout-v5.dwg",
+      "release_3.4.12.zip",
+      "Shift notes - rev. 6.txt",
+      "Valve map (west).step",
+      "work_order_67320.csv",
+      "Zone B - panel 14.png"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "02",
+    "SHA256": "F14D9D14AD001B39D1A1D2B4CFE3100E0B7C678DEA99DCAFB409DB0FDDB1F192",
+    "ExpectedLines": [
+      "Fan shelf 06",
+      "Online",
+      "Intake",
+      "Discharge",
+      "18.6 C at 41% RH",
+      "26.1 C at 34% RH",
+      "Static: -0.28 in. wg",
+      "Static: +0.89 in. wg",
+      "Probe T-14 / A",
+      "Probe T-19 / B"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "03",
+    "SHA256": "A8AD6622F401532C55F15BE206FC1FFC05C399D8AB2C8BE33A33B4F808AE940D",
+    "ExpectedLines": [
+      "Line",
+      "Item code",
+      "Bay",
+      "Due",
+      "Qty",
+      "Note",
+      "10",
+      "AD-552-6",
+      "B-04",
+      "03/08/27",
+      "36",
+      "20",
+      "SC-3092-B",
+      "B-04",
+      "03/08/27",
+      "8",
+      "Box of 4",
+      "30",
+      "LMT-11.8",
+      "03/09/27",
+      "112",
+      "Ask receiving",
+      "40",
+      "PX-08-002",
+      "J-12",
+      "03/10/27",
+      "1,250",
+      "Rack 3 / top",
+      "50",
+      "8764-WH",
+      "C-02",
+      "65",
+      "Verify count",
+      "60",
+      "FN-488/A",
+      "C-10",
+      "03/11/27",
+      "9",
+      "70",
+      "BX-8873-02",
+      "E-01",
+      "03/15/27",
+      "2",
+      "Hold for QC"
+    ],
+    "Table": [
+      [
+        "Line",
+        "Item code",
+        "Bay",
+        "Due",
+        "Qty",
+        "Note"
+      ],
+      [
+        "10",
+        "AD-552-6",
+        "B-04",
+        "03/08/27",
+        "36",
+        ""
+      ],
+      [
+        "20",
+        "SC-3092-B",
+        "B-04",
+        "03/08/27",
+        "8",
+        "Box of 4"
+      ],
+      [
+        "30",
+        "LMT-11.8",
+        "",
+        "03/09/27",
+        "112",
+        "Ask receiving"
+      ],
+      [
+        "40",
+        "PX-08-002",
+        "J-12",
+        "03/10/27",
+        "1,250",
+        "Rack 3 / top"
+      ],
+      [
+        "50",
+        "8764-WH",
+        "C-02",
+        "",
+        "65",
+        "Verify count"
+      ],
+      [
+        "60",
+        "FN-488/A",
+        "C-10",
+        "03/11/27",
+        "9",
+        ""
+      ],
+      [
+        "70",
+        "BX-8873-02",
+        "E-01",
+        "03/15/27",
+        "2",
+        "Hold for QC"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "953A7CF8F4EA98DFAFE0F425A60AEBC7B8EEA12A6109402B08D07FA234FCF3ED",
+    "ExpectedLines": [
+      "Point",
+      "Target (V)",
+      "Actual (V)",
+      "Error (%)",
+      "Check",
+      "J4 / return",
+      "24.00",
+      "24.07",
+      "+0.29",
+      "Pass",
+      "P6 / motor",
+      "12.00",
+      "11.64",
+      "-3.00",
+      "Retest",
+      "J8 / logic",
+      "5.00",
+      "5.00",
+      "0.00",
+      "Pass",
+      "J9 / spare",
+      "5.00",
+      "Pending",
+      "TP-17",
+      "3.30",
+      "3.29",
+      "-0.30",
+      "Pass",
+      "P7 / motor",
+      "12.00",
+      "12.31",
+      "+2.58",
+      "Retest",
+      "TP-18",
+      "3.30"
+    ],
+    "Table": [
+      [
+        "Point",
+        "Target (V)",
+        "Actual (V)",
+        "Error (%)",
+        "Check"
+      ],
+      [
+        "J4 / return",
+        "24.00",
+        "24.07",
+        "+0.29",
+        "Pass"
+      ],
+      [
+        "P6 / motor",
+        "12.00",
+        "11.64",
+        "-3.00",
+        "Retest"
+      ],
+      [
+        "J8 / logic",
+        "5.00",
+        "5.00",
+        "0.00",
+        "Pass"
+      ],
+      [
+        "J9 / spare",
+        "5.00",
+        "",
+        "",
+        "Pending"
+      ],
+      [
+        "TP-17",
+        "3.30",
+        "3.29",
+        "-0.30",
+        "Pass"
+      ],
+      [
+        "P7 / motor",
+        "12.00",
+        "12.31",
+        "+2.58",
+        "Retest"
+      ],
+      [
+        "TP-18",
+        "3.30",
+        "",
+        "",
+        ""
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "D1CF390BE47FB0BB5F6F0CBF329FBD76279A1333BE5ABB0A6AE8C3270A020C32",
+    "ExpectedLines": [
+      "Local time",
+      "Event",
+      "Actor",
+      "Reference",
+      "Result",
+      "13:57:20",
+      "Import batch",
+      "relay-08",
+      "IMP_2045",
+      "OK",
+      "13:58:03",
+      "Lock acquired",
+      "queue-b",
+      "13:58:37",
+      "Build preview",
+      "worker-12",
+      "sheet-7B",
+      "Delayed",
+      "14:02:05",
+      "Cache refresh",
+      "node-03",
+      "Failed",
+      "14:03:40",
+      "Retry refresh",
+      "grid.bot",
+      "node-03",
+      "OK",
+      "14:04:18",
+      "Lock released",
+      "queue-b",
+      "OK"
+    ],
+    "Table": [
+      [
+        "Local time",
+        "Event",
+        "Actor",
+        "Reference",
+        "Result"
+      ],
+      [
+        "13:57:20",
+        "Import batch",
+        "relay-08",
+        "IMP_2045",
+        "OK"
+      ],
+      [
+        "13:58:03",
+        "Lock acquired",
+        "queue-b",
+        "",
+        ""
+      ],
+      [
+        "13:58:37",
+        "Build preview",
+        "worker-12",
+        "sheet-7B",
+        "Delayed"
+      ],
+      [
+        "14:02:05",
+        "Cache refresh",
+        "",
+        "node-03",
+        "Failed"
+      ],
+      [
+        "14:03:40",
+        "Retry refresh",
+        "grid.bot",
+        "node-03",
+        "OK"
+      ],
+      [
+        "14:04:18",
+        "Lock released",
+        "queue-b",
+        "",
+        "OK"
+      ]
+    ]
+  },
+  {
+    "Name": "06",
+    "SHA256": "95C708FDD3C17257963404670349C31DCDF6DD834FAAC74CB90762064B2AB55B",
+    "ExpectedLines": [
+      "PS D:\\Lab\\agent> .\\sync.ps1 -Bay B7 -DryRun",
+      "Mode: preview (3 bundles)",
+      "[09:21:40] GET /v2/zones?bay=B7&limit=50",
+      "[09:21:40] OK 200 (184 ms)",
+      "[09:21:41] WARN missing key 'fan_id' in slot 2",
+      "[09:21:41] SKIP bundle #17: no change",
+      "Finished. Sent: 0, held: 3"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "AB1A7E55693C1297CE20B0B4A36A0D47A9850A23EC1146C33F66053C359EF7C9",
+    "ExpectedLines": [
+      "Update Grove Runner",
+      "Install directory",
+      "C:\\Program Files\\Grove Tools\\Runner 2.16.5\\bin",
+      "Browse...",
+      "Add the tools folder to PATH",
+      "Back",
+      "Install",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "63CEF7F878078F1AD208AEDE613553AD7F5C5952018CF361A7344397A3134B76",
+    "ExpectedLines": [
+      "To",
+      "qa.shift@example.org",
+      "Send",
+      "Cc",
+      "bench-03@example.net; controls@example.org",
+      "Subject",
+      "Re: sensor block #R-384 / 3:30 slot",
+      "The west bench is open after 3:15.",
+      "Can you bring harness B-04?"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "0A0A8DA4281AA6523BD0891F1F3350F84AF10160C10E48DEFCCBFAB262E724B2",
+    "ExpectedLines": [
+      "Local spooler",
+      "now",
+      "Print queue paused",
+      "Tray 2 needs 11 x 17 paper.",
+      "Open queue",
+      "Dismiss"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "C7161E3CC75A1F7D14A02DB1A40EE13B1E4572819B88908FD1EE5652714C642E",
+    "ExpectedLines": [
+      "Bench tag 041.png",
+      "90%",
+      "FIELD BENCH / ASSEMBLY",
+      "Rev D",
+      "Part no.",
+      "BXR-771-08",
+      "Batch ID",
+      "27F-119 / S4",
+      "Packed",
+      "04 MAR 2027",
+      "BX-002774-041"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "FB92457E8E943B177C88FF607BE9E65BDCBF34BB03BFEADCD21733A03D40D56A",
+    "ExpectedLines": [
+      "Dispatch notes",
+      "Thu, Mar 11",
+      "Booking change / dock 4",
+      "A second delivery has been added to the 08:00-09:30 window.",
+      "Move pallets 17-20 to dock 4 by 08:45. Keep the north lane open.",
+      "Do not stack crates marked \"GLASS\".",
+      "Open the revised loading plan (PDF)",
+      "Last edited by Floor Desk at 6:18 PM"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "BD18588E3B6091BF736B7D4CF94D8CD50E29D9AFE2135D9DA8272D6B40268A8D",
+    "ExpectedLines": [
+      "Tue, Sep 14",
+      "Day",
+      "8:00 AM",
+      "Shift handoff",
+      "West line / board 3",
+      "9:15 AM",
+      "Review RMA-0482",
+      "Room L-2",
+      "11:30 AM",
+      "Cart 14: wheel inspection",
+      "Maintenance bay",
+      "1:45 PM",
+      "Cell B changeover (30 min)",
+      "Press #08"
+    ],
+    "Table": []
+  }
+]

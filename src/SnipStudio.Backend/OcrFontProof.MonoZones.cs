@@ -14,12 +14,11 @@ internal static partial class OcrFontProof
     // Work in the editor viewport, not in the title, tab and status bars.
     // A selection may change the paper for one row. A numbered margin has
     // a different paper and must be read separately from real indentation.
-    private static bool TryEditorZone(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    private static bool TryEditorZone(TextRecognitionResult result, Bitmap image, byte[] pixels, CancellationToken token)
     {
         int w=image.Width, h=image.Height;
         if (w<220 || h<120 || result.Lines.Count<5) return false;
-        if (TryInsetLog(result,image,token)) return true;
-        var pixels=WinUI.Backend.OcrMonospace.Green(image);
+        if (TryInsetLog(result, image, pixels, token)) return true;
         byte At(int x,int y) => pixels[y*w+x];
         int top=0, bottom=h;
         for (int y=1;y<h;y++)
@@ -119,7 +118,7 @@ internal static partial class OcrFontProof
             return false;
         using var canvas=new Bitmap(w+64,Cell);
         using var g=Graphics.FromImage(canvas);
-        using var fmt=StringFormat.GenericTypographic;
+        using var fmt=(StringFormat)StringFormat.GenericTypographic.Clone();
         fmt.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         var numbers=new List<TextLineRegion>();
         if (hasGutterInk)
@@ -360,7 +359,7 @@ internal static partial class OcrFontProof
             if (Crop(image,new TextLineRegion(),box) is not { } strip) return 0;
             digits.Add(strip);
         }
-        using var fmt=StringFormat.GenericTypographic;
+        using var fmt=(StringFormat)StringFormat.GenericTypographic.Clone();
         using var canvas=new Bitmap(96,Cell);
         using var g=Graphics.FromImage(canvas);
         var raster=new MonoRaster(96);

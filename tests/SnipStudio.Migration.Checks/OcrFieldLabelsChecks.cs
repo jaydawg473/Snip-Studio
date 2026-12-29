@@ -50,6 +50,81 @@ internal static partial class Program
             Sample(alter: true).Lines.Count == 5, "Protected, unruled and changed raster labels are left alone");
         CheckOcrFolderRows();
         CheckOcrChoiceForms();
+        CheckUnderlinedFields();
+    }
+
+    private static void CheckUnderlinedFields()
+    {
+        const string first = "engineering@shop.ag";
+        const string second = "luna@cell.biz; staff@floor.ag";
+        static TextRecognitionResult Sample(bool altered = false, bool protect = false, bool reverse = false)
+        {
+            using var image = new Bitmap(420, 192);
+            image.SetResolution(96, 96);
+            var read = new TextRecognitionResult { Available = true, RawText = "provider" };
+            string address = reverse ? "service@floor.aq" : first;
+            using (var draw = Graphics.FromImage(image))
+            using (var fmt = (StringFormat)StringFormat.GenericTypographic.Clone())
+            using (var label = new Font("Segoe UI", 13, GraphicsUnit.Pixel))
+            using (var link = new Font("Segoe UI", 13, FontStyle.Underline, GraphicsUnit.Pixel))
+            using (var textInk = new SolidBrush(Color.Black))
+            using (var linkInk = new SolidBrush(Color.Navy))
+            {
+                draw.Clear(Color.White);
+                draw.TextRenderingHint = TextRenderingHint.AntiAlias;
+                fmt.FormatFlags |= StringFormatFlags.NoWrap;
+                fmt.LineAlignment = fmt.Alignment = StringAlignment.Center;
+                draw.DrawString("At", label, textInk, new RectangleF(60, 10, 60, 28), fmt);
+                draw.DrawString("By", label, textInk, new RectangleF(60, 48, 60, 28), fmt);
+                fmt.Alignment = StringAlignment.Near;
+                draw.DrawString(address, link, linkInk, new RectangleF(140, 10, 260, 28), fmt);
+                draw.DrawString(second, link, linkInk, new RectangleF(140, 48, 260, 28), fmt);
+                draw.DrawString("Save", label, textInk, new RectangleF(10, 48, 45, 28), fmt);
+                draw.DrawString("Topic", label, textInk, new RectangleF(65, 86, 50, 28), fmt);
+                draw.DrawString("Testing", label, textInk, new RectangleF(140, 86, 80, 28), fmt);
+                draw.Flush();
+                Add("Save", 10, 57, 32);
+                Add("At", 81, 19, 18);
+                Add("by", 81, 57, 18);
+                Add("Topic", 65, 95, 38);
+                Add(reverse ? "service@floor.ag" : "engineering@shop.aq", 140, 19,
+                    draw.MeasureString(address, link, 1024, fmt).Width);
+                Add("luna@cell.biz: staff@floor.aq", 140, 57, draw.MeasureString(second, link, 1024, fmt).Width);
+                Add("Testing", 140, 95, 48);
+            }
+            if (altered) image.SetPixel(151, 62, Color.Magenta);
+            if (protect) read.ProtectedGraphics.Add(new Rectangle(140, 20, 20, 9));
+            read.Text = string.Join(Environment.NewLine, read.Lines.Select(l => l.Text));
+            OcrFontProof.RecoverFieldLabels(read, image, CancellationToken.None);
+            return read;
+
+            void Add(string value, int x, int y, float width)
+            {
+                var line = new TextLineRegion { Text = value, Bounds = new RectangleF(x, y, width, 13) };
+                foreach (var word in value.Split(' '))
+                    line.Words.Add(new TextWordRegion { Text = word, Bounds = line.Bounds });
+                read.Lines.Add(line);
+            }
+        }
+        static void CheckReading(bool reverse)
+        {
+            var restored = Sample(reverse: reverse);
+            string expected = reverse ? "service@floor.aq" : first;
+            Check(restored.Lines.Select(l => l.Text).SequenceEqual(["At", expected, "Save", "By", second, "Topic", "Testing"]),
+                $"Centered labels and underlined addresses reproduce the exact header for {expected}. Read {restored.Text}");
+            Check(restored.Text == string.Join(Environment.NewLine, restored.Lines.Select(l => l.Text)) &&
+                restored.Lines[4].Words.Select(w => w.Text).SequenceEqual(second.Split(' ')) &&
+                restored.RawText == "provider",
+                "Address recovery preserves native text, editable words and punctuation in reading order");
+        }
+        CheckReading(false);
+        CheckReading(true);
+        foreach (var read in new[] { Sample(altered: true), Sample(protect: true) })
+            Check(read.Lines[0].Text == "Save" && read.Lines[2].Text == "by" &&
+                read.Lines[4].Text == "engineering@shop.aq" && read.Lines[5].Text.Contains(':'),
+                "Overlapping graphics and changed link pixels prevent partial address corrections or reordering");
+        CheckReading(true);
+        CheckReading(false);
     }
 
     private static void CheckOcrFolderRows()

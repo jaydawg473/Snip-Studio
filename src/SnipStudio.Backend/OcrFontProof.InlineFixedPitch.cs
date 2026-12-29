@@ -30,7 +30,7 @@ internal static partial class OcrFontProof
 
     private static TextLineRegion? ReadInlineFixedPitch(Strip strip, CancellationToken token)
     {
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var sample = new Bitmap(128, Cell);
         using var probe = Graphics.FromImage(sample);

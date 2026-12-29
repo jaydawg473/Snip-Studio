@@ -77,6 +77,12 @@ internal static partial class OcrFontProof
             ProtectFormChoices(result, source, token);
             OrderAttachmentHeader(result);
             SeparateCaptionIcon(result, source, token);
+            RecoverTaggedLabels(result, source, token);
+            RecoverInlineIntervals(result, source, token);
+            RecoverPairedReadouts(result, source, token);
+            RecoverPrintedIdentifiers(result, source, token);
+            RecoverPrintedSeparators(result, source, token);
+            RecoverViewerHeader(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
         {
@@ -236,7 +242,7 @@ internal static partial class OcrFontProof
                         (int)(w.Bounds.Top + w.Bounds.Height / 2))))) continue;
                 strips.Add(strip);
             }
-            using var format = StringFormat.GenericTypographic;
+            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
             format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
             RecoverInternalGaps(result, source, strips, format, token);
             if (Identify(strips, format, token) is not { } face)

@@ -55,7 +55,7 @@ internal static partial class OcrFontProof
             pending.Add((row, strip, mark, line == null));
         }
         if (pending.Count is 0 or > 32 || samples.Count < 3) return;
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var canvas = new Bitmap(256, Cell);
         using var g = Graphics.FromImage(canvas);

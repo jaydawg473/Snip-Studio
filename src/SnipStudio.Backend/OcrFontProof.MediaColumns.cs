@@ -49,7 +49,7 @@ internal static partial class OcrFontProof
             if(Crop(source,label,crop) is { } name) names.Add(name);
         }
         if(names.Count<3 || names.Max(s=>s.Area.Left)-names.Min(s=>s.Area.Left)>4) return;
-        using var fmt=StringFormat.GenericTypographic;
+        using var fmt=(StringFormat)StringFormat.GenericTypographic.Clone();
         fmt.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         if(Identify(names,fmt,token) is not { } face) return;
         using var font=new Font(face.Family,face.Size,GraphicsUnit.Pixel);

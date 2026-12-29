@@ -105,7 +105,7 @@ internal static partial class OcrFontProof
         using var g = Graphics.FromImage(canvas);
         using var sample = new Bitmap(96,Cell);
         using var probe = Graphics.FromImage(sample);
-        using var fmt = StringFormat.GenericTypographic;
+        using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
         fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         var budget = new WorkBudget { Nodes = 44000, Renders=600 };
         var atlases = new Dictionary<(string,int,FontStyle,byte,byte),Atlas>();

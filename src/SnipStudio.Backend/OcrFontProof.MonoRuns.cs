@@ -14,7 +14,8 @@ internal static partial class OcrFontProof
 {
     // Windows text controls advance in integral cells. Editors can instead
     // position each run independently with fractional advances and guides.
-    internal static bool TryReadMonoRows(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    internal static bool TryReadMonoRows(TextRecognitionResult result, Bitmap source, CancellationToken token,
+        WinUI.Backend.OcrMonospace.GreenPlane? plane = null)
     {
         token.ThrowIfCancellationRequested();
         if (!result.Available || result.DetectedGrid != null || result.Lines.Count is < 3 or > 160 ||
@@ -24,11 +25,12 @@ internal static partial class OcrFontProof
         try
         {
             if (TryNativeEditor(result, source, token)) return true;
-            if (TryEditorZone(result, source, token)) return true;
+            var pixels = plane?.Read(source) ?? WinUI.Backend.OcrMonospace.Green(source);
+            if (TryEditorZone(result, source, pixels, token)) return true;
             var guides = new Dictionary<Strip,List<MonoGuide>>();
-            var runs = MonoStrips(source, guides, token);
+            var runs = MonoStrips(source, pixels, guides, token);
             if (runs == null || runs.Count is < 3 or > 64) return false;
-            using var fmt = StringFormat.GenericTypographic;
+            using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
             fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
             using var canvas = new Bitmap(source.Width + 64, Cell);
             using var g = Graphics.FromImage(canvas);
@@ -46,7 +48,8 @@ internal static partial class OcrFontProof
                 (result.Lines.Any(l=>l.Text.Contains('\\')) ||
                  result.Lines.Count(l=>l.Text.IndexOfAny(['(', '{', '[', '=', ';'])>=0)>=2);
             if ((labels.Count>0 || plainPanel) && guides.Values.All(v=>v.Count==0) &&
-                ScaledEditor(runs,fmt,raster,token) is { } body &&
+                ScaledEditor(runs,fmt,raster,token,consoleRead:plainPanel && labels.Count==0 ?
+                    result.RecoveryRawText : null) is { } body &&
                 CoversOriginal(result,body.Concat(labels)))
             {
                 token.ThrowIfCancellationRequested();
@@ -547,7 +550,7 @@ internal static partial class OcrFontProof
 
     private static List<TextLineRegion>? ScaledEditor(List<Strip> runs,StringFormat format,MonoRaster raster,
         CancellationToken token, bool independentCells=false,TextRecognitionResult? panelBody=null,
-        bool fractionalSizes=false)
+        bool fractionalSizes=false,string? consoleRead=null)
     {
         var first=runs.MaxBy(s=>s.W)!;
         if (first.H<12 || first.W<100) return null;
@@ -555,6 +558,8 @@ internal static partial class OcrFontProof
         using var g=Graphics.FromImage(canvas);
         var center=runs.Select(s=>s.H).Order().ElementAt(runs.Count/2)*1.1;
         var ordered=runs.OrderByDescending(r=>r.W).ToArray();
+        var support=consoleRead is not { Length: >0 and <=16384 } ? null :
+            consoleRead.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
         var sizes=Enumerable.Range(13,15).Select(n=>fractionalSizes ? n+.5f : n).OrderBy(n=>Math.Abs(n-center));
         string[] families=["Consolas","Cascadia Mono","Lucida Console"];
         // Digits alone have no descenders. Search the taller em sizes for
@@ -586,13 +591,22 @@ internal static partial class OcrFontProof
                     grids.Add(key,glyphs);
                 }
                 int previous=edges?.Count??0;
-                if (PhaseLine(s,glyphs,nominal,token,edges) is not { } line) break;
-                if (confirmed && edges!=null && edges.Count>previous)
+                if (PhaseLine(s,glyphs,nominal,token,edges,support!=null) is not { } line) break;
+                // A ClearType edge inside a symbol can round differently
+                // between captures. Allow one such shade in the whole
+                // viewport only when the independent read confirms the
+                // entire row. Never relax digit or stem matching here.
+                if (support!=null && edges!=null && edges.Count>previous &&
+                    !char.IsAsciiLetter(edges[previous].Letter))
+                    confirmed=line.Line.Text.Length>=10 && support.Contains(line.Line.Text);
+                if (confirmed && panelBody!=null && edges!=null && edges.Count>previous)
                     confirmed=line.Line.Text.Length>=10 &&
                         ConfirmPanelLine(panelBody!,line.Line,edges[previous].Column);
                 lines.Add(line);
             }
             if (lines.Count!=runs.Count || lines[0].Line.Text.Length<10) continue;
+            if (support!=null && edges!=null && edges.Any(edge=>!char.IsAsciiLetter(edge.Letter)) &&
+                (edges.Count!=1 || lines.Any(l=>l.Line.Text.Contains("  ",StringComparison.Ordinal)))) continue;
             // A single shade requires a confirmed row. A pair requires
             // both rows independently confirmed and the same letter edge
             // at two fractional positions. Preserve the existing repeated
@@ -632,7 +646,7 @@ internal static partial class OcrFontProof
     }
 
     private static (TextLineRegion Line,float X,float Last)? PhaseLine(Strip s,List<PhaseGlyph> glyphs,
-        float pitch,CancellationToken token,List<EdgeShade>? edges=null)
+        float pitch,CancellationToken token,List<EdgeShade>? edges=null,bool symbolEdges=false)
     {
         var row=new TextLineRegion { Bounds=s.Area,Text="" };
         EdgeShade? rowEdge=null;
@@ -670,7 +684,8 @@ internal static partial class OcrFontProof
                     byte v=y<y0 || y>=y0+glyph.Height ? s.Paper : glyph.Ink[(y-y0)*glyph.Width+k];
                     byte observed=s.Ink[y*s.W+x+k];
                     if (v==observed) continue;
-                    if (edges==null || edge!=null || rowEdge!=null || !char.IsAsciiLetter(glyph.Value) ||
+                    if (edges==null || edge!=null || rowEdge!=null ||
+                        !char.IsAsciiLetter(glyph.Value) && (!symbolEdges || char.IsAsciiDigit(glyph.Value)) ||
                         k==0 || k==glyph.Width-1 || y<=y0 || y>=y0+glyph.Height-1 ||
                         !SameInk(v,observed,s)) { ok=false; break; }
                     edge=new(glyph.Value,k,y-y0,glyph.Bearing,Math.Sign(observed-v),row.Text.Length+gap);
@@ -755,11 +770,10 @@ internal static partial class OcrFontProof
 
     private readonly record struct MonoGuide(int X,int Height,byte Shade);
 
-    private static List<Strip>? MonoStrips(Bitmap image,Dictionary<Strip,List<MonoGuide>> guides,
+    private static List<Strip>? MonoStrips(Bitmap image, byte[] pixels, Dictionary<Strip,List<MonoGuide>> guides,
         CancellationToken token)
     {
         int w = image.Width, h = image.Height;
-        var pixels = WinUI.Backend.OcrMonospace.Green(image);
         var bg = new byte[h];
         var counts = new int[256];
         for (int y=0; y<h; y++)

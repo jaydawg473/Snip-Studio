@@ -98,7 +98,7 @@ internal static partial class OcrFontProof
             result.Lines.Any(l => !strips.Any(s => l.Bounds.IntersectsWith(s.Area)))) return false;
         using var canvas = new Bitmap(832,Cell);
         using var g = Graphics.FromImage(canvas);
-        using var fmt = StringFormat.GenericTypographic;
+        using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
         fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var face = strips.Where(s => s.Row.Text.Length >= 4).Take(3)
             .Select(s => FindCellFont(s,canvas,g,token)).FirstOrDefault(f => f != null);

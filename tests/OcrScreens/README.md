@@ -36,8 +36,9 @@ Sets B–Q contain 182 synthetic Windows screenshots labeled independently befor
 * S (12) is a separate synthetic holdout created after the first R run. Its 289 reference text entries and 214 table cells were frozen on 2026-12-29. First run on fa6a887 passed 6 of 12 complete screens.
 * T (12) and U (12) cover multi-column screens, mixed file icons, code, prices, forms and alternating table rows. Both sets were drawn offline at 96, 120 or 144 DPI and frozen on 2026-12-29 before either run. T has 294 text regions including 214 cells and U has 293 regions including 215 cells. T passed 5/12 on 778e76b. U passed 3/12 on the source used for a1c3aa0. Subsequent runs on those sets measure regressions.
 * V (12) adds UI scenes with new labels and combinations of controls. W (12) uses independently generated offscreen Windows controls. Both banks were frozen on 2026-12-29 and first scored together on a8cdb88. V passed 4/12, W passed 3/12. The combined 7/24 missed the 22/24 target. Both sets are now development regressions. Keep the original results separate from subsequent improvements.
+* X (12) combines independent desktop scenes at 96–144 DPI with a downsampled, grainy printed tag. Its original 2026-12-29 run on 13d7e86 passed 0/12 at the same strict threshold. Examples include a dropped percentage in paired readouts, a close button interpreted as a letter, and a misread serial number. Retests on these images are development results.
 
-Run all eighteen sets separately with different output folders. Set `$set` to B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R or S. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
+Run all 23 sets separately with different output folders. Set `$set` to each letter from B through X. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
 
 Use PowerShell 7 and the signed migration checks with the release OCR bundle. Choose a new output directory outside the installation.
 

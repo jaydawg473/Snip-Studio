@@ -26,11 +26,12 @@ internal static partial class Program
         {
             using var image = new Bitmap(340, 48);
             using (var g = Graphics.FromImage(image))
-            using (var format = StringFormat.GenericTypographic)
+            using (var format = (StringFormat)StringFormat.GenericTypographic.Clone())
             using (var font = new Font("Arial", 15, GraphicsUnit.Pixel))
             {
                 g.Clear(Color.White);
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                format.Alignment = format.LineAlignment = StringAlignment.Near;
                 g.DrawString(source, font, Brushes.Black, 14, 12, format);
             }
             Rectangle bounds = Rectangle.Empty;

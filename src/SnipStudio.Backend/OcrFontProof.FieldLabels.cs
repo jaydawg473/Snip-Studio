@@ -28,6 +28,7 @@ internal static partial class OcrFontProof
             rows[^1].Add(line);
         }
         foreach (var row in rows) row.Sort((a,b) => a.Bounds.Left.CompareTo(b.Bounds.Left));
+        if (RecoverAddressFields(result, source, rows, token)) return;
         var frame = new Rectangle(Point.Empty, source.Size);
         for (int i = 0; i + 2 < rows.Count; i++)
         {
@@ -90,7 +91,7 @@ internal static partial class OcrFontProof
     {
         using var canvas = new Bitmap(256, Cell);
         using var g = Graphics.FromImage(canvas);
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         double estimated = seeds.Average(s => s.H) * 1.2;
         var budget = new WorkBudget();

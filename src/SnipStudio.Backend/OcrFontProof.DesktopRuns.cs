@@ -471,7 +471,7 @@ internal static partial class OcrFontProof
         if (retry == null) ProtectLeadingControls(result,image,token);
         using var canvas = new Bitmap(96,Cell);
         using var g = Graphics.FromImage(canvas);
-        using var fmt = StringFormat.GenericTypographic;
+        using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
         fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         var prior = new List<DesktopFace>();
         var atlases = new Dictionary<(DesktopFace,byte,byte),Atlas>();

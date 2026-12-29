@@ -194,7 +194,7 @@ public sealed partial class MainWindow
     {
         if (busy || closed || closePending || applicationExitPending) return Task.CompletedTask;
         return recordingCaptureMode ? BeginRecordingCaptureAsync()
-            : CaptureAsync(selectedScreenshotMode.Kind, selectedScreenshotMode.Scrolling);
+            : CaptureAsync(selectedScreenshotMode.Kind, selectedScreenshotMode.Scrolling, fromEditorNew: true);
     }
 
     private void OnScreenshotModeClicked(object sender, RoutedEventArgs args)
@@ -317,7 +317,7 @@ public sealed partial class MainWindow
         await CaptureAsync(selectedScreenshotMode.Kind, scrolling: false, includeOpenSnips: true);
 
     private async Task CaptureAsync(CaptureKind kind, bool scrolling, bool includeOpenSnips = false,
-        int? delayOverride = null)
+        int? delayOverride = null, bool fromEditorNew = false)
     {
         await RunActionAsync(scrolling ? "Choose the scrolling area…" : "Preparing capture…", async () =>
         {
@@ -328,14 +328,15 @@ public sealed partial class MainWindow
             }
             bool editorWasVisible = AppWindow.IsVisible;
             bool newWindow = DirectCapture.NeedsAnotherEditor(session.HasImage, preferences);
-            if (!newWindow && !await ConfirmSaveChangesAsync(ShouldPromptToSave(), revealOwner: true)) return false;
+            bool prompt = !newWindow && ShouldPromptToSave();
+            if (prompt && !await ConfirmSaveChangesAsync(true, revealOwner: true)) return false;
             // Settings is a valid screenshot target. Only recording hides it.
             List<nint> hiddenWindows = OpenOcrToolWindowHandles().ToList();
             if (!includeOpenSnips)
                 foreach (MainWindow editor in editorWindows)
                     if (editor != this && !editor.closed) hiddenWindows.Add(editor.WindowHandle);
             var request = DirectCapture.CreateRequest(preferences, kind, delayOverride ?? ScreenshotDelaySeconds,
-                WindowHandle, includeOpenSnips, hiddenWindows);
+                WindowHandle, includeOpenSnips, hiddenWindows, fromEditorNew && !prompt);
             CapturedImage? capture = null;
             bool failed = false;
             try

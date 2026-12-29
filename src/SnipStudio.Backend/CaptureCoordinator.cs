@@ -344,34 +344,59 @@ public static partial class CaptureCoordinator
     // A visible editor can be hidden without an animation. Shell menus and
     // the countdown HUD have their own transitions that we cannot suppress.
     internal static bool NeedsTransitionWait(CaptureRequest request, bool hidVisibleOwner, bool transitionsSuppressed) =>
-        request.DelaySeconds != 0 || request.KeepOwnerVisible || request.OwnerWindow == 0 ||
+        !request.FromEditorNew || request.DelaySeconds != 0 || request.KeepOwnerVisible || request.OwnerWindow == 0 ||
         !hidVisibleOwner || !transitionsSuppressed;
 
-    internal static async Task SettleCompositorAsync(CancellationToken token, bool waitForTransition)
+    internal static Task SettleCompositorAsync(CancellationToken token, bool waitForTransition) =>
+        WaitForFreshFrameAsync(token, waitForTransition, QueueFlush, Task.Delay);
+
+    internal static async Task WaitForFreshFrameAsync(CancellationToken token, bool waitForTransition,
+        Func<(Task<int> Frame, bool Fresh)> queue, Func<int, CancellationToken, Task> delay)
     {
         const int animationGraceMs = 220;
         token.ThrowIfCancellationRequested();
-        if (waitForTransition) await Task.Delay(animationGraceMs, token);
-        Task<int> pending;
+        if (waitForTransition) await delay(animationGraceMs, token);
+        var started = Stopwatch.GetTimestamp();
+        int result;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var (frame, fresh) = queue();
+            var remaining = TimeSpan.FromSeconds(2) - Stopwatch.GetElapsedTime(started);
+            try
+            {
+                if (remaining <= TimeSpan.Zero) throw new TimeoutException();
+                result = await frame.WaitAsync(remaining, token);
+            }
+            catch (TimeoutException)
+            {
+                throw new TimeoutException("The Windows compositor did not settle within two seconds. Your previous image is kept.");
+            }
+            // A canceled capture may still have a native flush in flight.
+            // Drain it before requesting a frame that follows this window hide.
+            if (fresh) break;
+        }
+        if (result != 0 && !waitForTransition) await delay(animationGraceMs, token);
+        token.ThrowIfCancellationRequested();
+    }
+
+    private static (Task<int> Frame, bool Fresh) QueueFlush()
+    {
         lock (flushGate)
         {
-            if (compositorFlush is null || compositorFlush.IsCompleted)
-                compositorFlush = Task.Run(FlushComposition);
-            pending = compositorFlush;
+            if (compositorFlush is { IsCompleted: false }) return (compositorFlush, false);
+            compositorFlush = Task.Run(FlushComposition);
+            return (compositorFlush, true);
         }
-        int result;
-        try { result = await pending.WaitAsync(TimeSpan.FromSeconds(2), token); }
-        catch (TimeoutException) { throw new TimeoutException("The Windows compositor did not settle within two seconds. Your previous image is kept."); }
-        // If composition was unavailable, retain the old conservative delay.
-        if (result < 0 && !waitForTransition) await Task.Delay(animationGraceMs, token);
-        token.ThrowIfCancellationRequested();
     }
 
     private static int FlushComposition()
     {
         try { return DwmFlush(); }
-        catch (DllNotFoundException) { return 0; }
-        catch (EntryPointNotFoundException) { return 0; }
+        // A positive status allows the legacy synchronous path to continue,
+        // while requesting the full grace period for an immediate screenshot.
+        catch (DllNotFoundException) { return 1; }
+        catch (EntryPointNotFoundException) { return 1; }
     }
 
     private static void FlushCompositionBounded()
@@ -467,7 +492,7 @@ public static partial class CaptureCoordinator
         }
     }
 
-    private sealed class HiddenCaptureOwner : IDisposable
+    internal sealed class HiddenCaptureOwner : IDisposable
     {
         private readonly nint window;
         private readonly uint thread;
@@ -475,19 +500,42 @@ public static partial class CaptureCoordinator
         private readonly bool wasVisible;
         private readonly bool changedTransitions;
         private readonly int transitions;
+        private const int TransitionsForceDisabled = 3;
+
         private HiddenCaptureOwner(nint handle)
         {
             window = handle;
             if (handle == 0) return;
             thread = GetWindowThreadProcessId(handle, out process);
             wasVisible = IsWindowVisible(handle);
-            if (DwmGetWindowAttribute(handle, 3, out transitions, sizeof(int)) == 0)
-            {
-                int disabled = 1;
-                changedTransitions = DwmSetWindowAttribute(handle, 3, ref disabled, sizeof(int)) == 0;
-            }
+            // This flag is documented for setting. Some compositors reject
+            // the read even when writes work. On our own validated editor and
+            // OCR windows the normal policy is transitions enabled.
+            transitions = ReadTransitionSetting(handle) ?? 0;
+            changedTransitions = SetTransitionSetting(handle, 1);
             if (wasVisible) _ = ShowWindowAsync(window, 0);
         }
+
+        internal static int? ReadTransitionSetting(nint handle)
+        {
+            try
+            {
+                return DwmGetWindowAttribute(handle, TransitionsForceDisabled, out int value, sizeof(int)) == 0
+                    ? value : null;
+            }
+            catch (DllNotFoundException) { return null; }
+            catch (EntryPointNotFoundException) { return null; }
+        }
+
+        private static bool SetTransitionSetting(nint handle, int value)
+        {
+            try { return DwmSetWindowAttribute(handle, TransitionsForceDisabled, ref value, sizeof(int)) == 0; }
+            catch (DllNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+
+        internal bool SuppressionApplied => changedTransitions;
+
         internal static void ValidateWindow(nint handle)
         {
             if (handle == 0) return;
@@ -508,11 +556,7 @@ public static partial class CaptureCoordinator
         public void Dispose()
         {
             if (!IsSameWindow) return;
-            if (changedTransitions)
-            {
-                int previous = transitions;
-                _ = DwmSetWindowAttribute(window, 3, ref previous, sizeof(int));
-            }
+            if (changedTransitions) _ = SetTransitionSetting(window, transitions);
             if (wasVisible) _ = ShowWindowAsync(window, 8); // SW_SHOWNA preserves the current placement without taking focus.
         }
         [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindow(nint window);

@@ -58,9 +58,9 @@ internal static partial class OcrFontProof
         if (pending.Count is 0 or > 6 || seeds.Count < 2) return;
         using var canvas = new Bitmap(right - left + 64, Cell);
         using var g = Graphics.FromImage(canvas);
-        using var typographic = StringFormat.GenericTypographic;
+        using var typographic = (StringFormat)StringFormat.GenericTypographic.Clone();
         typographic.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-        using var label = StringFormat.GenericDefault;
+        using var label = (StringFormat)StringFormat.GenericDefault.Clone();
         label.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
         var budget = new WorkBudget();
         double estimate = seeds.Average(s => s.H) * 1.12;

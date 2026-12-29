@@ -82,7 +82,7 @@ internal static partial class OcrFontProof
         var samples = ids.DistinctBy(l => l.Text).Take(4).Concat(amounts.Take(2))
             .Select(Read).OfType<Strip>().ToArray();
         if (samples.Length == 0) return;
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var canvas = new Bitmap(1024, Cell);
         using var g = Graphics.FromImage(canvas);

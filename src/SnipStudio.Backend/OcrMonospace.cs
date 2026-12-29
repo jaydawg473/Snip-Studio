@@ -23,10 +23,22 @@ internal static class OcrMonospace
     private sealed record Glyph(char Value, uint[] Columns);
     private sealed record Alphabet(double Advance, Glyph[] Glyphs, int Width);
 
-    internal static List<Line>? TryRead(Recognition primary, Bitmap image, CancellationToken token)
+    // The recognition snapshot stays immutable across sequential probes.
+    // The OCR evidence can change, so reuse only this channel, never a
+    // recognition result or a trial raster, even one with the same size.
+    internal sealed class GreenPlane(Bitmap snapshot)
+    {
+        private byte[]? pixels;
+        internal bool IsValueCreated => pixels != null;
+        internal byte[] Read(Bitmap image) =>
+            ReferenceEquals(image, snapshot) ? (pixels ??= Green(image)) : Green(image);
+    }
+
+    internal static List<Line>? TryRead(Recognition primary, Bitmap image, CancellationToken token,
+        GreenPlane? plane = null)
     {
         token.ThrowIfCancellationRequested();
-        try { return MatchImage(primary, image, token); }
+        try { return MatchImage(primary, image, token, plane); }
         catch (Exception e) when (e is ArgumentException or ExternalException or InvalidOperationException)
         {
             // Missing font resources or an unsupported bitmap must not discard the native read.
@@ -34,14 +46,14 @@ internal static class OcrMonospace
         }
     }
 
-    private static List<Line>? MatchImage(Recognition primary, Bitmap image, CancellationToken token)
+    private static List<Line>? MatchImage(Recognition primary, Bitmap image, CancellationToken token, GreenPlane? plane)
     {
         if (!primary.Available || primary.DetectedGrid != null || primary.ProtectedGraphics.Count != 0 ||
             primary.Lines.Count is < 2 or > 256 || image.Width > 2560 || image.Height > 1440 ||
             primary.Lines.Any(l => !l.ExcludedGraphicBounds.IsEmpty || !l.RecognitionClipBounds.IsEmpty) ||
             !primary.Lines.Any(l => l.Text.IndexOfAny([';', '(', '{', '=', '[', '$', '"', ')', '_']) >= 0)) return null;
 
-        byte[] pixels = Green(image);
+        byte[] pixels = plane?.Read(image) ?? Green(image);
         int bg = pixels[0];
         int fg = bg > 127 ? pixels.Min() : pixels.Max();
         if (Math.Abs(fg - bg) < 80) return null;

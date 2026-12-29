@@ -154,6 +154,11 @@ internal static partial class Program
         Check(!DirectCapture.TryParse(["studio", "--record", "8"], out _) &&
             !DirectCapture.TryParse(["studio", "--capture", "3", "extra"], out _),
             "Malformed commands cannot trigger a quick capture");
+        var editor = DirectCapture.CreateRequest(settings, CaptureKind.Rectangle, 0, 42, fromEditorNew: true);
+        var shell = DirectCapture.CreateRequest(settings, CaptureKind.Rectangle, 0, 42);
+        Check(!CaptureCoordinator.NeedsTransitionWait(editor, true, true) &&
+            CaptureCoordinator.NeedsTransitionWait(shell, true, true),
+            "Only direct editor New skips the animation grace even when taskbar dispatch reuses the same window");
         var existing = DirectCapture.CreateRequest(settings, CaptureKind.Window, 5, 42, true, [66, 77]);
         Check(existing.OwnerWindow == 42 && existing.KeepOwnerVisible && existing.Kind == CaptureKind.Window &&
             existing.AdditionalWindowsToHide.SequenceEqual(new nint[] { 66, 77 }) && settings.CaptureDelaySeconds == 10,

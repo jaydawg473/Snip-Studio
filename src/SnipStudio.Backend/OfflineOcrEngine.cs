@@ -58,7 +58,8 @@ internal static partial class OfflineOcrEngine
                     return primary;
                 // A full pixel match already supplies an independent read of every
                 // visible code row. Skip the model worker only on complete matches.
-                var verified = OcrMonospace.TryRead(primary, snapshot, token);
+                var monoPlane = new OcrMonospace.GreenPlane(snapshot);
+                var verified = OcrMonospace.TryRead(primary, snapshot, token, monoPlane);
                 if (verified != null)
                 {
                     token.ThrowIfCancellationRequested();
@@ -66,7 +67,7 @@ internal static partial class OfflineOcrEngine
                     primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-grid";
                     return primary;
                 }
-                if (OcrFontProof.TryVerifyPanel(primary, snapshot, token))
+                if (OcrFontProof.TryVerifyPanel(primary, snapshot, token, monoPlane))
                 {
                     token.ThrowIfCancellationRequested();
                     OcrFontProof.FinishWindow(primary, snapshot, token);
@@ -119,8 +120,8 @@ internal static partial class OfflineOcrEngine
                 token.ThrowIfCancellationRequested();
                 NativeRecovery.RecoverSpacedFilenameExtensions(primary, snapshot, token);
                 global::SnipStudio.OcrPunctuationRecovery.Recover(primary, snapshot, token);
-                var reading = OcrMonospace.TryRead(primary, snapshot, token);
-                bool verifiedMono = reading == null && OcrFontProof.TryReadMonoRows(primary, snapshot, token);
+                var reading = OcrMonospace.TryRead(primary, snapshot, token, monoPlane);
+                bool verifiedMono = reading == null && OcrFontProof.TryReadMonoRows(primary, snapshot, token, monoPlane);
                 if (!verifiedMono && (reading ?? OcrCodeLayout.TryArrange(primary)) is { } code)
                 {
                     ApplyCode(primary, code);

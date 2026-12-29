@@ -89,12 +89,13 @@ internal readonly record struct DirectCapture(bool Recording, int Seconds)
     }
 
     internal static CaptureRequest CreateRequest(DesktopPreferences preferences, CaptureKind kind, int seconds,
-        nint owner = default, bool keepVisible = false, IReadOnlyList<nint>? hidden = null) => new()
+        nint owner = default, bool keepVisible = false, IReadOnlyList<nint>? hidden = null, bool fromEditorNew = false) => new()
     {
         Kind = kind,
         DelaySeconds = seconds,
         OwnerWindow = owner,
         KeepOwnerVisible = keepVisible,
+        FromEditorNew = fromEditorNew,
         AdditionalWindowsToHide = hidden ?? Array.Empty<nint>(),
         UseHdrColorCorrection = preferences.UseHdrColorCorrection,
         HideTaskbars = preferences.HideTaskbars,

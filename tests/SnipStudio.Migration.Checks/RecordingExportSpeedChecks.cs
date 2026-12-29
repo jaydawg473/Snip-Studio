@@ -43,8 +43,30 @@ internal static partial class Program
         return failure is null ? 0 : 1;
     }
 
+    private static void CheckExportBorders()
+    {
+        using var frame = new Bitmap(192, 108, PixelFormat.Format32bppRgb);
+        using var resized = new Bitmap(128, 72, PixelFormat.Format32bppRgb);
+        using var scaler = Graphics.FromImage(resized);
+        using var sampling = VideoTrimService.CreateExportSampling(scaler);
+        // The output must retain the entire solid field, including corners,
+        // regardless of the edge pixels left by the preceding frame.
+        foreach (var color in new[] { Color.White, Color.Black, Color.White })
+        {
+            using (var source = Graphics.FromImage(frame)) source.Clear(color);
+            VideoTrimService.ScaleExportFrame(scaler, frame, resized.Size, sampling);
+            scaler.Flush();
+            int errors = 0;
+            for (int y = 0; y < resized.Height; ++y)
+                for (int x = 0; x < resized.Width; ++x)
+                    if (resized.GetPixel(x, y).ToArgb() != color.ToArgb()) ++errors;
+            Check(errors == 0, $"A scaled {color.Name} frame has no history or dark border, got {errors} bad pixels");
+        }
+    }
+
     private static async Task CheckRecordingExportSpeedAsync(string output, List<object> observed, CancellationToken budget)
     {
+        CheckExportBorders();
         string source = Path.Combine(output, "numbered-1080p30.mp4");
         WriteNumberedRecording(source, budget);
         string hash = VideoSmokeHash(source);

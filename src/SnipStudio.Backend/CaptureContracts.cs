@@ -12,6 +12,8 @@ public sealed class CaptureRequest
 {
     public nint OwnerWindow { get; init; }
     public bool KeepOwnerVisible { get; init; }
+    /// <summary>True for New or Ctrl+N directly in the editor, with no menu or dialog to dismiss.</summary>
+    public bool FromEditorNew { get; init; }
     public IReadOnlyList<nint> AdditionalWindowsToHide { get; init; } = Array.Empty<nint>();
     public CaptureKind Kind { get; init; } = CaptureKind.Rectangle;
     /// <summary>Interactive screenshots offer capture modes on the overlay by default.</summary>

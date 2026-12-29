@@ -187,12 +187,23 @@ internal static partial class Program
         await CheckEndpointPropertiesAsync();
         completedGroups.Add("Line and arrow endpoints plus styling commit as one undoable edit");
         await CheckCaptureReadyAsync();
+        using var originalTextFormat = (StringFormat)StringFormat.GenericTypographic.Clone();
         CheckOcrDtoOwnership();
         CheckOcrVerticalReadingOrder();
         CheckOcrProgressReadingOrder();
         CheckNativeAlternates();
+        CheckTaggedLabels();
         CheckOcrFieldLabels();
+        CheckOcrInlineIntervals();
+        CheckPairedReadouts();
+        CheckOcrGreenPlanes();
+        CheckPrintedIdentifiers();
+        CheckOcrPrintedSeparators();
         CheckMoneyRuns();
+        CheckViewerHeader();
+        using var afterOcr = StringFormat.GenericTypographic;
+        Check(afterOcr.Alignment == originalTextFormat.Alignment && afterOcr.LineAlignment == originalTextFormat.LineAlignment &&
+            afterOcr.FormatFlags == originalTextFormat.FormatFlags, "OCR does not mutate the shared text layout defaults for later snips");
         CheckOcrFieldLayout();
         CheckOcrChatGraphics();
         completedGroups.Add("Public OCR line and word ownership and exact strings");

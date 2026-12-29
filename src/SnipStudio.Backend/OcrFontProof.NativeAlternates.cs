@@ -149,7 +149,7 @@ internal static partial class OcrFontProof
     private static string? ReadMergedEnding(Strip strip, CancellationToken token)
     {
         if (strip.W is < 24 or > 240 || strip.H is < 8 or > 24) return null;
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         using var canvas = new Bitmap(strip.W + 48, Cell);
         using var g = Graphics.FromImage(canvas);
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
@@ -211,7 +211,7 @@ internal static partial class OcrFontProof
     private static (string Value, List<TextWordRegion>? Words)? VerifyNativeVariant(
         Strip strip, string[] choices, CancellationToken token)
     {
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using var standard = StringFormat.GenericDefault;
         using var canvas = new Bitmap(strip.W + 64, Cell);

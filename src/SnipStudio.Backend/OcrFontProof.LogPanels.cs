@@ -11,11 +11,10 @@ internal static partial class OcrFontProof
 {
     // Tinted rows in a log can have a one-pixel blended edge. Separate
     // the surrounding controls and verify every character on the body grid.
-    private static bool TryInsetLog(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    private static bool TryInsetLog(TextRecognitionResult result, Bitmap image, byte[] pixels, CancellationToken token)
     {
         int w=image.Width, h=image.Height;
         if (result.Lines.Count<10 || result.Lines.Count(l=>l.Text.Contains(':'))<4) return false;
-        var pixels=WinUI.Backend.OcrMonospace.Green(image);
         byte At(int x,int y)=>pixels[y*w+x];
         int top=0, bottom=h;
         for (int y=1;y<h;y++)
@@ -77,7 +76,7 @@ internal static partial class OcrFontProof
         }
         if (runs.Count<5 || runs.Select(s=>s.Paper).Distinct().Count()>3 ||
             runs.Max(s=>s.Area.Left)-runs.Min(s=>s.Area.Left)>3) return false;
-        using var format=StringFormat.GenericTypographic;
+        using var format=(StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         var raster=new MonoRaster(w+64);
         var decoded=ScaledEditor(runs,format,raster,token,panelBody:body)

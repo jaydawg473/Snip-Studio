@@ -18,6 +18,7 @@ internal static partial class OcrFontProof
         var lines = result.Lines;
         if (result.IsCodeLayout || result.DetectedGrid != null || lines.Count is < 2 or > 80 ||
             Math.Abs(result.TextAngle ?? 0) > 1 || result.ProtectedGraphics.Count > 400) return;
+        ProtectDrawnClose(result, source, token);
         var buttons = new List<(TextLineRegion Line, Rectangle Mark, int Accent)>();
         int probes = 0;
         foreach (var line in lines)

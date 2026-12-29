@@ -381,6 +381,24 @@ namespace SnipStudio
             return fullPath;
         }
 
+        // A scaled pixel near the edge samples outside the bitmap. Mirror the
+        // current frame there so the reusable target cannot leak an older frame.
+        internal static ImageAttributes CreateExportSampling(Graphics scaler)
+        {
+            scaler.CompositingMode = CompositingMode.SourceCopy;
+            scaler.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            scaler.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            var sampling = new ImageAttributes();
+            sampling.SetWrapMode(WrapMode.TileFlipXY);
+            return sampling;
+        }
+
+        internal static void ScaleExportFrame(Graphics scaler, Bitmap frame, Size size, ImageAttributes sampling)
+        {
+            scaler.DrawImage(frame, new Rectangle(Point.Empty, size), 0, 0, frame.Width, frame.Height,
+                GraphicsUnit.Pixel, sampling);
+        }
+
         private static void TrimCore(string source, string destination, long start, long end, VideoExportPlan export,
             CancellationToken cancellationToken, IProgress<double> progress, bool enforceTargetLimit, Action<string> publish)
         {
@@ -411,8 +429,8 @@ namespace SnipStudio
                     using (Bitmap frame = new Bitmap(metadata.Width, metadata.Height, PixelFormat.Format32bppRgb))
                     using (Bitmap resized = export == null ? null : new Bitmap(outputWidth, outputHeight, PixelFormat.Format32bppRgb))
                     using (Graphics scaler = resized == null ? null : Graphics.FromImage(resized))
+                    using (ImageAttributes sampling = scaler == null ? null : CreateExportSampling(scaler))
                     {
-                        if (scaler != null) { scaler.InterpolationMode = InterpolationMode.HighQualityBicubic; scaler.PixelOffsetMode = PixelOffsetMode.HighQuality; }
                         bool videoDone = false, audioDone = !metadata.HasAudio;
                         int emptySamples = 0;
                         // Carry fractional ticks so the nth output position is ceil(n * ticks / fps).
@@ -464,7 +482,7 @@ namespace SnipStudio
                                             if (export == null) writer.WriteVideo(frame, effectiveStart - start, effectiveEnd - effectiveStart);
                                             else
                                             {
-                                                scaler.DrawImage(frame, new Rectangle(0, 0, outputWidth, outputHeight), 0, 0, frame.Width, frame.Height, GraphicsUnit.Pixel);
+                                                ScaleExportFrame(scaler, frame, resized.Size, sampling);
                                                 if (nextVideoTime < effectiveStart - start)
                                                 {
                                                     nextVideoTime = effectiveStart - start;

@@ -50,7 +50,7 @@ internal static partial class OcrFontProof
         if (targets.Length == 0) return;
         using var canvas = new Bitmap(1200, Cell);
         using var g = Graphics.FromImage(canvas);
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         var budget = new WorkBudget();
         int reads = 0;
@@ -169,7 +169,7 @@ internal static partial class OcrFontProof
             using var canvas = new Bitmap(run.W+64,Cell);
             using var g = Graphics.FromImage(canvas);
             using var brush = new SolidBrush(Gray(run.Pen));
-            using var format = StringFormat.GenericTypographic;
+            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             bool Matches(string value, Font font)
             {

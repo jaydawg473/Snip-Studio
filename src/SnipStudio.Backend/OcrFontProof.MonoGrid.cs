@@ -104,7 +104,7 @@ internal static partial class OcrFontProof
             }
             if (cells.Count-before<2) return false;
         }
-        using var format=StringFormat.GenericTypographic;
+        using var format=(StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         var raster=new MonoRaster(width+64);
         var lines=ReadMonoGridCells(cells,columns,format,raster,token);

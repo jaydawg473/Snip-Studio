@@ -198,7 +198,7 @@ internal static partial class OcrFontProof
             if (box.Width >= 10 && box.Height is >= 8 and <= 36 && Crop(source,size,box) is { } sample)
                 samples.Add(sample);
         }
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         if (samples.Count < 3 || Identify(samples,format,token) is not { } face) return;
         var alphabets = new Dictionary<(byte,byte,FontStyle),Atlas>();
@@ -385,7 +385,7 @@ internal static partial class OcrFontProof
         var frame=new Rectangle(Point.Empty,source.Size);
         using var canvas=new Bitmap(1100,Cell);
         using var g=Graphics.FromImage(canvas);
-        using var format=StringFormat.GenericTypographic;
+        using var format=(StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         var budget=new WorkBudget();
         var samples=new List<Strip>();
@@ -571,7 +571,7 @@ internal static partial class OcrFontProof
         if (samples.Count<3) return;
         using var canvas=new Bitmap(256,Cell);
         using var g=Graphics.FromImage(canvas);
-        using var format=StringFormat.GenericTypographic;
+        using var format=(StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags|=StringFormatFlags.MeasureTrailingSpaces;
         var budget=new WorkBudget();
         foreach(var row in missing)

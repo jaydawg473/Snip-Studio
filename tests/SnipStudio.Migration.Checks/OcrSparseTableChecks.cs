@@ -9,7 +9,7 @@ internal static partial class Program
     {
         using var image = new Bitmap(620, 8 * 32);
         using var font = new Font("Segoe UI", 14, GraphicsUnit.Pixel);
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         using (var g = Graphics.FromImage(image)) g.Clear(Color.White);
         // Supply deterministic native cells, exercising the same table
@@ -73,6 +73,79 @@ internal static partial class Program
             read.Lines.Count == 31, "A blank category does not prevent recovery of another row's attachment size");
 
         CheckConditionalCellFill();
+        CheckRuledIdentifiers();
+        CheckMissingCodeColumn();
+    }
+
+    private static void CheckMissingCodeColumn()
+    {
+        using var image = new Bitmap(301, 145, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        using var font = new Font("Tahoma", 11, GraphicsUnit.Pixel);
+        string[] codes = ["Unit", "A-32", "F-17", "D-65", "B-51", "C-78"];
+        var read = new TextRecognitionResult { Available = true };
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
+            TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.Gray);
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            for (int row = 0; row < codes.Length; row++)
+            for (int col = 0; col < 3; col++)
+            {
+                int x = col * 100, y = row * 24;
+                string text = col == 0 ? row == 0 ? "Batch" : $"Lot {20 + row}" :
+                    col == 1 ? codes[row] : row == 0 ? "State" : "New";
+                if (row == 0)
+                {
+                    using var gradient = new System.Drawing.Drawing2D.LinearGradientBrush(
+                        new Rectangle(x, y, 100, 24), Color.White, Color.Gainsboro, 90f);
+                    g.FillRectangle(gradient, x + 1, y + 1, 99, 23);
+                }
+                else g.FillRectangle(row % 2 == 0 ? Brushes.AliceBlue : Brushes.White, x + 1, y + 1, 99, 23);
+                TextRenderer.DrawText(g, text, font, new Rectangle(x + 6, y, 88, 24), Color.Black, flags);
+                if (col == 1 && row == 2) continue;
+                string native = col == 1 && row != 0 ? "7" + text[1..] : text;
+                var box = new Rectangle(x + 6, y + 6, 46, 12);
+                read.Lines.Add(InterruptedLine(native, box, (native, box)));
+            }
+        }
+        read.Text = read.RawText = string.Join(Environment.NewLine, read.Lines.Select(l => l.Text));
+        Check(OcrFontProof.TryVerifyPanel(read, image, CancellationToken.None) &&
+            read.Lines.Where(l => l.Bounds.Left is > 100 and < 200).Select(l => l.Text).SequenceEqual(codes) &&
+            read.RawText.Contains("7-32") && read.Lines.Count == 18,
+            "A neighboring column supplies only a candidate font when no native code was correct");
+    }
+
+    private static void CheckRuledIdentifiers()
+    {
+        using var image = new Bitmap(451, 181, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        using var font = new Font("Calibri", 16, GraphicsUnit.Pixel);
+        using var layout = (StringFormat)StringFormat.GenericTypographic.Clone();
+        layout.FormatFlags |= StringFormatFlags.NoWrap;
+        layout.LineAlignment = StringAlignment.Center;
+        var read = new TextRecognitionResult { Available = true };
+        string[] codes = ["Station", "B3 / inlet", "B5 / outlet", "B9 / pump", "BS / data", "C6 / return"];
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.DarkSlateGray);
+            g.TextRenderingHint = TextRenderingHint.AntiAlias;
+            for (int row = 0; row < codes.Length; row++)
+            for (int column = 0; column < 3; column++)
+            {
+                int x = column * 150, y = row * 30;
+                g.FillRectangle(row % 2 == 0 ? Brushes.AliceBlue : Brushes.White, x + 1, y + 1, 149, 29);
+                string text = column == 0 ? codes[row] : column == 1 ? "Line" : "Pending";
+                g.DrawString(text, font, Brushes.Black, new RectangleF(x + 6, y, 138, 30), layout);
+                string native = row == 2 && column == 0 ? "BS / outlet" : text;
+                var box = new Rectangle(x + 6, y + 6, 94, 18);
+                read.Lines.Add(InterruptedLine(native, box, (native, box)));
+            }
+        }
+        read.Text = read.RawText = string.Join(Environment.NewLine, read.Lines.Select(l => l.Text));
+        OcrFontProof.Recover(read, image, CancellationToken.None);
+        Check(read.Lines.Where(l => l.Bounds.Left < 150).Select(l => l.Text).SequenceEqual(codes) &&
+            read.RawText.Contains("BS / outlet") && read.Lines[6].Words[0].Text.StartsWith("B5"),
+            "A digit is restored only when the full rendered identifier matches, preserving genuine letter pairs");
     }
 
     private static void CheckConditionalCellFill()

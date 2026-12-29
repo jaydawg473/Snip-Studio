@@ -391,7 +391,7 @@ internal static partial class OcrFontProof
         if (runs.Count < 2) return;
         using var canvas = new Bitmap(960, Cell);
         using var g = Graphics.FromImage(canvas);
-        using var format = StringFormat.GenericTypographic;
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         var budget = new WorkBudget();
         int attempts = 0;
