@@ -216,12 +216,11 @@
                 </AppBarToggleButton>
                 <AppBarSeparator />
                 <AppBarElementContainer><Button x:Name="ExternalEditorButton" Style="{StaticResource StudioCaptureActionStyle}" MinWidth="132" Click="OnExternalEditorClicked" ToolTipService.ToolTip="Open a copy in an external image editor"><StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><FontIcon Glyph="&#xE70F;" FontSize="18"/><TextBlock Text="Edit in app" VerticalAlignment="Center"/></StackPanel></Button></AppBarElementContainer>
-                <CommandBar.SecondaryCommands>
-                    <AppBarToggleButton x:Name="PanButton" Label="Move view" Click="OnPanClicked" ToolTipService.ToolTip="Pan the image; middle-drag also pans"><AppBarToggleButton.Icon><FontIcon Glyph="" /></AppBarToggleButton.Icon></AppBarToggleButton>
-                    <AppBarToggleButton x:Name="OcrSelectButton" Label="Select recognized text" Click="OnOcrSelectClicked" ToolTipService.ToolTip="Select recognized text"><AppBarToggleButton.Icon><FontIcon Glyph="&#xE8CB;" /></AppBarToggleButton.Icon></AppBarToggleButton>
-                    <AppBarButton x:Name="ObjectPropertiesButton" Icon="Setting" Label="Selected object properties" Click="OnObjectPropertiesClicked" ToolTipService.ToolTip="Selected object properties" />
-                    <AppBarButton x:Name="DeleteObjectButton" Icon="Delete" Label="Delete selected object" Click="OnDeleteObjectClicked" ToolTipService.ToolTip="Delete selected object" />
-                </CommandBar.SecondaryCommands>
+                <AppBarSeparator />
+                <AppBarToggleButton x:Name="PanButton" LabelPosition="Collapsed" Label="Move view" Click="OnPanClicked" ToolTipService.ToolTip="Pan the image; middle-drag also pans"><AppBarToggleButton.Icon><FontIcon Glyph="" /></AppBarToggleButton.Icon></AppBarToggleButton>
+                <AppBarToggleButton x:Name="OcrSelectButton" LabelPosition="Collapsed" Label="Select recognized text" Click="OnOcrSelectClicked" ToolTipService.ToolTip="Select recognized text"><AppBarToggleButton.Icon><FontIcon Glyph="&#xE8CB;" /></AppBarToggleButton.Icon></AppBarToggleButton>
+                <AppBarButton x:Name="ObjectPropertiesButton" Icon="Setting" LabelPosition="Collapsed" Label="Selected object properties" Click="OnObjectPropertiesClicked" ToolTipService.ToolTip="Selected object properties" />
+                <AppBarButton x:Name="DeleteObjectButton" Icon="Delete" LabelPosition="Collapsed" Label="Delete selected object" Click="OnDeleteObjectClicked" ToolTipService.ToolTip="Delete selected object" />
             </CommandBar>
         </Border>
         <Grid x:Name="ContextRow" Grid.Row="2" Grid.ColumnSpan="3" Visibility="Collapsed" Background="{ThemeResource StudioToolbarBrush}" BorderBrush="{ThemeResource StudioFrameBrush}" BorderThickness="0,1,0,1" Padding="8,0,6,0" ColumnSpacing="6">
