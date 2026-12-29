@@ -14,6 +14,27 @@ namespace SnipStudio.WinUI.Backend
         public int AnnotationCount { get { VerifyAccess(); return document.AnnotationCount; } }
         public IReadOnlyList<EmojiStickerSnapshot> EmojiCatalog { get { VerifyAccess(); return emojiCatalog; } }
 
+        /// <summary>
+        /// Starts an independent draft of the current snip without its undo history
+        /// or save destination. Edit and dispose the draft on the same UI thread.
+        /// </summary>
+        public EditorSession CreateAnnotationPreviewSession()
+        {
+            VerifyAccess();
+            RequireImage();
+            var draft = new EditorSession();
+            try
+            {
+                draft.document.InitializeAnnotationPreview(document);
+                return draft;
+            }
+            catch
+            {
+                draft.Dispose();
+                throw;
+            }
+        }
+
         public int HitTest(ImagePoint point, float radius = 4)
         {
             VerifyAccess();
@@ -537,6 +558,23 @@ namespace SnipStudio
     // The adapter uses the same immutable annotation transactions as existing edits.
     public sealed partial class EditorDocument
     {
+        internal void InitializeAnnotationPreview(EditorDocument source)
+        {
+            ThrowIfDisposed();
+            source.RequireImage();
+            if (HasImage) throw new InvalidOperationException("A preview requires a fresh document.");
+
+            // History frames and annotation objects are immutable. Both sessions
+            // run on the same STA, so they can use the normal frame reference count.
+            var original = source.Current;
+            var initial = new DocumentState(original.Frame, new List<Annotation>(original.Annotations), nextRevision + 1);
+            states.EnsureCapacity(1);
+            initial.Frame.AddReference();
+            states.Add(initial);
+            position = 0;
+            nextRevision = savedRevision = initial.Revision;
+        }
+
         internal bool UpdateAdapterPlainText(int index, string text, Color color, float fontSize, float width,
             float minimumHeight, PointF? location = null)
         {

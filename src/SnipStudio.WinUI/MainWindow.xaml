@@ -478,6 +478,20 @@
         <TextBlock x:Name="LauncherHint" Grid.Row="4" Grid.Column="1" Text="Press Ctrl+N to take a screenshot." FontSize="14" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24"/>
         <Grid x:Name="RedactionHost" Grid.RowSpan="7" Grid.ColumnSpan="3" Visibility="Collapsed"
               Background="{ThemeResource StudioCanvasBrush}" />
+        <Grid x:Name="PropertiesHost" Grid.RowSpan="8" Grid.ColumnSpan="3" Visibility="Collapsed" Background="{ThemeResource StudioCanvasBrush}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Image x:Name="PropertiesPreview" Stretch="Uniform" Margin="16" AutomationProperties.Name="Live object preview"/>
+            <Grid Grid.Column="1" Width="410" Background="{ThemeResource StudioToolbarBrush}" Padding="18,12" RowSpacing="10">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <TextBlock Text="Object properties" FontSize="19" FontWeight="SemiBold"/>
+                <ScrollViewer Grid.Row="1" x:Name="PropertyFields" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0"/>
+                <Grid Grid.Row="2" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <Button x:Name="ApplyProperties" Style="{StaticResource AccentButtonStyle}" Content="Apply" HorizontalAlignment="Stretch"/>
+                    <Button Grid.Column="1" x:Name="CancelProperties" Content="Cancel" HorizontalAlignment="Stretch"/>
+                </Grid>
+            </Grid>
+        </Grid>
         <Grid x:Name="StatusGrid" Grid.Row="7" Grid.ColumnSpan="3" Background="{ThemeResource StudioToolbarBrush}" Padding="12,2,12,2" ColumnSpacing="8" RowSpacing="2">
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>

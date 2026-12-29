@@ -75,6 +75,29 @@ public sealed partial class MainWindow
         return new(width, height);
     }
 
+    private Action MakeRoomForProperties()
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored } ||
+            !TryGetWindowSizingWorkArea(out var work)) return () => { };
+        double scale = WindowSizingRasterScale();
+        var size = AppWindow.Size;
+        var position = AppWindow.Position;
+        int width = Math.Min(work.Width, size.Width + (int)Math.Ceiling(410 * scale));
+        int height = Math.Min(work.Height, Math.Max(size.Height, (int)Math.Ceiling(680 * scale)));
+        var original = new RectInt32(position.X, position.Y, size.Width, size.Height);
+        var expanded = new RectInt32(Math.Clamp(position.X, work.X, work.X + work.Width - width),
+            Math.Clamp(position.Y, work.Y, work.Y + work.Height - height), width, height);
+        AppWindow.MoveAndResize(expanded);
+        return () =>
+        {
+            if (closed || AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored }) return;
+            if (AppWindow.Size.Width == width && AppWindow.Size.Height == height &&
+                AppWindow.Position.X == expanded.X && AppWindow.Position.Y == expanded.Y &&
+                TryGetWindowSizingWorkArea(out var current) && current.Equals(work))
+                AppWindow.MoveAndResize(original);
+        };
+    }
+
     private void UpdateWindowMinimums()
     {
         if (closed || AppWindow.Presenter is not OverlappedPresenter presenter) return;

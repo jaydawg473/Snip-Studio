@@ -72,7 +72,7 @@ public sealed partial class EditorViewport
         }
     }
 
-    private static async Task<BitmapImage> DecodeAnnotationDragLayerAsync(byte[] png, CancellationToken token)
+    internal static async Task<BitmapImage> DecodeAnnotationDragLayerAsync(byte[] png, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         using var stream = new InMemoryRandomAccessStream();

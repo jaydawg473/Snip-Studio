@@ -619,10 +619,8 @@ public sealed partial class MainWindow
             var outlineColor = new ColorPicker { Color = Windows.UI.Color.FromArgb((byte)(colorArgb >> 24), (byte)(colorArgb >> 16), (byte)(colorArgb >> 8), (byte)colorArgb), IsAlphaEnabled = true };
             uint fillArgb = item.Shape?.FillArgb ?? 0x400078D4u;
             var fillColor = new ColorPicker { Color = Windows.UI.Color.FromArgb((byte)(fillArgb >> 24), (byte)(fillArgb >> 16), (byte)(fillArgb >> 8), (byte)fillArgb), IsAlphaEnabled = true };
-            var root = Root.XamlRoot;
-            double dialogWidth = Math.Clamp(root.Size.Width - 32, 300, 776);
-            int columns = dialogWidth >= 720 ? 4 : dialogWidth >= 424 ? 2 : 1;
-            var panel = new StackPanel { Spacing = 14, Width = dialogWidth - 68 };
+            const int columns = 2;
+            var panel = new StackPanel { Spacing = 10 };
             void AddRow(params FrameworkElement[] fields)
             {
                 var grid = new Grid { ColumnSpacing = 12, RowSpacing = 10 };
@@ -675,43 +673,137 @@ public sealed partial class MainWindow
             else if (supportsFrameRotation) AddRow(rotation);
             var error = new InfoBar { Severity = InfoBarSeverity.Error, IsOpen = false, IsClosable = false };
             panel.Children.Add(error);
-            var dialog = new ContentDialog
+            bool Change(EditorSession target)
             {
-                XamlRoot = root, Title = "Object properties",
-                Content = new ScrollViewer { Content = panel, MaxHeight = Math.Clamp(root.Size.Height - 176, 100, 520) },
-                PrimaryButtonText = "Apply", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary
-            };
-            dialog.Resources["ContentDialogMaxWidth"] = dialogWidth;
-            dialog.PrimaryButtonClick += (_, args) =>
-            {
+                var current = target.GetAnnotation(item.Index) ?? throw new InvalidOperationException("Select the object again.");
                 if (supportsFrameRotation && (!double.IsFinite(rotation.Value) || rotation.Value is < -360 or > 360))
+                    throw new ArgumentException("Enter a rotation from −360 to 360 degrees.");
+                ShapeStyleEdit? style = null;
+                if (item.Shape is { } original)
                 {
-                    args.Cancel = true;
-                    error.Message = "Enter a rotation from −360 to 360 degrees.";
-                    error.IsOpen = true;
-                    return;
+                    foreach (double opacity in new[] { outlineOpacity.Value, fillOpacity.Value })
+                        if (!double.IsFinite(opacity) || opacity < 0 || opacity > 100 || opacity != Math.Truncate(opacity))
+                            throw new ArgumentException("Enter a whole-number opacity from 0 to 100 percent.");
+                    static uint Argb(Windows.UI.Color c) => ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+                    uint? newFill = fill.IsChecked == true ? Argb(fillColor.Color) : null;
+                    uint? newOutline = outline.IsChecked == true ? Argb(outlineColor.Color) : null;
+                    var pattern = linePattern.SelectedItem is ShapeOutlinePattern edited ? edited : original.OutlinePattern;
+                    if (newFill != original.FillArgb || newOutline != original.OutlineArgb || outlineWidth.Value != original.OutlineWidth ||
+                        fillOpacity.Value != original.FillOpacity || outlineOpacity.Value != original.OutlineOpacity || pattern != original.OutlinePattern)
+                        style = new ShapeStyleEdit(newFill, newOutline, (float)outlineWidth.Value, (int)fillOpacity.Value, (int)outlineOpacity.Value, pattern);
                 }
-                if (item.Shape is null) return;
-                foreach (double opacity in new[] { outlineOpacity.Value, fillOpacity.Value })
-                    if (!double.IsFinite(opacity) || opacity < 0 || opacity > 100 || opacity != Math.Truncate(opacity))
-                    { args.Cancel = true; error.Message = "Enter a whole-number opacity from 0 to 100 percent."; error.IsOpen = true; return; }
-            };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;
-            if (!session.IsAnnotationCurrent(item)) throw new InvalidOperationException("This selection changed. Select the object again.");
-            var updatedBounds = new ImageRectangle(x.Value, y.Value, width.Value, height.Value);
-            ShapeStyleEdit? styleEdit = null;
-            if (item.Shape is not null)
-            {
-                static uint Argb(Windows.UI.Color c) => ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
-                uint? newFill = fill.IsChecked == true ? Argb(fillColor.Color) : null;
-                uint? newOutline = outline.IsChecked == true ? Argb(outlineColor.Color) : null;
-                var pattern = linePattern.SelectedItem is ShapeOutlinePattern editedPattern ? editedPattern : item.Shape.OutlinePattern;
-                if (newFill != item.Shape.FillArgb || newOutline != item.Shape.OutlineArgb || outlineWidth.Value != item.Shape.OutlineWidth || fillOpacity.Value != item.Shape.FillOpacity || outlineOpacity.Value != item.Shape.OutlineOpacity || pattern != item.Shape.OutlinePattern)
-                    styleEdit = new ShapeStyleEdit(newFill, newOutline, (float)outlineWidth.Value, (int)fillOpacity.Value, (int)outlineOpacity.Value, pattern);
+                if (hasEndpoints) return target.UpdateShapeEndpoints(current, new ImagePoint(tailX.Value, tailY.Value), new ImagePoint(headX.Value, headY.Value), style);
+                return target.UpdateAnnotationProperties(current, new ImageRectangle(x.Value, y.Value, width.Value, height.Value),
+                    style, supportsFrameRotation ? (float)rotation.Value : null);
             }
-            if (hasEndpoints) session.UpdateShapeEndpoints(item, new ImagePoint(tailX.Value, tailY.Value), new ImagePoint(headX.Value, headY.Value), styleEdit);
-            else session.UpdateAnnotationProperties(item, updatedBounds, styleEdit, supportsFrameRotation ? (float)rotation.Value : null);
-            await RefreshPreviewAsync(resetView: false); UpdateSelection(); SetStatus("Object properties kept."); return true;
+
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ActionToken);
+            var token = lifetime.Token;
+            using var registration = token.Register(() => completion.TrySetResult(false));
+            int version = 0;
+            bool updating = false;
+            void ShowIssue(Exception ex)
+            {
+                error.Message = ex.Message;
+                error.IsOpen = true;
+                PropertyFields.ChangeView(null, double.MaxValue, null, true);
+            }
+            async void SchedulePreview()
+            {
+                if (token.IsCancellationRequested || completion.Task.IsCompleted) return;
+                ++version;
+                if (updating) return;
+                updating = true;
+                try
+                {
+                    while (!token.IsCancellationRequested)
+                    {
+                        int requested = version;
+                        await Task.Delay(85, token);
+                        if (requested != version) continue;
+                        try
+                        {
+                            using var draft = session.CreateAnnotationPreviewSession();
+                            Change(draft);
+                            var snapshot = await draft.RenderPreviewAsync(token);
+                            if (requested != version) continue;
+                            var bitmap = await EditorViewport.DecodeAnnotationDragLayerAsync(snapshot.PngBytes, token);
+                            if (requested != version) continue;
+                            if (!token.IsCancellationRequested && !closed)
+                            {
+                                PropertiesPreview.Source = bitmap;
+                                error.IsOpen = false;
+                            }
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException and not AccessViolationException and not OperationCanceledException)
+                        {
+                            if (requested != version) continue;
+                            if (!token.IsCancellationRequested && !closed) ShowIssue(ex);
+                        }
+                        break;
+                    }
+                }
+                catch (OperationCanceledException) { }
+                finally { updating = false; }
+            }
+            foreach (var field in new NumberBox[] { x, y, width, height, tailX, tailY, headX, headY, rotation, outlineWidth, outlineOpacity, fillOpacity })
+                field.ValueChanged += (_, _) => SchedulePreview();
+            foreach (var toggle in new[] { outline, fill })
+            {
+                toggle.Checked += (_, _) => SchedulePreview();
+                toggle.Unchecked += (_, _) => SchedulePreview();
+            }
+            outlineColor.ColorChanged += (_, _) => SchedulePreview();
+            fillColor.ColorChanged += (_, _) => SchedulePreview();
+            linePattern.SelectionChanged += (_, _) => SchedulePreview();
+            void Apply(object sender, RoutedEventArgs args)
+            {
+                if (completion.Task.IsCompleted || token.IsCancellationRequested) return;
+                try
+                {
+                    if (!session.IsAnnotationCurrent(item)) throw new InvalidOperationException("Select the object again.");
+                    completion.TrySetResult(Change(session));
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { ShowIssue(ex); }
+            }
+            void Cancel(object sender, RoutedEventArgs args) => completion.TrySetResult(false);
+            void KeyDown(object sender, KeyRoutedEventArgs args)
+            {
+                if (args.Key != Windows.System.VirtualKey.Escape) return;
+                args.Handled = true;
+                completion.TrySetResult(false);
+            }
+            var restoreWindow = MakeRoomForProperties();
+            try
+            {
+                PropertyFields.Content = panel;
+                ApplyProperties.Click += Apply;
+                CancelProperties.Click += Cancel;
+                PropertiesHost.KeyDown += KeyDown;
+                StatusGrid.Visibility = Visibility.Collapsed;
+                PropertiesHost.Visibility = Visibility.Visible;
+                PropertyFields.ChangeView(null, 0, null, true);
+                (hasEndpoints ? tailX : x).Focus(FocusState.Programmatic);
+                SchedulePreview();
+                if (!await completion.Task) return false;
+            }
+            finally
+            {
+                lifetime.Cancel();
+                ApplyProperties.Click -= Apply;
+                CancelProperties.Click -= Cancel;
+                PropertiesHost.KeyDown -= KeyDown;
+                PropertiesHost.Visibility = Visibility.Collapsed;
+                PropertyFields.Content = null;
+                PropertiesPreview.Source = null;
+                StatusGrid.Visibility = Visibility.Visible;
+                restoreWindow();
+            }
+            await RefreshPreviewAsync(resetView: false);
+            UpdateSelection();
+            SetStatus("Object properties applied. Ctrl+Z to undo.");
+            return true;
         });
     }
 }
