@@ -7,6 +7,7 @@ internal static partial class Program
     private static void CheckOcrFontProof()
     {
         CheckFontProofMissingCell();
+        CheckRepeatedGridInitial();
         foreach (var (face, hint, dark) in new[]
         {
             ("Arial", TextRenderingHint.AntiAliasGridFit, false),
@@ -70,6 +71,40 @@ internal static partial class Program
                     $"{face} editable rows and selection agree, including repeated reads and protected text");
             }
         }
+    }
+
+    private static void CheckRepeatedGridInitial()
+    {
+        var grid = new OcrGridRecovery.Grid([0, 45, 110, 230], [0, 20, 40, 60, 80, 100, 120]);
+        var rows = new List<TextLineRegion>();
+        void Add(string text, int x, int row)
+        {
+            var box = new RectangleF(x, 20 * row + 4, 30, 10);
+            rows.Add(InterruptedLine(text, box, (text, box)));
+        }
+        int row = 1;
+        foreach (var (code, label) in new[] {
+            ("A05", "Apple"), ("1008", "Invoice"), ("N012", "North"), ("R34", "Ruby"), ("D072", "Desk")
+        })
+        {
+            Add(code, 50, row);
+            Add(label, 120, row++);
+        }
+
+        var key = rows[2];
+        string? Resolve() => OcrFontProof.RepeatedGridInitial(grid, rows.ToArray(), key);
+        Check(Resolve() == "I008" && key.Text == "1008",
+            "A proven I/l tie can use matching initials without modifying leading zeroes or raw input");
+        rows[3].Text = "Invoice".ToLowerInvariant();
+        Check(Resolve() == null, "A lowercase label does not prove an uppercase initial");
+        rows[3].Text = "Invoice";
+        rows[1].Text = "Banana";
+        Check(Resolve() == null, "One contradictory pairing rules out the inferred initial");
+        rows[1].Text = "Apple";
+        rows.Add(rows[0]);
+        Check(Resolve() == null, "Overlapping keys are ambiguous");
+        rows.RemoveRange(rows.Count - 2, 2);
+        Check(Resolve() == null, "Every peer must have a title");
     }
 
     private static void CheckFontProofMissingCell()

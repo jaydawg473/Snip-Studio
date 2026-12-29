@@ -5,6 +5,8 @@ namespace SnipStudio.WinUI;
 
 public sealed partial class EditorViewport
 {
+    internal event EventHandler? TextCopied;
+
     private void OnInlineCopyingToClipboard(RichEditBox sender, TextControlCopyingToClipboardEventArgs args)
     {
         args.Handled = true;
@@ -26,8 +28,9 @@ public sealed partial class EditorViewport
             if (selection.StartPosition == selection.EndPosition) return;
             selection.GetText(TextGetOptions.UseCrlf, out string text);
             selection.GetText(TextGetOptions.FormatRtf, out string rtf);
-            if (DesktopTextClipboard.Copy(text, rtf: rtf) && cut)
-                selection.SetText(TextSetOptions.None, "");
+            if (!DesktopTextClipboard.Copy(text, rtf: rtf)) return;
+            if (cut) selection.SetText(TextSetOptions.None, "");
+            TextCopied?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception error) when (error is not OutOfMemoryException and not AccessViolationException)
         {

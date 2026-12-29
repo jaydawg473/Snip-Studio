@@ -14,6 +14,8 @@ using DispatcherQueuePriority = Microsoft.UI.Dispatching.DispatcherQueuePriority
 
 namespace SnipStudio.WinUI;
 
+internal enum HighlightMode { Freehand, Text, Block }
+
 public sealed partial class MainWindow : Window
 {
     private const ulong MaximumClipboardBytes = 128UL * 1024 * 1024;
@@ -51,9 +53,9 @@ public sealed partial class MainWindow : Window
         Viewport.RecognizedSelectionPreview = PreviewOcrSelection;
         Viewport.SnappedHighlightPreview = PreviewSnappedHighlight;
         Viewport.TextNavigationProbe = ProbeTextNavigation;
-        Viewport.SnapHighlighterToText = SnapHighlighterButton.IsChecked == true;
-        SnapHighlighterButton.Checked += OnSnapHighlighterChanged;
-        SnapHighlighterButton.Unchecked += OnSnapHighlighterChanged;
+        SetHighlightMode(HighlightMode.Text);
+        Viewport.TextCopied += (_, _) => ConfirmClipboardCopy("Text copied");
+        InitializeAnnotationMenu();
         Viewport.RecognizedSelectionDismissed += (_, _) => CloseTextActions();
         Viewport.ProbeAnnotation = (point, radius) =>
             !busy && PreviewIsCurrent ? session.HitTestMovableAnnotation(point, radius) : null;
@@ -130,7 +132,7 @@ public sealed partial class MainWindow : Window
         {
             if (respectsTextInput && FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or RichEditBox)
             {
-                if (key == VirtualKey.C) DesktopImageActions.BeginClipboardWrite();
+                if (key == VirtualKey.C) BeginEditorCopy();
                 return;
             }
             if (busy || closed || applicationExitPending) return;
@@ -454,7 +456,7 @@ public sealed partial class MainWindow : Window
         long sizingIntent = WindowSizingIntentVersion;
         bool copyEdit = allowAutoCopy && !resetView && !resetPreviewViewPending && displayedRevision >= 0 &&
             displayedRevision != session.Revision && preferences.AutoCopyCaptures;
-        long clipboardIntent = copyEdit ? DesktopImageActions.BeginClipboardWrite() : 0;
+        long clipboardIntent = copyEdit ? BeginEditorCopy() : 0;
         // All callers are serialized by busy. A canceled native PNG encode cannot
         // be interrupted, so no replacement worker starts before this one returns.
         previewCancellation?.Cancel();
@@ -566,7 +568,6 @@ public sealed partial class MainWindow : Window
         ArrowButton.IsChecked = next == PreviewTool.Arrow;
         EllipseButton.IsChecked = next == PreviewTool.Ellipse;
         RemoveAreaButton.IsChecked = next == PreviewTool.RemoveArea;
-        OcrSelectButton.IsChecked = next == PreviewTool.OcrSelect;
         UpdateShapeToolIcon(next);
         contextDismissed = !revealOptions;
         UpdateToolContext();
@@ -583,6 +584,29 @@ public sealed partial class MainWindow : Window
         if (session.HasImage) SetStatus(ToolInstruction());
     }
 
+    private HighlightMode highlightMode;
+
+    private void SetHighlightMode(HighlightMode mode)
+    {
+        highlightMode = mode;
+        FreehandHighlighterButton.IsChecked = mode == HighlightMode.Freehand;
+        Viewport.SnapHighlighterToText = mode == HighlightMode.Text;
+        SnapHighlighterButton.IsChecked = Viewport.SnapHighlighterToText;
+        Viewport.BlockHighlighter = mode == HighlightMode.Block;
+        BlockHighlighterButton.IsChecked = Viewport.BlockHighlighter;
+    }
+
+    private void OnHighlightModeClicked(object sender, RoutedEventArgs args)
+    {
+        Viewport.CancelGesture();
+        SetHighlightMode(ReferenceEquals(sender, BlockHighlighterButton) ? HighlightMode.Block :
+            ReferenceEquals(sender, FreehandHighlighterButton) ? HighlightMode.Freehand : HighlightMode.Text);
+        UpdateToolContext();
+        SyncInkStrokeControls();
+        SetStatus(ToolInstruction());
+        RememberDrawingPreferences();
+    }
+
     private void UpdateToolContext()
     {
         bool text = selectedTool == PreviewTool.Text || Viewport.IsTextEditing;
@@ -593,11 +617,11 @@ public sealed partial class MainWindow : Window
         bool drawShape = selectedTool.IsShapeTool() && !text;
         AnnotationSnapshot? selection = move || ink ? session.GetAnnotation(selectedAnnotationIndex) : null;
         bool editingShape = selection?.Shape is not null;
-        bool editingPen = selection?.Pen is not null;
-        if (!move && !drawShape && !editingShape && !editingPen) selection = null;
-        ink &= !editingShape && !editingPen;
-        drawShape &= !editingPen;
-        bool objectControls = move || editingPen || selection is { Shape: not null } or { Emoji: not null };
+        bool editingInk = selection?.Pen is not null || selection?.Highlight is not null;
+        if (!move && !drawShape && !editingShape && !editingInk) selection = null;
+        ink &= !editingShape && !editingInk;
+        drawShape &= !editingInk;
+        bool objectControls = move || editingInk || selection is { Shape: not null } or { Emoji: not null };
         bool crop = selectedTool == PreviewTool.Crop && !text;
         ContextBar.Visibility = text ? Visibility.Visible : Visibility.Collapsed;
         OcrContextBar.Visibility = textActions ? Visibility.Visible : Visibility.Collapsed;
@@ -646,7 +670,8 @@ public sealed partial class MainWindow : Window
     {
         PreviewTool.Pan => "Move view: drag to pan. Ctrl+wheel zooms; Fit restores the view.",
         PreviewTool.Highlighter when Viewport.BlockHighlighter => "Drag from corner to corner to highlight a block. Hold Shift for freehand.",
-        PreviewTool.Highlighter => "Choose Block to highlight several rows at once. Hold Shift for freehand.",
+        PreviewTool.Highlighter when Viewport.SnapHighlighterToText => "Drag over words to highlight them. Hold Shift for freehand.",
+        PreviewTool.Highlighter => "Drag to highlight freely. Click a highlight to edit it.",
         PreviewTool.Rectangle => "Rectangle: drag between two corners. Escape cancels; Ctrl+Z undoes.",
         PreviewTool.Select => "Move: grab an object at the four-way arrow. Drag a corner to resize or the round handle to rotate. Arrow keys nudge.",
         PreviewTool.Text => TextNavigationInstruction(),
@@ -693,7 +718,7 @@ public sealed partial class MainWindow : Window
         UndoButton.IsEnabled = !busy && (Viewport.IsTextEditing ? Viewport.TextCanUndo : session.CanUndo);
         RedoButton.IsEnabled = !busy && (Viewport.IsTextEditing ? Viewport.TextCanRedo : session.CanRedo);
         OcrButton.IsEnabled = !busy && session.HasImage;
-        OcrButton.IsChecked = OcrSelectButton.IsChecked = selectedTool == PreviewTool.OcrSelect;
+        OcrButton.IsChecked = selectedTool == PreviewTool.OcrSelect;
         CopyButton.IsEnabled = ShareButton.IsEnabled = PrintButton.IsEnabled = !busy && session.HasImage;
         ObjectPropertiesButton.IsEnabled = !busy && selectedAnnotationIndex >= 0;
         DeleteObjectButton.IsEnabled = !busy && (selectedAnnotationIndex >= 0 || selectedTool == PreviewTool.OcrSelect && ocrSelection?.Text.Length > 0);
@@ -782,7 +807,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumnSpan(ZoomPanel, narrow ? 2 : 1);
         Grid.SetColumnSpan(StatusInfo, narrow ? 2 : 1);
         // Bound the status line so it cannot push zoom actions off a compact window.
-        StatusText.MaxWidth = Math.Max(80, args.NewSize.Width - (narrow ? 64 : 340));
+        UpdateCopyFeedbackWidth(args.NewSize.Width);
         DimensionsText.Visibility = args.NewSize.Width < 420 ? Visibility.Collapsed : Visibility.Visible;
         ActualSizeButton.Visibility = args.NewSize.Width < 320 ? Visibility.Collapsed : Visibility.Visible;
         ZoomText.Visibility = Visibility.Collapsed;
@@ -919,6 +944,8 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
+        FlushDrawingPreferences();
+        HideCopyConfirmation();
         closed = true;
         EndCapturePromotion();
         if (ReferenceEquals(helpOwner, this)) helpWindow?.Close();

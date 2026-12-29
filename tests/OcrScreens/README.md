@@ -1,6 +1,6 @@
 # Windows screenshot OCR regressions
 
-These 182 synthetic Windows screenshots were labeled independently before their first runs on 2026-12-21. The labels and PNG hashes are fixed. These are now development regressions. They cannot estimate the probability of success on unseen screenshots.
+Sets B–Q contain 182 synthetic Windows screenshots labeled independently before their first runs on 2026-12-21. The labels and PNG hashes are fixed. These are now development regressions. They cannot estimate the probability of success on unseen screenshots.
 
 * B (default, 12) covers files, tasks, chat, code and dialogs.
 * C (8) adds smaller type, alternating backgrounds, selected rows, dense grids and code.
@@ -32,7 +32,9 @@ These 182 synthetic Windows screenshots were labeled independently before their 
 
 * Q (12) adds status icons, mixed-duration media, a dark log, tabs, forms and a threaded conversation. First run on 121132a passed 0 of 12 complete screens.
 
-Run all sixteen sets separately with different output folders. Set `$set` to B, C, D, E, F, G, H, I, J, K, L, M, N, O, P or Q. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
+* R (12) adds synthetic desktop screens with mixed text, filenames, dark backgrounds, icons and sparse tables. Its labels and image hashes were frozen on 2026-12-29 before testing.
+
+Run all seventeen sets separately with different output folders. Set `$set` to B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q or R. A new blind assessment needs new images and labels frozen before reviewing any OCR output.
 
 Use PowerShell 7 and the signed migration checks with the release OCR bundle. Choose a new output directory outside the installation.
 

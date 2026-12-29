@@ -14,6 +14,7 @@ public sealed partial class MainWindow
         WholeEraserButton.IsChecked = !partial;
         PartialEraserButton.IsChecked = partial;
         Viewport.PartialEraser = partial;
+        RememberDrawingPreferences();
     }
 
     private void OnEraserShapeClicked(object sender, RoutedEventArgs args)
@@ -22,6 +23,7 @@ public sealed partial class MainWindow
         RoundEraserButton.IsChecked = !square;
         SquareEraserButton.IsChecked = square;
         Viewport.SquareEraser = square;
+        RememberDrawingPreferences();
     }
 
     private void OnEraserStepClicked(object sender, RoutedEventArgs args) =>
@@ -45,6 +47,7 @@ public sealed partial class MainWindow
         Viewport.EraserDiameterDip = size;
         if (sender.Value != size) sender.Value = size;
         if (EraserSizeSlider.Value != size) EraserSizeSlider.Value = size;
+        RememberDrawingPreferences();
     }
 
     private void OnTextSizeStepClicked(object sender, RoutedEventArgs args) =>

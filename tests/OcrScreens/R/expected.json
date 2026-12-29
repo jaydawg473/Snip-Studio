@@ -1,0 +1,602 @@
+[
+  {
+    "Name": "01",
+    "SHA256": "EAF8FB491B2621365E78151F4816E77788C4AE3C4E525FC69EF3F563B55394BF",
+    "ExpectedLines": [
+      "Name",
+      "Date modified",
+      "Type",
+      "Size",
+      "Bridge.Reader.Extensions.dll",
+      "12/16/2026 9:23 AM",
+      "Application extension",
+      "750 KB",
+      "Bridge.Reader.dll",
+      "12/16/2026 9:23 AM",
+      "Application extension",
+      "730 KB",
+      "Bridge.Reader.deps.json",
+      "12/16/2026 9:24 AM",
+      "JSON Source File",
+      "1 KB",
+      "IOModule-0081.xml",
+      "12/16/2026 9:30 AM",
+      "XML Document",
+      "48 KB",
+      "Pipe.Export.2026.12.02.xlsx",
+      "12/17/2026 11:47 AM",
+      "Excel Worksheet",
+      "1,219 KB",
+      "de-DE",
+      "12/17/2026 12:08 PM",
+      "File folder",
+      "es",
+      "12/17/2026 12:08 PM",
+      "File folder",
+      "User.config.bak",
+      "12/18/2026 1:15 PM",
+      "BAK File",
+      "16 KB",
+      "Read Me (v2).txt",
+      "12/19/2026 10:12 AM",
+      "Text Document",
+      "4 KB",
+      "HydroMonitor_x64.msi",
+      "12/22/2026 2:25 PM",
+      "Installer Package",
+      "28,041 KB"
+    ],
+    "Table": [
+      [
+        "Name",
+        "Date modified",
+        "Type",
+        "Size"
+      ],
+      [
+        "Bridge.Reader.Extensions.dll",
+        "12/16/2026 9:23 AM",
+        "Application extension",
+        "750 KB"
+      ],
+      [
+        "Bridge.Reader.dll",
+        "12/16/2026 9:23 AM",
+        "Application extension",
+        "730 KB"
+      ],
+      [
+        "Bridge.Reader.deps.json",
+        "12/16/2026 9:24 AM",
+        "JSON Source File",
+        "1 KB"
+      ],
+      [
+        "IOModule-0081.xml",
+        "12/16/2026 9:30 AM",
+        "XML Document",
+        "48 KB"
+      ],
+      [
+        "Pipe.Export.2026.12.02.xlsx",
+        "12/17/2026 11:47 AM",
+        "Excel Worksheet",
+        "1,219 KB"
+      ],
+      [
+        "de-DE",
+        "12/17/2026 12:08 PM",
+        "File folder",
+        ""
+      ],
+      [
+        "es",
+        "12/17/2026 12:08 PM",
+        "File folder",
+        ""
+      ],
+      [
+        "User.config.bak",
+        "12/18/2026 1:15 PM",
+        "BAK File",
+        "16 KB"
+      ],
+      [
+        "Read Me (v2).txt",
+        "12/19/2026 10:12 AM",
+        "Text Document",
+        "4 KB"
+      ],
+      [
+        "HydroMonitor_x64.msi",
+        "12/22/2026 2:25 PM",
+        "Installer Package",
+        "28,041 KB"
+      ]
+    ]
+  },
+  {
+    "Name": "02",
+    "SHA256": "8B8F3A4E1C0458C158E7CF7419C7EB27FF8645662FC3AF649A83EF7EB8FC5DDF",
+    "ExpectedLines": [
+      "Bin",
+      "Part ID",
+      "Description",
+      "Need",
+      "On hand",
+      "Unit cost",
+      "Extension",
+      "L-003",
+      "205-017B",
+      "90 deg. elbow, 1/4 in.",
+      "2",
+      "2",
+      "$2.05",
+      "$4.10",
+      "L-003",
+      "205-0178",
+      "90 deg. elbow, 1/2 in.",
+      "2",
+      "$3.90",
+      "$7.80",
+      "C-011",
+      "RMX-763",
+      "Gasket, 3.125\" OD",
+      "10",
+      "0",
+      "$1.85",
+      "$18.50",
+      "C-021",
+      "W34-A",
+      "Union, 7/8\" brass",
+      "5",
+      "38",
+      "$2.06",
+      "$10.30",
+      "PR-01921",
+      "PUMP, 12 VDC",
+      "1",
+      "11",
+      "$97.15",
+      "$97.15",
+      "A-009",
+      "FI-GL-903",
+      "Filter element (box of 5)",
+      "1",
+      "109",
+      "$1,120.80",
+      "$1,120.80",
+      "B-014",
+      "505192",
+      "Coupon - raw stock",
+      "50",
+      "47",
+      "B-001",
+      "COIL-T-015",
+      "Tube, 0.035 wall",
+      "18",
+      "3",
+      "$7.35",
+      "$132.30"
+    ],
+    "Table": [
+      [
+        "Bin",
+        "Part ID",
+        "Description",
+        "Need",
+        "On hand",
+        "Unit cost",
+        "Extension"
+      ],
+      [
+        "L-003",
+        "205-017B",
+        "90 deg. elbow, 1/4 in.",
+        "2",
+        "2",
+        "$2.05",
+        "$4.10"
+      ],
+      [
+        "L-003",
+        "205-0178",
+        "90 deg. elbow, 1/2 in.",
+        "2",
+        "",
+        "$3.90",
+        "$7.80"
+      ],
+      [
+        "C-011",
+        "RMX-763",
+        "Gasket, 3.125\" OD",
+        "10",
+        "0",
+        "$1.85",
+        "$18.50"
+      ],
+      [
+        "C-021",
+        "W34-A",
+        "Union, 7/8\" brass",
+        "5",
+        "38",
+        "$2.06",
+        "$10.30"
+      ],
+      [
+        "",
+        "PR-01921",
+        "PUMP, 12 VDC",
+        "1",
+        "11",
+        "$97.15",
+        "$97.15"
+      ],
+      [
+        "A-009",
+        "FI-GL-903",
+        "Filter element (box of 5)",
+        "1",
+        "109",
+        "$1,120.80",
+        "$1,120.80"
+      ],
+      [
+        "B-014",
+        "505192",
+        "Coupon - raw stock",
+        "50",
+        "47",
+        "",
+        ""
+      ],
+      [
+        "B-001",
+        "COIL-T-015",
+        "Tube, 0.035 wall",
+        "18",
+        "3",
+        "$7.35",
+        "$132.30"
+      ]
+    ]
+  },
+  {
+    "Name": "03",
+    "SHA256": "7DDA9D876D12661C4E9CAFDDC4949B2574A897441F44EC0AA004EB5E3546F32F",
+    "ExpectedLines": [
+      "Process",
+      "Status message",
+      "CPU (%)",
+      "RAM",
+      "PID",
+      "ReportAgent",
+      "Starting",
+      "3.5",
+      "72.4 MB",
+      "0004",
+      "SQL Reporter",
+      "Running",
+      "0.8",
+      "192.1 MB",
+      "8721",
+      "Dispatch.Net",
+      "Running",
+      "12.3",
+      "4,277 MB",
+      "20084",
+      "File Mirror",
+      "Rebuilding index",
+      "7.6",
+      "820 MB",
+      "19500",
+      "Data Intake",
+      "Idle",
+      "0.0",
+      "91.0 MB",
+      "0412",
+      "Data Intake",
+      "Idle",
+      "0.0",
+      "91.0 MB",
+      "0462",
+      "Field Host",
+      "Waiting for input",
+      "0.1",
+      "23.3 MB",
+      "11005",
+      "Recorder 1",
+      "Running",
+      "6.4",
+      "949 MB",
+      "9980"
+    ],
+    "Table": [
+      [
+        "Process",
+        "Status message",
+        "CPU (%)",
+        "RAM",
+        "PID"
+      ],
+      [
+        "ReportAgent",
+        "Starting",
+        "3.5",
+        "72.4 MB",
+        "0004"
+      ],
+      [
+        "SQL Reporter",
+        "Running",
+        "0.8",
+        "192.1 MB",
+        "8721"
+      ],
+      [
+        "Dispatch.Net",
+        "Running",
+        "12.3",
+        "4,277 MB",
+        "20084"
+      ],
+      [
+        "File Mirror",
+        "Rebuilding index",
+        "7.6",
+        "820 MB",
+        "19500"
+      ],
+      [
+        "Data Intake",
+        "Idle",
+        "0.0",
+        "91.0 MB",
+        "0412"
+      ],
+      [
+        "Data Intake",
+        "Idle",
+        "0.0",
+        "91.0 MB",
+        "0462"
+      ],
+      [
+        "Field Host",
+        "Waiting for input",
+        "0.1",
+        "23.3 MB",
+        "11005"
+      ],
+      [
+        "Recorder 1",
+        "Running",
+        "6.4",
+        "949 MB",
+        "9980"
+      ]
+    ]
+  },
+  {
+    "Name": "04",
+    "SHA256": "2F0588FC9734500A8669CF4AF3805ADA24D36AD2359DA97790D3B9756C1A2735",
+    "ExpectedLines": [
+      "Sheet",
+      "Revision",
+      "Work center",
+      "Qty",
+      "Reference",
+      "A0.1",
+      "B",
+      "Lathe 3",
+      "6",
+      "00-51148.B",
+      "A0.2",
+      "C",
+      "Lathe 3",
+      "7",
+      "00-51149.C",
+      "A0.3",
+      "Assembly",
+      "11",
+      "T-18027",
+      "A1.4",
+      "A",
+      "Inspection",
+      "1",
+      "T-18072",
+      "A2.3",
+      "01",
+      "Grinding",
+      "4",
+      "CO-00351",
+      "C0.8",
+      "08",
+      "Inspection",
+      "2",
+      "CO-00356"
+    ],
+    "Table": [
+      [
+        "Sheet",
+        "Revision",
+        "Work center",
+        "Qty",
+        "Reference"
+      ],
+      [
+        "A0.1",
+        "B",
+        "Lathe 3",
+        "6",
+        "00-51148.B"
+      ],
+      [
+        "A0.2",
+        "C",
+        "Lathe 3",
+        "7",
+        "00-51149.C"
+      ],
+      [
+        "A0.3",
+        "",
+        "Assembly",
+        "11",
+        "T-18027"
+      ],
+      [
+        "A1.4",
+        "A",
+        "Inspection",
+        "1",
+        "T-18072"
+      ],
+      [
+        "A2.3",
+        "01",
+        "Grinding",
+        "4",
+        "CO-00351"
+      ],
+      [
+        "C0.8",
+        "08",
+        "Inspection",
+        "2",
+        "CO-00356"
+      ]
+    ]
+  },
+  {
+    "Name": "05",
+    "SHA256": "24F7F5A45A59FD7F5A039C0C050DC25ED274F641F6540E1BD632A0C6ADBCC1A0",
+    "ExpectedLines": [
+      "Terminal - packaging job",
+      "PS D:\\field\\Build-08> .\\verify.ps1 -Batch \"A71-B\"",
+      "Reading D:\\input\\Nightly\\parts_2026-10-08.csv",
+      "[01/04] Profiles: 17 total, 0 inactive",
+      "[02/04] Files: 48 passed, 2 skipped",
+      "WARN: Invalid row #88 (part=\"BS-0101\", qty=\"1.05\")",
+      "[03/04] Totals: 2,781 parts / 392 bins",
+      "[04/04] Duration: 00:04:31.018",
+      "Exit code: 0",
+      "PS D:\\field\\Build-08>"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "06",
+    "SHA256": "10342CEAF33EC1C8F88DC9FC12E2FEB19742855A0A71312E111773D48288D52B",
+    "ExpectedLines": [
+      "validate.js - Edit",
+      "// Preserve sequence and leading zeroes.",
+      "const prefix = \"PR-\";",
+      "function label(id, qty = 1) {",
+      "    if (qty <= 0 || !id) return null;",
+      "    const key = String(id).padStart(6, \"0\");",
+      "    return [prefix + key, qty].join(\": \");",
+      "}",
+      "console.log(label(\"0018\", 3));"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "07",
+    "SHA256": "B59996B764316126E03FE5E63C1F7EDBC7D832D208C0CB4B2F4AAB31389A5B06",
+    "ExpectedLines": [
+      "Workspace",
+      "Quick access",
+      "Delivery board",
+      "Field reports (8)",
+      "Wall panel #04",
+      "Event stream",
+      "Activity history",
+      "Printer queue",
+      "Local settings"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "08",
+    "SHA256": "A0F1DEFF65E7173DE3EF19A9F326F10ABC78ABEB35DBA112DF75A373638D8565",
+    "ExpectedLines": [
+      "Choose a destination",
+      "Export selected worksheets",
+      "Save to folder",
+      "E:\\Reports\\2026-Q4\\Exports (final)",
+      "Include formulas and comments",
+      "4 sheets selected. Estimated size: 1.27 MB.",
+      "Export",
+      "Cancel"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "09",
+    "SHA256": "17D0C4F5BF968FF645EE354A5826A119C811590A02F5EFE7F86B1C09C2C24F53",
+    "ExpectedLines": [
+      "Change request #1847",
+      "Scheduler",
+      "9:47 AM",
+      "Can we move the 8 AM shipment to Door 5?",
+      "Trailer ID: 08B-8812. Use the west entrance.",
+      "Dispatch",
+      "9:49 AM",
+      "Yes, the new slot is 08:30 - 09:00.",
+      "Gate instructions_v3.2.pdf",
+      "142 KB",
+      "Reply in thread"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "10",
+    "SHA256": "60C0BBF7D8E01BEF1CC301DF0AE21B526BC9B4F6F61D5BE5A0295A698ACCD061",
+    "ExpectedLines": [
+      "Network test results",
+      "Edge gateway 02",
+      "Connected to switch 03",
+      "Link speed: 1.0 Gbps",
+      "IPv4 address: 192.0.2.21/24",
+      "Route check: 3 of 3 probes returned",
+      "Average latency: 19.4 ms",
+      "DNS lookup failed (code 11001)"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "11",
+    "SHA256": "B03688DAA242180E95819EEC624A95D176C32EC94F8A418D9058DE4CCEF8AB42",
+    "ExpectedLines": [
+      "Dispatch manifest / LOT-260914",
+      "All measurements in inches",
+      "Packing note #004-12A",
+      "Pallet dimensions: 48\" x 36\" x 51.50\"",
+      "Gross weight: 247.5 lb (including 2 straps)",
+      "Verify the serial range B00107 through B00136.",
+      "Do not stack more than 2 high.",
+      "Contact dock-3@example.com before unloading.",
+      "Page 1 of 2"
+    ],
+    "Table": []
+  },
+  {
+    "Name": "12",
+    "SHA256": "6BC173DAD3439C3F637AE6D2C9E1139D8068F3509D90D873C33B29FB0E4CCB35",
+    "ExpectedLines": [
+      "History",
+      "14:16:02.001 | Opened \"D:\\Maps\\east-2025\\R1\\area_06.map\"",
+      "14:16:02.774 | Loaded 1,080 nodes and 6,257 links",
+      "14:16:03.048 | Route #B15 recalculated in 120 ms",
+      "14:16:07.986 | Update: limit=50, tolerance=0.025",
+      "14:16:09.351 | WARN: Node I0-1l-01 not found",
+      "14:16:10.622 | Fallback route: C-001 -> C-019",
+      "14:16:11.027 | Saved as \"D:\\Maps\\east-2025\\R1\\area_06b.map\"",
+      "14:16:11.099 | Ready (0 errors, 1 warning)"
+    ],
+    "Table": []
+  }
+]

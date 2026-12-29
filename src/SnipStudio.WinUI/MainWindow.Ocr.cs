@@ -24,7 +24,7 @@ public sealed partial class MainWindow
     {
         if (!session.HasImage) { SetStatus("Capture, open, or paste an image before extracting text."); return; }
         if (busy || closed) return;
-        long intent = copyOnly ? DesktopImageActions.BeginClipboardWrite() : 0;
+        long intent = copyOnly ? BeginEditorCopy() : 0;
         bool recognized = await RunActionAsync("Recognizing text…", async () =>
         {
             if (!copyOnly)
@@ -43,8 +43,8 @@ public sealed partial class MainWindow
                     return false;
                 }
                 SetStatus(result.HasUncertainClippedText
-                    ? "Recognized text copied. A clipped label could not be read reliably."
-                    : "All recognized text copied. Review identifiers and quantities for possible misreads.");
+                    ? "A clipped label could not be read reliably."
+                    : "Review identifiers and quantities for possible misreads.");
                 return true;
             }
             ocrTextNavigation = true;
@@ -110,7 +110,7 @@ public sealed partial class MainWindow
     {
         if (CurrentRecognition() is null || ocrSelection is not { Text.Length: > 0 } selection) return Task.FromResult(false);
         bool copied = SetClipboardText(selection.Text);
-        SetStatus(copied ? "Selected text copied." : "Copy skipped because a newer clipboard action is active.");
+        SetStatus(copied ? ToolInstruction() : "Copy skipped because a newer clipboard action is active.");
         return Task.FromResult(copied);
     });
 
@@ -208,7 +208,7 @@ public sealed partial class MainWindow
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
             {
                 bool copied = SetClipboardText(copyText);
-                SetStatus(copied ? "All recognized text copied." : "Copy skipped because a newer clipboard action is active.");
+                SetStatus(copied ? ToolInstruction() : "Copy skipped because a newer clipboard action is active.");
                 return copied;
             }
             else SetStatus(ToolInstruction());
@@ -293,7 +293,12 @@ public sealed partial class MainWindow
         ? "Edit text. Choose Done or press Ctrl+Enter to keep it. Escape cancels."
         : "Hover over existing or recognized text to find an editable line. Click blank space to add text.";
 
-    private static bool SetClipboardText(string text, long? intent = null) => DesktopTextClipboard.Copy(text, intent);
+    private bool SetClipboardText(string text, long? intent = null)
+    {
+        if (!DesktopTextClipboard.Copy(text, intent ?? BeginEditorCopy())) return false;
+        ConfirmClipboardCopy("Text copied");
+        return true;
+    }
 
     private async Task ShowTranslationAsync(OcrTextReview review)
     {

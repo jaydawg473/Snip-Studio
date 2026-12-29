@@ -91,11 +91,6 @@ public sealed partial class MainWindow
         }, commitDraft: false);
     }
     private async void OnRemoveAreaClicked(object sender, RoutedEventArgs args) => await ChooseToolAsync(PreviewTool.RemoveArea);
-    private async void OnOcrSelectClicked(object sender, RoutedEventArgs args)
-    {
-        if (selectedTool == PreviewTool.OcrSelect) CloseTextActions();
-        else await RecognizeAsync(copyOnly: false);
-    }
     private async void OnDeleteObjectClicked(object sender, RoutedEventArgs args) => await DeleteSelectedAsync();
     private async void OnApplyTextClicked(object sender, RoutedEventArgs args) => await ApplyTextDraftAsync();
     private void OnCancelTextClicked(object sender, RoutedEventArgs args) => CancelTextDraft();
@@ -108,7 +103,7 @@ public sealed partial class MainWindow
     {
         if (busy || closed) return;
         selectedAnnotationIndex = selection?.Index ?? -1;
-        if (selection is ({ Shape: not null } or { Pen: not null }) && !Viewport.IsDraggingObject) contextDismissed = false;
+        if (selection is ({ Shape: not null } or { Pen: not null } or { Highlight: not null }) && !Viewport.IsDraggingObject) contextDismissed = false;
         UpdateCommands();
     }
 
@@ -116,20 +111,23 @@ public sealed partial class MainWindow
     {
         bool enabled = !busy && !applicationExitPending && PreviewIsCurrent;
         bool hasShape = selection?.Shape is not null;
-        bool canStyle = hasShape || selection?.Pen is not null;
+        bool isInk = selection?.Pen is not null || selection?.Highlight is not null;
+        bool canStyle = hasShape || isInk;
+        float? inkWidth = selection?.Pen?.Width ?? selection?.Highlight?.Width ?? selection?.Shape?.OutlineWidth;
         RotateLeftButton.Visibility = RotateRightButton.Visibility =
-            selection?.Pen is null ? Visibility.Visible : Visibility.Collapsed;
+            isInk ? Visibility.Collapsed : Visibility.Visible;
         RotateLeftButton.IsEnabled = RotateRightButton.IsEnabled =
             enabled && (selection is { Shape: not null } or { Emoji: not null });
-        MovePropertiesButton.IsEnabled = enabled && selection is not null && (selection.Kind != AnnotationKind.Ink || selection.Pen is not null);
-        SelectionColorButton.Visibility = SelectionWidthButton.Visibility = canStyle ? Visibility.Visible : Visibility.Collapsed;
-        SelectionColorButton.IsEnabled = SelectionWidthButton.IsEnabled = enabled && canStyle;
+        MovePropertiesButton.IsEnabled = enabled && selection is not null && (selection.Kind != AnnotationKind.Ink || isInk);
+        SelectionColorButton.Visibility = canStyle ? Visibility.Visible : Visibility.Collapsed;
+        SelectionWidthButton.Visibility = inkWidth.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        SelectionColorButton.IsEnabled = enabled && canStyle;
+        SelectionWidthButton.IsEnabled = enabled && inkWidth.HasValue;
         if (canStyle)
-        {
-            ShowSelectionColor(selection?.Pen?.Argb ?? selection?.Shape?.OutlineArgb, selection?.Pen is not null);
-            SelectionWidthLabel.Text = $"Width {selection?.Pen?.Width ?? selection?.Shape?.OutlineWidth:0.##} px";
-        }
-        SelectionLinePatternButton.Visibility = move && selection?.Pen is null ? Visibility.Visible : Visibility.Collapsed;
+            ShowSelectionColor(selection?.Highlight?.Argb ?? selection?.Pen?.Argb ?? selection?.Shape?.OutlineArgb,
+                selection?.Highlight is not null ? "Highlight color" : selection?.Pen is not null ? "Pen color" : "Outline color");
+        if (inkWidth.HasValue) SelectionWidthLabel.Text = $"Width {inkWidth:0.##} px";
+        SelectionLinePatternButton.Visibility = move && !isInk ? Visibility.Visible : Visibility.Collapsed;
         SelectionLinePatternButton.IsEnabled = enabled && hasShape;
         ShowLinePattern(SelectionLinePatternButton, selection?.Shape?.OutlinePattern);
     }
@@ -160,27 +158,12 @@ public sealed partial class MainWindow
             SetTool(selectedTool);
             return;
         }
-        if (next != PreviewTool.Select && session.GetAnnotation(selectedAnnotationIndex) is ({ Shape: not null } or { Pen: not null }))
+        if (next != PreviewTool.Select && session.GetAnnotation(selectedAnnotationIndex) is ({ Shape: not null } or { Pen: not null } or { Highlight: not null }))
         {
             selectedAnnotationIndex = -1;
             Viewport.SetSelectedAnnotation(null);
         }
         SetTool(next);
-    }
-
-    private void OnBlockHighlighterClicked(object sender, RoutedEventArgs args)
-    {
-        Viewport.CancelGesture();
-        Viewport.BlockHighlighter = BlockHighlighterButton.IsChecked == true;
-        SnapHighlighterButton.Visibility = Viewport.BlockHighlighter ? Visibility.Collapsed : Visibility.Visible;
-        UpdateToolContext();
-        SetStatus(ToolInstruction());
-    }
-
-    private void OnSnapHighlighterChanged(object sender, RoutedEventArgs args)
-    {
-        Viewport.SnapHighlighterToText = SnapHighlighterButton.IsChecked == true;
-        if (selectedTool == PreviewTool.Highlighter) SetStatus(ToolInstruction());
     }
 
     private IReadOnlyList<OcrBounds> PreviewSnappedHighlight(ImagePoint start, ImagePoint end, double tolerance) =>
@@ -267,6 +250,7 @@ public sealed partial class MainWindow
                     return;
                 }
                 ocrSnapshot = highlighted;
+                selectedAnnotationIndex = -1;
                 break;
             default:
                 session.AddStroke(args.Points, args.Argb, args.Width, args.Tool == PreviewTool.Highlighter,
@@ -297,6 +281,8 @@ public sealed partial class MainWindow
                 else if (args.TextWidthOnly && args.Selection.Text is { } text)
                     changed = session.UpdateText(args.Selection.Index, text.Text, text.Argb, text.FontSize,
                         (float)args.Frame.Width, text.Rtf, text.MinimumHeight, new ImagePoint(args.Frame.X, args.Frame.Y));
+                else if (args.Selection.Highlight is { IsBlock: true })
+                    changed = session.ResizeHighlightBlock(args.Selection, args.Frame);
                 else changed = session.UpdateAnnotationProperties(args.Selection, args.Frame);
                 if (!changed) return false;
                 selectedAnnotationIndex = args.Selection.Index;
@@ -596,8 +582,8 @@ public sealed partial class MainWindow
             AnnotationSnapshot? item = session.GetAnnotation(selectedAnnotationIndex);
             if (item is null) return false;
             if (item.Text is not null) { SetTool(PreviewTool.Text, whileBusy: true); BeginTextDraft(item.Text.Location, item.Text.Location, item); return true; }
-            if (item.Kind == AnnotationKind.Ink && item.Pen is null) { SetStatus("This mark can be moved, erased or deleted."); return false; }
-            PropertiesHeading.Text = item.Pen is not null ? "Pen properties" : "Object properties";
+            if (item.Kind == AnnotationKind.Ink && item.Pen is null && item.Highlight is null) { SetStatus("This mark can be moved, erased or deleted."); return false; }
+            PropertiesHeading.Text = item.Highlight is not null ? "Highlight properties" : item.Pen is not null ? "Pen properties" : "Object properties";
             ImageRectangle bounds = item.Emoji?.Frame ?? item.Shape?.GeometryBounds ?? item.Bounds;
             var x = PixelNumber("Left (px)", bounds.X, session.ImageWidth);
             var y = PixelNumber("Top (px)", bounds.Y, session.ImageHeight);
@@ -619,7 +605,7 @@ public sealed partial class MainWindow
             var fillOpacity = new StudioNumberStepper { Header = "Fill opacity (%)", Minimum = 0, Maximum = 100, Value = item.Shape?.FillOpacity ?? 100, SmallChange = 1 };
             var fill = new CheckBox { Content = "Fill shape", IsChecked = item.Shape?.FillArgb.HasValue == true };
             var outline = new CheckBox { Content = "Show outline", IsChecked = item.Shape?.OutlineArgb.HasValue == true };
-            uint colorArgb = item.Pen?.Argb ?? item.Shape?.OutlineArgb ?? penColor;
+            uint colorArgb = item.Highlight?.Argb ?? item.Pen?.Argb ?? item.Shape?.OutlineArgb ?? penColor;
             var outlineColor = new ColorPicker { Color = Windows.UI.Color.FromArgb((byte)(colorArgb >> 24), (byte)(colorArgb >> 16), (byte)(colorArgb >> 8), (byte)colorArgb), IsAlphaEnabled = true };
             uint fillArgb = item.Shape?.FillArgb ?? 0x400078D4u;
             var fillColor = new ColorPicker { Color = Windows.UI.Color.FromArgb((byte)(fillArgb >> 24), (byte)(fillArgb >> 16), (byte)(fillArgb >> 8), (byte)fillArgb), IsAlphaEnabled = true };
@@ -665,19 +651,27 @@ public sealed partial class MainWindow
             }
 
             int originalOpacity = 100;
-            if (item.Pen is { } stroke)
+            float? inkWidth = item.Pen?.Width ?? item.Highlight?.Width;
+            if (item.Pen is not null || item.Highlight is not null)
             {
-                originalOpacity = Math.Max(1, (int)Math.Round((stroke.Argb >> 24) * 100d / 255));
-                outlineWidth.Header = "Pen width (px)";
-                outlineWidth.Minimum = Math.Min(1f, stroke.Width);
-                outlineWidth.Maximum = Math.Max(100f, stroke.Width);
-                outlineWidth.Value = stroke.Width;
+                originalOpacity = Math.Max(1, (int)Math.Round((colorArgb >> 24) * 100d / 255));
                 outlineOpacity.Header = "Opacity (%)";
                 outlineOpacity.Minimum = 1;
                 outlineOpacity.Value = originalOpacity;
                 outlineColor.IsAlphaEnabled = false;
-                outlineColor.Color = InkFromArgb(stroke.Argb);
-                AddRow(ColorAction("Pen color", outlineColor), outlineWidth, outlineOpacity);
+                outlineColor.Color = InkFromArgb(colorArgb);
+                string toolName = item.Highlight is null ? "Pen" : "Highlight";
+                var colorAction = ColorAction($"{toolName} color", outlineColor);
+                if (inkWidth is float thickness)
+                {
+                    outlineWidth.Header = $"{toolName} width (px)";
+                    outlineWidth.Minimum = Math.Min(1f, thickness);
+                    outlineWidth.Maximum = Math.Max(100f, thickness);
+                    outlineWidth.Value = thickness;
+                    AddRow(colorAction, outlineWidth, outlineOpacity);
+                }
+                else AddRow(colorAction, outlineOpacity);
+                if (item.Highlight is { IsBlock: true }) AddRow(x, y, width, height);
             }
             else if (hasEndpoints) AddRow(tailX, tailY, headX, headY);
             else AddRow(x, y, width, height);
@@ -697,14 +691,17 @@ public sealed partial class MainWindow
                 var current = target.GetAnnotation(item.Index) ?? throw new InvalidOperationException("Select the object again.");
                 if (supportsFrameRotation && (!double.IsFinite(rotation.Value) || rotation.Value is < -360 or > 360))
                     throw new ArgumentException("Enter a rotation from −360 to 360 degrees.");
-                if (item.Pen is { } pen)
+                if (item.Pen is not null || item.Highlight is not null)
                 {
                     double percent = outlineOpacity.Value;
                     if (!double.IsFinite(percent) || percent is < 1 or > 100 || percent != Math.Truncate(percent))
                         throw new ArgumentException("Enter a whole-number opacity from 1 to 100 percent.");
-                    uint alpha = percent == originalOpacity ? pen.Argb >> 24 : OpacityAlpha((int)percent);
+                    uint alpha = percent == originalOpacity ? colorArgb >> 24 : OpacityAlpha((int)percent);
                     var color = outlineColor.Color;
                     uint argb = (alpha << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
+                    if (item.Highlight is { } highlight)
+                        return target.UpdateHighlightStyle(current, argb, inkWidth.HasValue ? (float)outlineWidth.Value : null,
+                            highlight.IsBlock ? new ImageRectangle(x.Value, y.Value, width.Value, height.Value) : null);
                     return target.UpdatePenStyle(current, argb, (float)outlineWidth.Value);
                 }
                 ShapeStyleEdit? style = null;
@@ -813,7 +810,8 @@ public sealed partial class MainWindow
                 StatusGrid.Visibility = Visibility.Collapsed;
                 PropertiesHost.Visibility = Visibility.Visible;
                 PropertyFields.ChangeView(null, 0, null, true);
-                if (item.Pen is not null) outlineWidth.Focus(FocusState.Programmatic);
+                if (inkWidth.HasValue) outlineWidth.Focus(FocusState.Programmatic);
+                else if (item.Highlight is not null) outlineOpacity.Focus(FocusState.Programmatic);
                 else (hasEndpoints ? tailX : x).Focus(FocusState.Programmatic);
                 SchedulePreview();
                 if (!await completion.Task) return false;

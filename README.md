@@ -19,7 +19,7 @@ The layout reference preserves the product's existing controls and workflows. Co
 | Area | Controls and behavior |
 | --- | --- |
 | Capture | Rectangle, freeform, window, monitor, all monitors and scrolling capture; configurable delay, original-capture saving and clipboard copy. Partial scrolling results require a Keep/Discard choice. |
-| Image editing | Open/Paste, multiple editor windows, Select and Move view, Pen, Highlighter, Line, Arrow, Rectangle, Ellipse and emoji. Selected-object properties, resize/move, annotation erasing, crop, source-area removal, Undo and Redo. |
+| Image editing | Open/Paste, multiple editor windows, Select and Move view, Pen, Highlighter, Line, Arrow, Rectangle, Ellipse and emoji. Choose Freehand, Snap to text or Block for highlights. Click a highlight to restyle it or resize a block. Right-click an annotation for Properties, Duplicate, Arrange or Delete. Also supports partial or whole annotation erasing, crop, source-area removal, Undo and Redo. |
 | Editable text | On-canvas text drafts, font family, image-pixel size, color, bold, italic and underline. Apply/Cancel retains a clear draft boundary. |
 | OCR and translation | Local Windows OCR, original recognition output, selectable rows, source-style conversion and recognized-word selection. Conversion selects Text. Translation offers local processing or an explicitly chosen HTTPS server, with reviewed rows before applying. Font recovery remains approximate; review identifiers, leading zeros and duplicate rows. |
 | View | Fit, zoom presets, pan, full screen and toolbar overflow. Resize to snip is enabled by default with a Settings choice. Source sizing preserves manual window sizing and clamps automatic sizing/minimums to the work area. |

@@ -331,6 +331,7 @@ internal static partial class OcrFontProof
         var budget=new WorkBudget();
         var labels=new HashSet<RectangleF>();
         bool retainedAmbiguity=false;
+        TextLineRegion? tiedKey=null;
         int Group(Strip cell) => cell.Area.Top<head.Bottom ? -1 :
             borderless ? edges.FindIndex(x=>x>cell.Area.Left) : 0;
         foreach(var group in cells.GroupBy(Group))
@@ -398,6 +399,15 @@ internal static partial class OcrFontProof
                         {
                             retainedAmbiguity=true;
                             text=s.Row.Text;
+                            // Only consider a leading digit when the digit itself failed
+                            // the full-cell proof above. Both letter readings must match
+                            // in RGB, not just the green channel used for glyph search.
+                            if (text.Length is >= 2 and <= 12 && text[0]=='1' &&
+                                text.Skip(1).All(char.IsAsciiDigit) && s.Area.Left>=2 &&
+                                VerifyCellColors(source,s,"I"+text[1..],face,canvas,g) &&
+                                VerifyCellColors(source,s,"l"+text[1..],face,canvas,g) &&
+                                !VerifyCellColors(source,s,text,face,canvas,g))
+                                tiedKey=s.Row;
                         }
                     }
                     if(text==null || Words(s,text,face,g,fmt,true) is not {Count:>0} words) continue;
@@ -531,6 +541,12 @@ internal static partial class OcrFontProof
         numbers.UnionWith(labels);
         if(!CoversOriginal(result,lines,Divider,numbers)) return false;
         token.ThrowIfCancellationRequested();
+        bool usedInitial=false;
+        if (tiedKey!=null && RepeatedGridInitial(grid,lines,tiedKey) is { } resolved)
+        {
+            tiedKey.Text=tiedKey.Words[0].Text=resolved;
+            usedInitial=true;
+        }
         result.ProtectedGraphics.RemoveAll(numbers.Contains);
         ornaments.Protect(result);
         foreach(var badge in badges.Values.SelectMany(column=>column))
@@ -540,10 +556,51 @@ internal static partial class OcrFontProof
         result.Lines.Clear();
         result.Lines.AddRange(lines);
         result.DetectedGrid=grid;
-        if(retainedAmbiguity)
+        if(usedInitial)
+            result.Message+=" One ambiguous initial was inferred from the adjacent column. Check the original image.";
+        else if(retainedAmbiguity)
             result.Message+=" One table cell has indistinguishable letter shapes. Check the original image.";
         result.Text=string.Join(Environment.NewLine,lines.Select(l=>l.Text));
         return true;
+    }
+
+    // Resolve a raster tie only after the full grid was verified. Each body
+    // row must pair one uppercase initial with the same initial in the next
+    // column. Never invent or modify the digits, including leading zeroes.
+    internal static string? RepeatedGridInitial(OcrGridRecovery.Grid grid, TextLineRegion[] lines,
+        TextLineRegion key)
+    {
+        var (column,row)=grid.Locate(key.Bounds);
+        int count=grid.Y.Length-2; // exclude header
+        if (count<5 || row<1 || column<0 || column+2>=grid.X.Length ||
+            key.Words.Count!=1 || key.Words[0].Text!=key.Text ||
+            key.Text.Length<2 || key.Text[0]!='1' || !key.Text.All(char.IsAsciiDigit)) return null;
+        var pairs=new TextLineRegion?[count,2];
+        foreach (var line in lines)
+        {
+            var (x,y)=grid.Locate(line.Bounds);
+            int side=x-column;
+            if (y<1 || side is <0 or >1) continue;
+            if (y>count || pairs[y-1,side]!=null || !line.ExcludedGraphicBounds.IsEmpty) return null;
+            pairs[y-1,side]=line;
+        }
+        var initials=new HashSet<char>();
+        for (int i=0;i<count;i++)
+        {
+            var code=pairs[i,0];
+            var title=pairs[i,1];
+            if (code==null || title==null || title.Text.Length<2 ||
+                !char.IsAsciiLetterUpper(title.Text[0]) || !char.IsAsciiLetter(title.Text[1])) return null;
+            if (i==row-1)
+            {
+                if (code!=key || title.Text[0]!='I') return null;
+                continue;
+            }
+            if (code.Text.Length<2 || code.Text[0]!=title.Text[0] ||
+                !code.Text.Skip(1).All(char.IsAsciiDigit)) return null;
+            initials.Add(code.Text[0]);
+        }
+        return initials.Count>=3 ? "I"+key.Text[1..] : null;
     }
 
     // A filled symbol beside a label can be antialiased, contain a cutout

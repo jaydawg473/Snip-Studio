@@ -7,6 +7,42 @@ using SnipStudio.WinUI.Backend;
 
 internal static partial class Program
 {
+    private static void CheckDrawingChoices(string folder, DesktopPreferences fresh)
+    {
+        Check(DrawingChoices.From(fresh) == new DrawingChoices(3, 3, 3, 100, 80, "Text", 12, false, false),
+            "Fresh profiles retain text snapping, whole round erasing and original ink defaults");
+        string path = Path.Combine(folder, "drawing-options.json");
+        File.WriteAllText(path, """{"Preferences":{"StrokeWidth":7.5,"OtherOption":"00017"}}""");
+        var first = new DesktopPreferencesStore(path);
+        var second = new DesktopPreferencesStore(path);
+        var old = DrawingChoices.From(first.Load());
+        var staleSettings = second.Load();
+        Check(old == new DrawingChoices(7.5f, 7.5f, 7.5f, 100, 80, "Text", 12, false, false),
+            "Existing profiles inherit the old common drawing width for all tools");
+        var pen = old with { PenWidth = 9, PenOpacity = 63, Square = true };
+        first.RememberDrawingChoices(default(DrawingChoices).Collect(old, pen));
+        Check(DrawingChoices.From(new DesktopPreferencesStore(path).Load()) == pen,
+            "Changing pen width retains the independent legacy marker and shape widths after restart");
+        var marker = old with { MarkerWidth = 14, MarkerAlpha = 123, Mode = "Block", EraserSize = 47, Partial = true };
+        second.RememberDrawingChoices(default(DrawingChoices).Collect(old, marker));
+        staleSettings.Theme = "Dark";
+        second.Save(staleSettings);
+        var reopened = new DesktopPreferencesStore(path).Load();
+        Check(DrawingChoices.From(reopened) == marker with { PenWidth = 9, PenOpacity = 63, Square = true } &&
+            reopened.Theme == "Dark" && reopened.AdditionalSettings?["OtherOption"].GetString() == "00017",
+            "Stale editors and an older settings dialog preserve other tool options and unknown data");
+        var earlier = new DrawingChoices(Mode: "Block", Square: true, Partial: true, EraserSize: 54);
+        var newer = new DrawingChoices(Mode: "Freehand", Square: false, EraserSize: 25);
+        var combined = earlier.Collect(default, newer);
+        Check(combined == newer with { Partial = true }, "Coalesced edits keep newer false values and unrelated changes");
+        first.RememberDrawingChoices(combined);
+        Check(DrawingChoices.From(new DesktopPreferencesStore(path).Load()) is { Mode: "Freehand", Square: false, Partial: true, EraserSize: 25 },
+            "Freehand mode and eraser choices survive reopening");
+        first.RememberDrawingChoices(new DrawingChoices(0, 500, -4, 0, 900, "Unknown", -2));
+        Check(DrawingChoices.From(new DesktopPreferencesStore(path).Load()) == new DrawingChoices(1, 100, 1, 1, 255, "Text", 4, false, true),
+            "Invalid drawing preferences are normalized before reopening");
+    }
+
     private static async Task CheckPreferencesAsync(string output)
     {
         string folder = Path.Combine(output, "preferences");
@@ -17,6 +53,7 @@ internal static partial class Program
         DesktopPreferences firstEdit = first.Load(), secondEdit = second.Load();
         Check(!File.Exists(path) && first.LoadWarning is null && firstEdit.Theme == "System" && firstEdit.StrokeWidth == 3, "Reading fresh settings uses defaults without writing a file");
         Check(firstEdit.AutoCopyCaptures, "New profiles automatically copy captures and committed edits");
+        CheckDrawingChoices(folder, firstEdit);
         string clipboardPath = Path.Combine(folder, "clipboard-choice.json");
         File.WriteAllText(clipboardPath, "{\"Preferences\":{\"AutoCopyCaptures\":false},\"RecentPaths\":[]}");
         Check(!new DesktopPreferencesStore(clipboardPath).Load().AutoCopyCaptures, "An existing clipboard opt-out survives the new default");

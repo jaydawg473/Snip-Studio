@@ -117,6 +117,10 @@ internal static partial class Program
         completedGroups.Add("Pen color, size, tip geometry, preserved cutouts and project round trips");
         await CheckHighlightBlockAsync(output);
         completedGroups.Add("Single rectangular highlight across multiple rows without OCR, undo and persistence");
+        await CheckHighlightEditingAsync(output);
+        completedGroups.Add("Editing block, freehand and multi-band highlights, undo and persistence");
+        await CheckLayerCommandsAsync(output);
+        completedGroups.Add("Duplicate and layer ordering, stale selections, undo and project persistence");
         CheckEmojiClickPlacement();
         completedGroups.Add("Emoji artwork, topmost erasing, delete and erase-all history");
         await CheckSelectionOwnershipAndContinuousEraseAsync();
@@ -648,6 +652,153 @@ internal static partial class Program
         Check(reopened.AnnotationCount == 1 && reopened.HitTest(new(90, 50), 1) == 0 &&
               PixelHash((await reopened.RenderPreviewAsync()).PngBytes) == PixelHash(block),
             "The reopened block retains its alpha, editable gap and exact pixels");
+    }
+
+    private static async Task CheckHighlightEditingAsync(string output)
+    {
+        using Bitmap paper = new(220, 170, PixelFormat.Format32bppArgb);
+        using (Graphics graphics = Graphics.FromImage(paper)) graphics.Clear(Color.White);
+        using MemoryStream source = new();
+        paper.Save(source, ImageFormat.Png);
+        using EditorSession editor = new();
+        editor.OpenImageBytes(source.ToArray());
+        const uint yellow = 0x66FFFF00, blue = 0x990000FF, red = 0x66FF0000;
+        editor.AddHighlightBlock(new(20, 20), new(80, 50), yellow);
+        AnnotationSnapshot block = editor.GetAnnotation(0)!;
+        Check(block.Highlight is { IsBlock: true, Argb: yellow, Width: null } && block.Pen is null &&
+              editor.HitTestAnnotationOutline(new(40, 35), 1)?.Index == 0,
+            "A rectangular highlight exposes its editable fill and can be selected by its interior");
+        long revision = editor.Revision;
+        Check(!editor.UpdateHighlightStyle(block, yellow) && !editor.ResizeHighlightBlock(block, block.Bounds),
+            "Applying the current block color or bounds is a no-op");
+        Expect<ArgumentOutOfRangeException>(() => editor.UpdateHighlightStyle(block, 0x00FFFFFF),
+            "Transparent highlight edits are rejected");
+        Expect<ArgumentOutOfRangeException>(() => editor.ResizeHighlightBlock(block, new(10, 15, double.NaN, 20)),
+            "Nonfinite block dimensions are rejected");
+        Expect<ArgumentOutOfRangeException>(() => editor.ResizeHighlightBlock(block, new(10, 15, 20, 0)),
+            "An empty block cannot replace an existing one");
+        Check(editor.Revision == revision && editor.AnnotationCount == 1, "Rejected block edits do not alter history");
+        string before = PixelHash((await editor.RenderPreviewAsync()).PngBytes);
+        ImageRectangle larger = new(40, 30, 90, 45);
+        Check(editor.UpdateHighlightStyle(block, blue, bounds: larger), "Color, opacity and bounds change in one transaction");
+        Expect<InvalidOperationException>(() => editor.ResizeHighlightBlock(block, larger), "A stale block cannot resize a newer revision");
+        byte[] updated = (await editor.RenderPreviewAsync()).PngBytes;
+        Check(editor.GetAnnotation(0)!.Bounds == larger && Pixel(updated, 25, 25) == 0xFFFFFFFF &&
+              Pixel(updated, 50, 42) == 0xFF6666FF && Pixel(updated, 120, 70) == 0xFF6666FF &&
+              Pixel(updated, 131, 74) == 0xFFFFFFFF,
+            "A 60 percent blue block covers only the new bounds and reveals the original paper");
+        editor.Undo();
+        Check(PixelHash((await editor.RenderPreviewAsync()).PngBytes) == before,
+            "A single undo reverses the combined highlight edit");
+        editor.Redo();
+        Check(PixelHash((await editor.RenderPreviewAsync()).PngBytes) == PixelHash(updated),
+            "Redo restores every edited highlight pixel");
+        Check(editor.ResizeHighlightBlock(editor.GetAnnotation(0)!, new(35, 35, 70, 20)) &&
+              editor.GetAnnotation(0)!.Highlight?.Argb == blue && editor.HitTest(new(115, 46), 1) == -1,
+            "Resizing alone retains opacity and removes the old hit area");
+
+        editor.AddStroke([new(30, 95), new(160, 95)], yellow, 6, highlighter: true, highlighterAlpha: 102);
+        AnnotationSnapshot freehand = editor.GetAnnotation(1)!;
+        Check(freehand.Highlight is { IsBlock: false, Argb: yellow, Width: 6 } && freehand.Pen is null,
+            "Freehand highlights retain an editable width separate from pen strokes");
+        Expect<ArgumentOutOfRangeException>(() => editor.UpdateHighlightStyle(freehand, red, float.NaN),
+            "A nonfinite freehand width is rejected");
+        Expect<ArgumentException>(() => editor.ResizeHighlightBlock(freehand, larger),
+            "A freehand highlight cannot be resized as a block");
+        Check(editor.UpdateHighlightStyle(freehand, red, 18) && editor.GetAnnotation(1)!.Highlight?.Width == 18,
+            "An existing highlighter stroke accepts a new color and width");
+        byte[] wide = (await editor.RenderPreviewAsync()).PngBytes;
+        Check(Pixel(wide, 100, 102) == 0xFFFF9999 && Pixel(wide, 100, 106) == 0xFFFFFFFF,
+            "Widening applies the new translucent red color only inside the new stroke");
+
+        // Two distant recognized words produce a single multi-band mark with a clear gap.
+        var left = new global::SnipStudio.TextWordRegion { Text = "Left", Bounds = new(40, 130, 50, 10) };
+        var right = new global::SnipStudio.TextWordRegion { Text = "Right", Bounds = new(142, 130, 42, 10) };
+        var line = new global::SnipStudio.TextLineRegion { Text = "Left Right", Bounds = RectangleF.Union(left.Bounds, right.Bounds) };
+        line.Words.Add(left);
+        line.Words.Add(right);
+        var recognition = new global::SnipStudio.TextRecognitionResult { Available = true, Text = line.Text };
+        recognition.Lines.Add(line);
+        var baseline = editor.GetCaptureBaseline();
+        var snapshot = new OcrSnapshot(editor, baseline.ImageIdentity, baseline.Revision, recognition);
+        Check(editor.ApplySnappedHighlight(snapshot, new(25, 135), new(199, 135), 8, yellow, 102) is not null &&
+              editor.GetAnnotation(2)?.Highlight is { IsBlock: false, Width: null },
+            "Separate snapped bands expose color without a fictitious stroke width");
+        Check(editor.UpdateHighlightStyle(editor.GetAnnotation(2)!, blue), "A multi-band mark accepts a single color change");
+        byte[] rendered = (await editor.RenderPreviewAsync()).PngBytes;
+        Check(Pixel(rendered, 48, 135) == 0xFF6666FF && Pixel(rendered, 155, 135) == 0xFF6666FF &&
+              Pixel(rendered, 110, 135) == 0xFFFFFFFF, "Snapped style edits retain the gap between columns");
+
+        string path = Path.Combine(output, "edited-highlights" + EditorSession.EditableProjectExtension);
+        await editor.SaveEditableProjectAsync(editor.PrepareEditableProjectSaveTarget(path));
+        using EditorSession reopened = new();
+        await reopened.OpenEditableProjectAsync(path);
+        Check(reopened.AnnotationCount == 3 && reopened.GetAnnotation(0)?.Highlight is { IsBlock: true, Argb: blue } &&
+              reopened.GetAnnotation(1)?.Highlight is { Width: 18, Argb: red } &&
+              reopened.GetAnnotation(2)?.Highlight is { IsBlock: false, Argb: blue, Width: null } &&
+              PixelHash((await reopened.RenderPreviewAsync()).PngBytes) == PixelHash(rendered),
+            "Reopened project preserves the three highlight styles and exact rendered pixels");
+    }
+
+    private static async Task CheckLayerCommandsAsync(string output)
+    {
+        const uint red = 0xFFFF0000, green = 0xFF008000, blue = 0xFF0000FF;
+        using EditorSession editor = new();
+        editor.OpenImageBytes(CreateImage(220, 150));
+        foreach (uint color in new[] { red, green, blue })
+            editor.AddShape(AnnotationShape.Rectangle, new(20, 15), new(95, 75), color, 2, color);
+
+        uint[] Order() => Enumerable.Range(0, editor.AnnotationCount)
+            .Select(i => editor.GetAnnotation(i)!.Shape!.FillArgb!.Value).ToArray();
+        AnnotationSnapshot top = editor.GetAnnotation(2)!;
+        long revision = editor.Revision;
+        Check(!editor.CanReorderAnnotation(top, LayerOrder.Forward) &&
+              !editor.CanReorderAnnotation(top, LayerOrder.Front) &&
+              editor.CanReorderAnnotation(top, LayerOrder.Backward) &&
+              editor.ReorderAnnotation(top, LayerOrder.Forward) == 2 && editor.Revision == revision,
+            "The topmost object cannot move forward or create empty history");
+        Expect<ArgumentOutOfRangeException>(() => editor.ReorderAnnotation(top, (LayerOrder)99),
+            "Unknown stacking commands are rejected");
+        Check(editor.ReorderAnnotation(top, LayerOrder.Backward) == 1 && Order().SequenceEqual([red, blue, green]) &&
+              Pixel((await editor.RenderPreviewAsync()).PngBytes, 55, 40) == green,
+            "Send backward crosses exactly one object and reveals the new foreground");
+        Expect<InvalidOperationException>(() => editor.DuplicateAnnotation(top), "Duplicate rejects a stale layer index");
+        Expect<InvalidOperationException>(() => editor.ReorderAnnotation(top, LayerOrder.Back),
+            "Reordering rejects a stale layer index");
+        editor.Undo();
+        Check(Order().SequenceEqual([red, green, blue]) && Pixel((await editor.RenderPreviewAsync()).PngBytes, 55, 40) == blue,
+            "Undo restores both layer ordering and the visible top color");
+        editor.Redo();
+        Check(Order().SequenceEqual([red, blue, green]), "Redo restores the previous reorder");
+        Check(editor.ReorderAnnotation(editor.GetAnnotation(0)!, LayerOrder.Forward) == 1 &&
+              Order().SequenceEqual([blue, red, green]), "Bring forward crosses exactly one object");
+        Check(editor.ReorderAnnotation(editor.GetAnnotation(2)!, LayerOrder.Back) == 0 &&
+              Order().SequenceEqual([green, blue, red]) && !editor.CanReorderAnnotation(editor.GetAnnotation(0)!, LayerOrder.Backward),
+            "Send to back keeps other objects in their relative order");
+        Check(editor.ReorderAnnotation(editor.GetAnnotation(0)!, LayerOrder.Front) == 2 &&
+              Order().SequenceEqual([blue, red, green]), "Bring to front keeps other objects in their relative order");
+
+        Check(editor.DuplicateAnnotation(editor.GetAnnotation(0)!) == 3 && Order().SequenceEqual([blue, red, green, blue]) &&
+              editor.GetAnnotation(3)?.Shape?.GeometryBounds == new ImageRectangle(32, 27, 75, 60) &&
+              editor.HitTest(new(55, 40), 1) == 3, "Duplicate creates a distinct offset topmost object with the same style");
+        editor.Undo();
+        Check(editor.AnnotationCount == 3 && editor.HitTest(new(55, 40), 1) == 2,
+            "Undo duplicate removes only the copied object");
+        editor.Redo();
+        Check(editor.MoveAnnotation(editor.GetAnnotation(3)!, new(90, 0)) &&
+              editor.GetAnnotation(0)?.Shape?.GeometryBounds == new ImageRectangle(20, 15, 75, 60),
+            "Moving the copy does not alter the original geometry");
+        string file = Path.Combine(output, "layers" + EditorSession.EditableProjectExtension);
+        await editor.SaveEditableProjectAsync(editor.PrepareEditableProjectSaveTarget(file));
+        using EditorSession reopened = new();
+        await reopened.OpenEditableProjectAsync(file);
+        byte[] result = (await reopened.RenderPreviewAsync()).PngBytes;
+        Check(reopened.AnnotationCount == 4 &&
+              Enumerable.Range(0, 4).Select(i => reopened.GetAnnotation(i)!.Shape!.FillArgb!.Value)
+                  .SequenceEqual([blue, red, green, blue]) &&
+              Pixel(result, 55, 40) == green && Pixel(result, 140, 45) == blue &&
+              PixelHash(result) == PixelHash((await editor.RenderPreviewAsync()).PngBytes),
+            "Editable project restores exact stacking, independent copy position and resulting pixels");
     }
 
     private static void CheckOcrDtoOwnership()

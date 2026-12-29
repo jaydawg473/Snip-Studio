@@ -82,7 +82,7 @@ internal sealed class DesktopHelpWindow : Window
 
             The photo toolbar also offers a capture delay. Use Scrolling capture for a longer snip, then Finish to keep the collected views.
 
-            Drag one image or editable snip from File Explorer onto Snip Studio, or press Ctrl+O to open it. Drop a video to review it in a separate window. Ctrl+V pastes an image from the clipboard. Settings controls whether screenshots and edits are copied automatically.
+            Drag one image or editable snip from File Explorer onto Snip Studio, or press Ctrl+O to open it. Drop a video to review it in a separate window. Ctrl+V pastes an image from the clipboard. Settings controls whether screenshots and edits are copied automatically. A green checkmark confirms when an image, text, or a table reaches the clipboard.
             """, ("capture-mode.png", "From left to right, the snip modes are Rectangle, Window, Full screen, Freeform, and All monitors."));
         AddSection("Record and review video", """
             Select video mode and choose New. Choose a rectangle or window, check the audio options, and select Start recording. Stop and save opens the recording for review, trimming, or export. Recordings are saved as MP4 files in the folder set in Settings. Open video review in the file menu opens an existing video.
@@ -90,7 +90,11 @@ internal sealed class DesktopHelpWindow : Window
             Right-click the Snip Studio taskbar icon for an immediate screenshot, a screenshot with a three-second countdown, a recording, or a recording with a three-second countdown after you select Start.
             """);
         AddSection("Annotate and crop", """
-            Draw with Pen, Highlighter, Line, Arrow, Rectangle, or Ellipse. Click an existing pen stroke with Pen or Move to change its color or width. Use Properties to adjust opacity. Highlighter can snap to recognized words. Choose Block and drag between opposite corners to highlight a rectangle across rows without text recognition. Click Block again to return to the previous mode. Hold Shift for freehand highlighting. Hover over an object's outline or stroke until the four-way arrow appears, then drag to move it. Use Move to select interiors and access the resize and rotation handles. Click a shape's edge with Pen, Highlighter, Shapes, or Move to show its controls. Choose Color and click a swatch, or pick a custom color and click outside the picker. Ctrl+Z undoes the color change. Use Properties for fill and opacity. Select a drawing tool again to return to its defaults.
+            Draw with Pen, Highlighter, Line, Arrow, Rectangle, or Ellipse. Click an existing pen stroke with Pen or Move to change its color or width. Use Properties to adjust opacity. Choose Freehand to draw, Snap to text for words, or Block to highlight several rows in one drag without OCR. Hold Shift to draw freely in any mode.
+
+            Click an existing highlight with Highlighter or Move. Color keeps its opacity. Use Properties to adjust opacity or freehand width. Drag the corners of a block to resize it. Snip Studio remembers the highlighter mode, drawing widths, opacity and eraser choices when you reopen the app.
+
+            Right-click an annotation to change its properties, duplicate it or delete it. Use Arrange to move it in front of or behind another mark. Hover over an object's outline or stroke until the four-way arrow appears, then drag to move it. Use Move to select interiors and access the resize and rotation handles. Click a shape's edge with Pen, Highlighter, Shapes, or Move to show its controls. Choose Color and click a swatch, or pick a custom color and click outside the picker. Ctrl+Z undoes the color change. Use Properties for fill and opacity. Select a drawing tool again to return to its defaults.
 
             Drag the round handle or use Rotate left and Rotate right to turn a shape or sticker. The color picker previews the stroke width and opacity. Choose an emoji to add it to the snip.
 

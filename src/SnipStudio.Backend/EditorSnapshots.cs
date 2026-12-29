@@ -30,6 +30,7 @@ public readonly record struct ImageRectangle(double X, double Y, double Width, d
 
 public enum AnnotationShape { Line, Arrow, Rectangle, Ellipse }
 public enum AnnotationKind { Ink, Text, Shape, Emoji }
+public enum LayerOrder { Forward, Backward, Front, Back }
 
 [Flags]
 public enum TextFontStyle { Regular = 0, Bold = 1, Italic = 2, Underline = 4, Strikeout = 8 }
@@ -39,6 +40,9 @@ public sealed record TextAnnotationSnapshot(string Text, string Rtf, string Font
     float LayoutWidth, float MinimumHeight, ImageRectangle InkBounds);
 
 public sealed record PenAnnotationSnapshot(uint Argb, float Width, PenTip Tip);
+
+/// <summary>Freehand marks have a width. A single highlight band also supports frame editing.</summary>
+public sealed record HighlightAnnotationSnapshot(uint Argb, float? Width, bool IsBlock);
 
 public sealed record ShapeAnnotationSnapshot(AnnotationShape Shape, uint? FillArgb, uint? OutlineArgb,
     float OutlineWidth, int FillOpacity, int OutlineOpacity, ImageRectangle GeometryBounds,
@@ -62,6 +66,7 @@ public sealed record AnnotationSnapshot(int Index, long Revision, AnnotationKind
     EmojiAnnotationSnapshot? Emoji)
 {
     public PenAnnotationSnapshot? Pen { get; internal init; }
+    public HighlightAnnotationSnapshot? Highlight { get; internal init; }
     internal object? Owner { get; init; }
 }
 

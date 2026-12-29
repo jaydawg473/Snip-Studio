@@ -212,6 +212,7 @@ public sealed partial class MainWindow
         else shapeWidth = width;
         Viewport.InkWidth = width;
         SyncInkStrokeControls();
+        RememberDrawingPreferences();
     }
 
     private void SyncInkStrokeControls()
@@ -226,7 +227,7 @@ public sealed partial class MainWindow
         try
         {
             PickerStrokeWidth.Value = Viewport.InkWidth;
-            PickerStrokeWidth.Header = selectedTool == PreviewTool.Highlighter && SnapHighlighterButton.IsChecked == true
+            PickerStrokeWidth.Header = selectedTool == PreviewTool.Highlighter && highlightMode != HighlightMode.Freehand
                 ? "Freehand width (px)" : "Width (px)";
             PickerStrokeOpacity.Value = ChosenInkPercent;
         }
@@ -251,6 +252,7 @@ public sealed partial class MainWindow
         uint baseColor = selectedTool == PreviewTool.Highlighter ? highlighterColor : penColor;
         Viewport.InkArgb = EffectiveInk(baseColor, selectedTool);
         SyncInkStrokeControls();
+        RememberDrawingPreferences();
     }
 
     private void UpdateInkStrokePreview()

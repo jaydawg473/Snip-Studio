@@ -63,9 +63,12 @@ public sealed partial class EditorViewport
 
     private AnnotationSnapshot? PickDrawingOutline(CanvasPoint pointer)
     {
-        if ((tool == PreviewTool.Highlighter && BlockHighlighter) || IsTextEditing || tool is not (PreviewTool.Pen or PreviewTool.Highlighter or PreviewTool.Line or
+        if (IsTextEditing || tool is not (PreviewTool.Pen or PreviewTool.Highlighter or PreviewTool.Line or
             PreviewTool.Arrow or PreviewTool.Rectangle or PreviewTool.Ellipse)) return null;
-        return ProbeObjectAt(pointer, ProbeAnnotationOutline);
+        var hit = ProbeObjectAt(pointer, ProbeAnnotationOutline);
+        // A block drag can start on any unrelated mark.
+        if (tool == PreviewTool.Highlighter && BlockHighlighter && hit?.Highlight is null) return null;
+        return hit;
     }
 
     private AnnotationSnapshot? ProbeObjectAt(CanvasPoint pointer, Func<ImagePoint, float, AnnotationSnapshot?>? probe)
@@ -200,7 +203,7 @@ public sealed partial class EditorViewport
         CancelGesture();
         UpdateObjectCursor(pointer);
         if (result is not null) SelectionTransformCommitted?.Invoke(this, result);
-        else if (selectedObject is { Shape: not null } or { Pen: not null }) AnnotationSelectionChanged?.Invoke(this, selectedObject);
+        else if (selectedObject is { Shape: not null } or { Pen: not null } or { Highlight: not null }) AnnotationSelectionChanged?.Invoke(this, selectedObject);
     }
 
     internal void ClearObjectTransformPreview()
@@ -212,6 +215,7 @@ public sealed partial class EditorViewport
     }
 
     private bool ShowsObjectHandles => tool == PreviewTool.Select ||
+        selectedObject?.Highlight is { IsBlock: true } ||
         (tool == PreviewTool.Text && !IsTextEditing && selectedObject?.Text is not null) ||
         (tool.IsShapeTool() && (selectedObject is { Shape: not null } or { Emoji: not null }));
 
@@ -236,7 +240,7 @@ public sealed partial class EditorViewport
                 yield return new(ObjectGrip.Head, head);
             }
         }
-        else if (tool == PreviewTool.Select && item.Kind is not AnnotationKind.Ink &&
+        else if (((tool == PreviewTool.Select && item.Kind is not AnnotationKind.Ink) || item.Highlight is { IsBlock: true }) &&
             frame.Width * view.Scale >= 16 && frame.Height * view.Scale >= 16)
         {
             yield return GripAt(ObjectGrip.TopLeft, frame.Left, frame.Top);

@@ -31,6 +31,14 @@ public sealed class DesktopPreferences
     public uint InkArgb { get; set; } = 0xFFE24046;
     public uint HighlighterArgb { get; set; } = 0xFFFFDD35;
     public double StrokeWidth { get; set; } = 3;
+    public float? HighlighterWidth { get; set; }
+    public float? ShapeWidth { get; set; }
+    public int PenOpacityPercent { get; set; } = 100;
+    public int HighlighterAlpha { get; set; } = 80;
+    public string HighlightMode { get; set; } = "Text";
+    public int EraserSize { get; set; } = 12;
+    public bool SquareEraser { get; set; }
+    public bool PartialEraser { get; set; }
     public int CaptureDelaySeconds { get; set; }
     public bool RememberCaptureDelay { get; set; } = true;
     public bool CaptureInNewWindow { get; set; }
@@ -95,6 +103,12 @@ public sealed class DesktopPreferences
     {
         Theme = Theme switch { "Light" => "Light", "Dark" => "Dark", _ => "System" };
         StrokeWidth = double.IsFinite(StrokeWidth) ? Math.Clamp(StrokeWidth, 1, 100) : 3;
+        HighlighterWidth = HighlighterWidth is float marker && float.IsFinite(marker) ? Math.Clamp(marker, 1, 100) : null;
+        ShapeWidth = ShapeWidth is float shape && float.IsFinite(shape) ? Math.Clamp(shape, 1, 100) : null;
+        PenOpacityPercent = Math.Clamp(PenOpacityPercent, 1, 100);
+        HighlighterAlpha = Math.Clamp(HighlighterAlpha, 3, 255);
+        if (HighlightMode is not ("Text" or "Block" or "Freehand")) HighlightMode = "Text";
+        EraserSize = Math.Clamp(EraserSize, 4, 100);
         CaptureDelaySeconds = Math.Clamp(CaptureDelaySeconds, 0, 10);
         ScreenshotBorderWidth = Math.Clamp(ScreenshotBorderWidth, 1, 20);
         AnnotationToolbarPosition = AnnotationToolbarPosition switch
@@ -114,6 +128,48 @@ public sealed class DesktopPreferences
         TranslationTargetLanguage ??= "";
         if (string.IsNullOrWhiteSpace(ScreenshotFolder)) ScreenshotFolder = DefaultScreenshotFolder();
         if (string.IsNullOrWhiteSpace(RecordingFolder)) RecordingFolder = DefaultRecordingFolder();
+    }
+}
+
+// A null value means this control wasn't touched. Merge only edits, even when
+// different editor windows change tools during the same slider gesture.
+internal readonly record struct DrawingChoices(float? PenWidth = null, float? MarkerWidth = null, float? ShapeWidth = null,
+    int? PenOpacity = null, int? MarkerAlpha = null, string? Mode = null, int? EraserSize = null,
+    bool? Square = null, bool? Partial = null)
+{
+    internal static DrawingChoices From(DesktopPreferences p) =>
+        new((float)p.StrokeWidth, p.HighlighterWidth ?? (float)p.StrokeWidth, p.ShapeWidth ?? (float)p.StrokeWidth,
+            p.PenOpacityPercent, p.HighlighterAlpha, p.HighlightMode, p.EraserSize, p.SquareEraser, p.PartialEraser);
+
+    internal DrawingChoices Collect(DrawingChoices before, DrawingChoices after) => new(
+        before.PenWidth != after.PenWidth ? after.PenWidth : PenWidth,
+        before.MarkerWidth != after.MarkerWidth ? after.MarkerWidth : MarkerWidth,
+        before.ShapeWidth != after.ShapeWidth ? after.ShapeWidth : ShapeWidth,
+        before.PenOpacity != after.PenOpacity ? after.PenOpacity : PenOpacity,
+        before.MarkerAlpha != after.MarkerAlpha ? after.MarkerAlpha : MarkerAlpha,
+        before.Mode != after.Mode ? after.Mode : Mode,
+        before.EraserSize != after.EraserSize ? after.EraserSize : EraserSize,
+        before.Square != after.Square ? after.Square : Square,
+        before.Partial != after.Partial ? after.Partial : Partial);
+
+    internal void Apply(DesktopPreferences p)
+    {
+        if (PenWidth is float width)
+        {
+            // Old profiles had one width for every tool. Keep the marker and
+            // shape widths they inherited before changing the pen alone.
+            p.HighlighterWidth ??= (float)p.StrokeWidth;
+            p.ShapeWidth ??= (float)p.StrokeWidth;
+            p.StrokeWidth = width;
+        }
+        p.HighlighterWidth = MarkerWidth ?? p.HighlighterWidth;
+        p.ShapeWidth = ShapeWidth ?? p.ShapeWidth;
+        p.PenOpacityPercent = PenOpacity ?? p.PenOpacityPercent;
+        p.HighlighterAlpha = MarkerAlpha ?? p.HighlighterAlpha;
+        p.HighlightMode = Mode ?? p.HighlightMode;
+        p.EraserSize = EraserSize ?? p.EraserSize;
+        p.SquareEraser = Square ?? p.SquareEraser;
+        p.PartialEraser = Partial ?? p.PartialEraser;
     }
 }
 
@@ -274,6 +330,24 @@ public sealed class DesktopPreferencesStore
             Envelope next = new() { Preferences = latest.Preferences, RecentPaths = recent.Take(32).ToList(), AdditionalData = latest.AdditionalData };
             Write(next);
             current = next;
+        }
+    }
+
+    internal void RememberDrawingChoices(DrawingChoices changes)
+    {
+        if (changes == default) return;
+        lock (gate)
+        {
+            using IDisposable fileLock = LockFile();
+            EnsureLoaded();
+            var latest = ReadLatest();
+            var next = latest.Preferences.Clone();
+            changes.Apply(next);
+            next.Normalize();
+            if (DrawingChoices.From(next) == DrawingChoices.From(latest.Preferences)) return;
+            var updated = new Envelope { Preferences = next, RecentPaths = latest.RecentPaths, AdditionalData = latest.AdditionalData };
+            Write(updated);
+            current = updated;
         }
     }
 

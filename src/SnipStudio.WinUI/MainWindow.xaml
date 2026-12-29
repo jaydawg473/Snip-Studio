@@ -218,7 +218,6 @@
                 <AppBarElementContainer><Button x:Name="ExternalEditorButton" Style="{StaticResource StudioCaptureActionStyle}" MinWidth="132" Click="OnExternalEditorClicked" ToolTipService.ToolTip="Open a copy in an external image editor"><StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"><FontIcon Glyph="&#xE70F;" FontSize="18"/><TextBlock Text="Edit in app" VerticalAlignment="Center"/></StackPanel></Button></AppBarElementContainer>
                 <AppBarSeparator />
                 <AppBarToggleButton x:Name="PanButton" LabelPosition="Collapsed" Label="Move view" Click="OnPanClicked" ToolTipService.ToolTip="Pan the image; middle-drag also pans"><AppBarToggleButton.Icon><FontIcon Glyph="" /></AppBarToggleButton.Icon></AppBarToggleButton>
-                <AppBarToggleButton x:Name="OcrSelectButton" LabelPosition="Collapsed" Label="Select recognized text" Click="OnOcrSelectClicked" ToolTipService.ToolTip="Select recognized text"><AppBarToggleButton.Icon><FontIcon Glyph="&#xE8CB;" /></AppBarToggleButton.Icon></AppBarToggleButton>
                 <AppBarButton x:Name="ObjectPropertiesButton" Icon="Setting" LabelPosition="Collapsed" Label="Selected object properties" Click="OnObjectPropertiesClicked" ToolTipService.ToolTip="Selected object properties" />
                 <AppBarButton x:Name="DeleteObjectButton" Icon="Delete" LabelPosition="Collapsed" Label="Delete selected object" Click="OnDeleteObjectClicked" ToolTipService.ToolTip="Delete selected object" />
             </CommandBar>
@@ -288,6 +287,13 @@
                                   ToolTipService.ToolTip="Pick the stroke color anywhere on the screen">
                         <AppBarButton.Icon><PathIcon Data="M 15.8,1.1 C 16.9,0 18.7,0 19.8,1.1 C 20.9,2.2 20.9,4 19.8,5.1 L 16.6,8.3 L 17.9,9.6 L 16.5,11 L 14.6,9.1 L 6.3,17.4 L 1,19 L 2.6,13.7 L 10.9,5.4 L 9,3.5 L 10.4,2.1 L 11.7,3.4 Z M 12,6.5 L 4.3,14.2 L 3.6,16.4 L 5.8,15.7 L 13.5,8 Z" /></AppBarButton.Icon>
                     </AppBarButton>
+                    <AppBarElementContainer x:Name="SnapHighlighterContainer" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0,10,0" VerticalAlignment="Center">
+                            <ToggleButton x:Name="FreehandHighlighterButton" Content="Freehand" FontSize="12" Height="30" MinHeight="0" Padding="10,0" Click="OnHighlightModeClicked" ToolTipService.ToolTip="Draw freely with the marker"/>
+                            <ToggleButton x:Name="SnapHighlighterButton" Content="Snap to text" FontSize="12" Height="30" MinHeight="0" Padding="10,0" Click="OnHighlightModeClicked" ToolTipService.ToolTip="Highlight recognized words. Hold Shift for freehand."/>
+                            <ToggleButton x:Name="BlockHighlighterButton" Content="Block" FontSize="12" Height="30" MinHeight="0" Padding="10,0" Click="OnHighlightModeClicked" ToolTipService.ToolTip="Highlight a rectangle across rows. Hold Shift for freehand."/>
+                        </StackPanel>
+                    </AppBarElementContainer>
                     <AppBarElementContainer x:Name="StrokeWidthContainer">
                         <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" Margin="4,0,6,0">
                             <NumberBox x:Name="StrokeWidthBox" Minimum="1" Maximum="100" Value="3" SmallChange="1" LargeChange="5" SpinButtonPlacementMode="Hidden" Width="62" MinWidth="0" Height="30" MinHeight="30" ValueChanged="OnStrokeWidthChanged" AutomationProperties.Name="Stroke width in image pixels" ToolTipService.ToolTip="Stroke width in image pixels" />
@@ -305,7 +311,6 @@
                             </MenuFlyout></DropDownButton.Flyout>
                         </DropDownButton>
                     </AppBarElementContainer>
-                    <AppBarElementContainer x:Name="SnapHighlighterContainer" Visibility="Collapsed"><StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"><ToggleButton x:Name="BlockHighlighterButton" Content="Block" FontSize="12" Height="30" MinHeight="0" Padding="10,0" Click="OnBlockHighlighterClicked" AutomationProperties.Name="Highlight a rectangular block" ToolTipService.ToolTip="Drag across multiple rows to highlight a rectangle. Hold Shift for freehand."/><CheckBox x:Name="SnapHighlighterButton" Content="Snap to text" IsChecked="True" MinHeight="30" FontSize="12" Margin="8,0" ToolTipService.ToolTip="Recognize touched words. Hold Shift while dragging for freehand."/></StackPanel></AppBarElementContainer>
                     <AppBarElementContainer x:Name="InlineStrokePreviewContainer" Visibility="Collapsed" IsHitTestVisible="False">
                         <Canvas Width="108" Height="30" Margin="8,0,4,0" VerticalAlignment="Center"
                                 AutomationProperties.Name="Freehand stroke preview">
@@ -522,6 +527,7 @@
             <StackPanel x:Name="StatusInfo" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                 <ProgressRing x:Name="BusyRing" Width="16" Height="16" IsActive="False" Visibility="Collapsed" />
                 <Button x:Name="CancelActionButton" Content="Cancel" MinHeight="24" Padding="8,0" Visibility="Collapsed" Click="OnCancelActionClicked" />
+                <TextBlock x:Name="CopyConfirmation" Visibility="Collapsed" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource SystemFillColorSuccessBrush}" AutomationProperties.LiveSetting="Polite"/>
                 <TextBlock x:Name="StatusText" Text="Choose New, drop a file, or paste an image." FontSize="12" TextWrapping="NoWrap" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
             <StackPanel x:Name="ZoomPanel" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">

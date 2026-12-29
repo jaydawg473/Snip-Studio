@@ -7,7 +7,7 @@ public sealed partial class MainWindow
     private async void OnCopyOcrTableClicked(object sender, RoutedEventArgs args)
     {
         if (busy || closed || selectedTool != PreviewTool.OcrSelect) return;
-        long intent = DesktopImageActions.BeginClipboardWrite();
+        long intent = BeginEditorCopy();
         await RunActionAsync("Finding table cells…", async () =>
         {
             var source = await GetCurrentRecognitionAsync();
@@ -22,7 +22,8 @@ public sealed partial class MainWindow
             }
             string? tsv = table.TabSeparatedText;
             bool copied = DesktopTextClipboard.Copy(tsv, intent, html: table.Html);
-            SetStatus(copied ? $"Copied a table with {table.RowCount} rows and {table.ColumnCount} columns."
+            if (copied) ConfirmClipboardCopy("Table copied");
+            SetStatus(copied ? $"{table.RowCount} rows and {table.ColumnCount} columns."
                 + (tsv is null ? " Paste as a formatted table." : "")
                 : "Copy skipped because a newer clipboard action is active.");
             return copied;

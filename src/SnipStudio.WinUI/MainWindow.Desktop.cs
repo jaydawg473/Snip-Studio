@@ -115,7 +115,7 @@ public sealed partial class MainWindow
         {
             penColor = preferences.InkArgb;
             highlighterColor = preferences.HighlighterArgb;
-            penWidth = highlighterWidth = shapeWidth = (float)preferences.StrokeWidth;
+            RestoreDrawingPreferences();
         }
         Viewport.RequireCtrlForWheelZoom = preferences.RequireCtrlForWheelZoom;
         ApplyWorkspacePreferences();
@@ -407,7 +407,7 @@ public sealed partial class MainWindow
         string captureName = "Screenshot " + DateTime.Now.ToString("yyyy-MM-dd HHmmss");
         MainWindow capturedEditor = this;
         EditorSession.CaptureBaseline baseline;
-        long clipboardIntent = preferences.AutoCopyCaptures ? DesktopImageActions.BeginClipboardWrite() : 0;
+        long clipboardIntent = preferences.AutoCopyCaptures ? BeginEditorCopy() : 0;
         if (newWindow)
         {
             capturedEditor = new MainWindow();
@@ -430,7 +430,7 @@ public sealed partial class MainWindow
             {
                 if (await DesktopImageActions.CopyPngAsync(capture.PngBytes, clipboardIntent, () =>
                     !capturedEditor.closed && capturedEditor.preferences.AutoCopyCaptures && capturedEditor.session.Revision == baseline.Revision))
-                    feedback += " Copied to the clipboard.";
+                    capturedEditor.ConfirmClipboardCopy("Image copied");
             }
             catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
             {
@@ -679,8 +679,9 @@ public sealed partial class MainWindow
     {
         try
         {
-            await DesktopImageActions.CopyPngAsync(image.PngBytes, clipboardIntent, () =>
-                !closed && preferences.AutoCopyCaptures && session.Revision == image.Revision);
+            if (await DesktopImageActions.CopyPngAsync(image.PngBytes, clipboardIntent, () =>
+                !closed && preferences.AutoCopyCaptures && session.Revision == image.Revision))
+                ConfirmClipboardCopy("Image copied");
         }
         catch (Exception exception) when (exception is not OutOfMemoryException and not AccessViolationException)
         {
@@ -701,7 +702,7 @@ public sealed partial class MainWindow
     private async Task CopyAsync(bool imageOnly)
     {
         if (closed || busy || !session.HasImage) return;
-        long intent = DesktopImageActions.BeginClipboardWrite();
+        long intent = BeginEditorCopy();
         await RunActionAsync("Copying…", async () =>
         {
             if (!imageOnly)
@@ -712,7 +713,7 @@ public sealed partial class MainWindow
                 if (selectedText.Length > 0)
                 {
                     bool copiedText = SetClipboardText(selectedText, intent);
-                    SetStatus(copiedText ? "Selected text copied." : "Copy skipped because a newer clipboard action is active.");
+                    SetStatus(copiedText ? ToolInstruction() : "Copy skipped because a newer clipboard action is active.");
                     return copiedText;
                 }
             }
@@ -726,7 +727,8 @@ public sealed partial class MainWindow
             bool copied = await DesktopImageActions.CopyPngAsync(image.PngBytes, intent, () =>
                 !cancellationToken.IsCancellationRequested && !closed && session.Revision == image.Revision);
             if (!copied) cancellationToken.ThrowIfCancellationRequested();
-            if (!closed) SetStatus(copied ? "Image copied to the clipboard." : "Copy skipped because a newer clipboard action is active.");
+            if (copied) ConfirmClipboardCopy("Image copied");
+            if (!closed) SetStatus(copied ? ToolInstruction() : "Copy skipped because a newer clipboard action is active.");
             return copied;
         }, commitDraft: false);
     }

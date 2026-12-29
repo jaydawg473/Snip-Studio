@@ -114,6 +114,7 @@ namespace SnipStudio.WinUI.Backend
             return new AnnotationSnapshot(index, document.Revision, AnnotationKind.Ink, bounds, null, null, null)
             {
                 Owner = this,
+                Highlight = document.GetHighlightStyle(index),
                 Pen = stroke is null ? null : new PenAnnotationSnapshot(ToArgb(stroke.Ink), stroke.Width, stroke.Tip)
             };
         }
@@ -333,6 +334,7 @@ namespace SnipStudio.WinUI.Backend
             AnnotationSnapshot? original = GetAnnotation(index);
             if (original is null) return false;
             if (bounds == ObjectFrame(original)) return false;
+            if (original.Highlight is { IsBlock: true }) return ResizeHighlightBlock(original, bounds);
             RectangleF frame = ConvertFrame(bounds, nameof(bounds), original);
             global::SnipStudio.TextAnnotationInfo? text = document.GetTextAnnotation(index);
             if (text != null)
@@ -367,6 +369,7 @@ namespace SnipStudio.WinUI.Backend
             if (rotationDegrees.HasValue && (!float.IsFinite(rotationDegrees.Value) || selection.Kind is not (AnnotationKind.Shape or AnnotationKind.Emoji)))
                 throw new ArgumentException("Choose a finite rotation angle for a shape or sticker.", nameof(rotationDegrees));
             if (bounds == ObjectFrame(selection) && style is null && rotationDegrees is null) return false;
+            if (selection.Highlight is { IsBlock: true }) return ResizeHighlightBlock(selection, bounds);
             return document.UpdateAdapterAnnotationProperties(selection.Index, frame, convertedStyle, rotationDegrees);
         }
 
