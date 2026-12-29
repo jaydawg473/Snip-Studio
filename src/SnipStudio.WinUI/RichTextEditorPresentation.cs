@@ -29,7 +29,7 @@ internal sealed class RichTextEditorPresentation
 
     internal SolidColorBrush Background { get; } = new(Color.FromArgb(255, 255, 255, 255));
 
-    internal void LoadDraft(TextEditDraft draft)
+    internal void LoadDraft(TextEditDraft draft, bool sourceLine = false)
     {
         var document = editor.Document;
         var color = ToColor(draft.Argb);
@@ -39,6 +39,13 @@ internal sealed class RichTextEditorPresentation
         // explicit runs. Set it on the empty editor, then load the document.
         var defaultFormat = document.GetDefaultCharacterFormat();
         ApplyDraftFormat(defaultFormat, color, draft.Style);
+        if (sourceLine)
+        {
+            // New typing after selecting/deleting the whole name must inherit
+            // its source size. CharacterFormat uses points, the draft uses px.
+            defaultFormat.Name = draft.FontFamily;
+            defaultFormat.Size = draft.FontSize * .75f;
+        }
         document.SetDefaultCharacterFormat(defaultFormat);
         if (string.IsNullOrEmpty(draft.Rtf)) document.SetText(TextSetOptions.None, draft.Text);
         else document.SetText(TextSetOptions.FormatRtf | TextSetOptions.ApplyRtfDocumentDefaults, draft.Rtf);

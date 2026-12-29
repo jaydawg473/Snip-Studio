@@ -115,6 +115,9 @@ public sealed partial class EditorViewport : UserControl
     internal bool RequireCtrlForWheelZoom { get; set; } = true;
     internal bool IsTextEditing => textDraft is not null;
     internal bool TextDraftWithinLimit { get; private set; } = true;
+    internal bool HasSourceLineBreak { get; private set; }
+    internal OcrBounds? SourceLineLimits => recognizedDraftWidthLimits;
+    internal bool AutoFitSourceLine => !manualTextWidth && recognizedDraftWidthLimits.HasValue;
     internal bool TextCanUndo => IsTextEditing && InlineEditor.Document.CanUndo();
     internal bool TextCanRedo => IsTextEditing && InlineEditor.Document.CanRedo();
     internal uint? ActiveTextArgb => activeTextArgb;
@@ -182,7 +185,8 @@ public sealed partial class EditorViewport : UserControl
         manualTextWidth = false;
         textDraft = initialTextDraft = draft;
         recognizedDraftMask = sourceLine?.Mask;
-        recognizedDraftWidthLimits = sourceLine?.EditorWidthLimits;
+        recognizedDraftWidthLimits = EditorSession.HasLineBreak(draft.Text) ? null :
+            sourceLine?.EditorWidthLimits ?? existingNote?.Text?.EditorWidthLimits;
         textSourceBackground = sourceLine?.BackgroundArgb;
         ConfigureSourceTextSelection(sourceGeometry, draft.Text);
         if (sourceLine is not null)
@@ -192,11 +196,10 @@ public sealed partial class EditorViewport : UserControl
         {
             // A replacement for one raster line must not wrap across adjacent rows.
             // Its width expands to verified blank space, then scrolls horizontally.
-            InlineEditor.TextWrapping = sourceLine is { ExistingAnnotationIndex: < 0 } &&
-                !draft.Text.Contains('\n') ? TextWrapping.NoWrap : TextWrapping.Wrap;
+            InlineEditor.TextWrapping = recognizedDraftWidthLimits.HasValue ? TextWrapping.NoWrap : TextWrapping.Wrap;
             InlineEditor.FontFamily = new FontFamily(draft.FontFamily);
             InlineEditor.FontSize = draft.FontSize;
-            textPresentation.LoadDraft(draft);
+            textPresentation.LoadDraft(draft, recognizedDraftWidthLimits.HasValue);
             InlineEditor.Document.ClearUndoRedoHistory();
             initialNativeText = ReadInlineText();
             InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out initialNativeRtf);
@@ -204,8 +207,13 @@ public sealed partial class EditorViewport : UserControl
                 Math.Max(80, draft.Text.Split('\n').Max(line => line.Length) * draft.FontSize * .65 + 12),
                 Math.Max(8, view.ImageWidth - draft.Location.X));
             TextEditorFrame.Width = InlineEditor.Width + 2;
-            InlineEditor.Height = draft.MinimumHeight > 0 ? draft.MinimumHeight : double.NaN;
-            InlineEditor.MinHeight = draft.MinimumHeight > 0 ? 0 : draft.FontSize * 1.5;
+            // Use the verified line as the editor viewport. RichEdit can scroll
+            // the caret within this viewport even for an oversized pasted draft.
+            // The frame's one-pixel border must not add an opaque margin.
+            TextEditorFrame.Background = recognizedDraftWidthLimits.HasValue ? null : textPresentation.Background;
+            InlineEditor.MinHeight = recognizedDraftWidthLimits.HasValue || draft.MinimumHeight > 0 ? 0 : draft.FontSize * 1.5;
+            InlineEditor.Height = recognizedDraftWidthLimits?.Height ??
+                (draft.MinimumHeight > 0 ? draft.MinimumHeight : double.NaN);
             if (existingNote is not null) BeginTextNoteBackdrop(existingNote, prepareBackdrop);
             TextLayer.Visibility = Visibility.Visible;
             UpdateScene();
@@ -291,6 +299,8 @@ public sealed partial class EditorViewport : UserControl
         initialNativeText = initialNativeRtf = "";
         recognizedDraftMask = null;
         recognizedDraftWidthLimits = null;
+        HasSourceLineBreak = false;
+        TextEditorFrame.Clip = null;
         ClearSourceTextSelection();
         RecognizedDraftMask.Visibility = Visibility.Collapsed;
         TextEditOutline.Visibility = TextLeftWidthGrip.Visibility = TextRightWidthGrip.Visibility = Visibility.Collapsed;
@@ -342,6 +352,10 @@ public sealed partial class EditorViewport : UserControl
         if (loadingText || textDraft is null) return;
         string text = ReadInlineText();
         TextDraftWithinLimit = text.Length <= 16000;
+        bool hadLineBreak = HasSourceLineBreak;
+        HasSourceLineBreak = recognizedDraftWidthLimits.HasValue && EditorSession.HasLineBreak(text);
+        if (hadLineBreak && !HasSourceLineBreak && TextDraftWithinLimit)
+            GestureFeedback?.Invoke(this, "The draft is back on one line. Ctrl+Enter applies it.");
         FitOcrTextToContent(text);
         textPresentation.UpdateBackground(text.Length, textDraft.Argb, textDraft.ReplacementBackground ?? textSourceBackground);
         UpdateActiveTextFormat();
@@ -384,6 +398,11 @@ public sealed partial class EditorViewport : UserControl
         }
         else if (args.Key == VirtualKey.Enter && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
         { args.Handled = true; TextApplyRequested?.Invoke(this, EventArgs.Empty); }
+        else if (args.Key == VirtualKey.Enter && recognizedDraftWidthLimits.HasValue)
+        {
+            args.Handled = true;
+            GestureFeedback?.Invoke(this, "Keep the source edit on one line. Ctrl+Enter applies it.");
+        }
     }
 
     internal void SetImage(BitmapImage bitmap, int width, int height, bool resetView, long? revision = null)
@@ -552,7 +571,8 @@ public sealed partial class EditorViewport : UserControl
             UpdateSourceTextVisual();
             if (textDraft is not null)
             {
-                CanvasPoint location = view.ViewportAt(new CanvasPoint(textDraft.Location.X, textDraft.Location.Y));
+                CanvasPoint location = view.ViewportAt(new CanvasPoint(textDraft.Location.X,
+                    recognizedDraftWidthLimits?.Y ?? textDraft.Location.Y));
                 Canvas.SetLeft(TextEditorFrame, location.X - view.Scale);
                 Canvas.SetTop(TextEditorFrame, location.Y - view.Scale);
                 TextEditorFrame.RenderTransform = new ScaleTransform { ScaleX = view.Scale, ScaleY = view.Scale };

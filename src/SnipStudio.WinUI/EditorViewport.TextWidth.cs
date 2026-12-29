@@ -16,7 +16,7 @@ public sealed partial class EditorViewport
 
     private void FitOcrTextToContent(string text)
     {
-        if (manualTextWidth || textWidthDrag is not null || !TextDraftWithinLimit ||
+        if (manualTextWidth || textWidthDrag is not null || !TextDraftWithinLimit || HasSourceLineBreak ||
             recognizedDraftWidthLimits is not OcrBounds limits ||
             initialTextDraft is not { } original || textDraft is not { } draft) return;
 
@@ -50,6 +50,18 @@ public sealed partial class EditorViewport
     private void PositionTextWidthGrip()
     {
         if (TextLeftWidthGrip is null || TextRightWidthGrip is null || TextEditOutline is null) return;
+        if (textDraft is { } current && recognizedDraftWidthLimits is OcrBounds band && double.IsFinite(InlineEditor.Width))
+        {
+            // Frame-local image coordinates, before zoom. Keep a horizontal
+            // resize or a note with a narrow left bearing off the adjacent icon.
+            double x = Math.Max(0, band.X - current.Location.X);
+            double rightBound = Math.Min(InlineEditor.Width, band.X + band.Width - current.Location.X);
+            TextEditorFrame.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry
+            {
+                Rect = new Windows.Foundation.Rect(x + 1, 1, Math.Max(0, rightBound - x), band.Height)
+            };
+        }
+        else TextEditorFrame.Clip = null;
         if (tool != PreviewTool.Text || textDraft is not { } draft || !view.HasImage || textNoteBackdropPending ||
             !(TextEditorFrame.ActualHeight > 0))
         {
@@ -57,7 +69,7 @@ public sealed partial class EditorViewport
             return;
         }
 
-        var bounds = ObjectTransformGeometry.TextEditVerticalBounds(draft.Location.Y, TextEditorFrame.ActualHeight,
+        var bounds = ObjectTransformGeometry.TextEditVerticalBounds(recognizedDraftWidthLimits?.Y ?? draft.Location.Y, TextEditorFrame.ActualHeight,
             showOriginalSourceText && sourceCarets.Length > 0 ? sourceTextBounds : null);
         CanvasPoint origin = view.ViewportAt(new CanvasPoint(draft.Location.X, bounds.Top));
         double left = origin.X - view.Scale;

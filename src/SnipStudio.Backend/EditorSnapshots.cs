@@ -37,7 +37,10 @@ public enum TextFontStyle { Regular = 0, Bold = 1, Italic = 2, Underline = 4, St
 
 public sealed record TextAnnotationSnapshot(string Text, string Rtf, string FontFamily,
     TextFontStyle FontStyle, ImagePoint Location, uint Argb, float FontSize,
-    float LayoutWidth, float MinimumHeight, ImageRectangle InkBounds);
+    float LayoutWidth, float MinimumHeight, ImageRectangle InkBounds)
+{
+    public OcrBounds? EditorWidthLimits { get; init; }
+}
 
 public sealed record PenAnnotationSnapshot(uint Argb, float Width, PenTip Tip);
 

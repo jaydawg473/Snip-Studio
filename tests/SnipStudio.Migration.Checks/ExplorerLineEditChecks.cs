@@ -31,6 +31,9 @@ internal static partial class Program
         float width = 0;
         Rectangle priorInk = default, finalInk = default;
         int outside = 0, changed = 0;
+        int secondOutside = 0, secondChanged = 0;
+        float secondWidth = 0;
+        RectangleF secondInk = default;
         try
         {
             Check(snapshot.Available && line is not null, "The installer name is recognized in its row");
@@ -51,6 +54,11 @@ internal static partial class Program
                 session.ImageWidth, limits);
             Check(width >= measured && draft.Location.X + width <= cell.Right,
                 "The edited filename fits in the available space before the date");
+            string multiline = replacement + "\n";
+            string multilineRtf = session.CreateTextRtf(multiline, draft.FontFamily, draft.FontSize, draft.FontStyle, draft.Argb);
+            Expect<InvalidOperationException>(() => session.ApplyRecognizedLineEdit(draft, multiline, multilineRtf,
+                draft.Argb, draft.FontSize, width, null, draft.Location), "A trailing line break cannot replace a single source row");
+            Check(session.Revision == revision && session.AnnotationCount == 0, "Rejected paste leaves the original image intact");
             string rtf = session.CreateTextRtf(replacement, draft.FontFamily, draft.FontSize, draft.FontStyle, draft.Argb);
             int index = session.ApplyRecognizedLineEdit(draft, replacement, rtf, draft.Argb, draft.FontSize,
                 width, null, draft.Location);
@@ -87,13 +95,71 @@ internal static partial class Program
             Check(session.GetAnnotation(index)?.Text?.Text == replacement &&
                 PixelHash((await session.RenderPreviewAsync()).PngBytes) == PixelHash(result),
                 "Redo restores the edited filename and every unchanged pixel");
+
+            // The next click opens the committed annotation, without rescanning
+            // the picture or creating a second erase mask. Simulate a preview
+            // that underestimates the rendered RTF width on this second edit.
+            var reopened = session.GetAnnotation(index)?.Text ?? throw new InvalidOperationException("Missing edited name.");
+            Check(reopened.EditorWidthLimits == limits, "Reopening the note after Redo retains the original verified band");
+            const string second = "SnipStudio-0.7.6-RC01-RC02-Setup.exe";
+            string Format(string value) => session.CreateTextRtf(value, reopened.FontFamily, reopened.FontSize,
+                reopened.FontStyle, reopened.Argb);
+            string secondRtf = Format(second);
+            secondWidth = session.FitRecognizedEditorWidth(secondRtf, reopened.LayoutWidth, reopened.Location.X, limits);
+            Check(secondWidth > reopened.LayoutWidth && reopened.Location.X + secondWidth <= limits.X + limits.Width &&
+                session.UpdateText(index, second, reopened.Argb, reopened.FontSize, secondWidth, secondRtf,
+                    reopened.MinimumHeight, reopened.Location), "A second longer name fits without a manual resize");
+            var updated = session.GetAnnotation(index)?.Text ?? throw new InvalidOperationException("Missing second edit.");
+            secondInk = new RectangleF((float)updated.InkBounds.X, (float)updated.InkBounds.Y,
+                (float)updated.InkBounds.Width, (float)updated.InkBounds.Height);
+            Check(updated.EditorWidthLimits == limits && updated.FontSize == reopened.FontSize &&
+                updated.Text == second && session.AnnotationCount == 2 &&
+                secondInk.Width > finalInk.Width && secondInk.Top >= limits.Y && secondInk.Bottom <= limits.Y + limits.Height,
+                "The reopened name stays on its own line at the same size with one original mask");
+            byte[] twice = (await session.RenderPreviewAsync()).PngBytes;
+            File.WriteAllBytes(Path.Combine(output, "explorer-after-second-edit.png"), twice);
+            using var secondStream = new MemoryStream(twice);
+            using var secondImage = new Bitmap(secondStream);
+            for (int y = 0; y < after.Height; y++)
+            for (int x = 0; x < after.Width; x++)
+            {
+                if (after.GetPixel(x, y).ToArgb() == secondImage.GetPixel(x, y).ToArgb()) continue;
+                if (cell.Contains(x, y)) secondChanged++;
+                else secondOutside++;
+            }
+            Check(secondChanged > 20 && secondOutside == 0, "No icon, date or adjacent row changes on the second edit");
+            long secondRevision = session.Revision;
+            foreach (string invalid in new[] { second + "\n", second + second })
+            {
+                Expect<InvalidOperationException>(() => session.UpdateText(index, invalid, updated.Argb, updated.FontSize,
+                    updated.LayoutWidth, Format(invalid), updated.MinimumHeight, updated.Location),
+                    "An explicit trailing line break or a replacement requiring wrapping is rejected");
+                Check(session.Revision == secondRevision && session.GetAnnotation(index)?.Text == updated,
+                    "Rejected text leaves the original edit and history intact");
+            }
+            Check(session.MoveAnnotation(index, new ImagePoint(0, 28)) &&
+                session.GetAnnotation(index)?.Text?.EditorWidthLimits is null, "A moved note releases its old row");
+            session.Undo();
+            Check(session.GetAnnotation(index)?.Text == updated, "Undoing movement restores row protection");
+            session.Undo();
+            Check(PixelHash((await session.RenderPreviewAsync()).PngBytes) == PixelHash(result),
+                "One further Undo restores the first replacement exactly");
+            session.Redo();
+            Check(PixelHash((await session.RenderPreviewAsync()).PngBytes) == PixelHash(twice),
+                "Redo restores the second longer filename exactly");
+            int ordinary = session.AddText("One\nTwo", new ImagePoint(320, 4), reopened.Argb, 12, 90);
+            Check(session.GetAnnotation(ordinary)?.Text is { Text: "One\nTwo", EditorWidthLimits: null },
+                "An ordinary multiline note remains independent of OCR row constraints");
+            session.Undo();
         }
         finally
         {
             File.WriteAllText(Path.Combine(output, "explorer-edit.json"), JsonSerializer.Serialize(new
             {
                 snapshot.Available, snapshot.Lines, Draft = draft, MeasuredBoxWidth = width,
-                OriginalInk = priorInk, EditedInk = finalInk, ChangedPixels = changed, OutsideChanges = outside
+                OriginalInk = priorInk, EditedInk = finalInk, ChangedPixels = changed, OutsideChanges = outside,
+                SecondEditorWidth = secondWidth, SecondInk = secondInk, SecondChangedPixels = secondChanged,
+                SecondOutsideChanges = secondOutside
             }, new JsonSerializerOptions { WriteIndented = true }));
         }
     }

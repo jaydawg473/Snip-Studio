@@ -21,7 +21,7 @@ public sealed partial class EditorViewport
         {
             InlineEditor.Document.GetText(TextGetOptions.FormatRtf, out string currentRtf);
             if (draft.Rtf != currentRtf)
-                textPresentation.LoadDraft(draft);
+                textPresentation.LoadDraft(draft, recognizedDraftWidthLimits.HasValue);
             if (draft.LayoutWidth > 0)
             {
                 InlineEditor.Width = draft.LayoutWidth;

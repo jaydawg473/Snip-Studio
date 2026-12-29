@@ -322,7 +322,8 @@ public sealed partial class EditorSession
         if (!TryFindEditableOcrNote(line, out int existing)) return null;
         if (existing >= 0 && document.GetTextAnnotation(existing) is { } note)
             return new OcrLineEditSnapshot(source, existing, note.Text, note.Rtf, note.FontFamily,
-                (TextFontStyle)note.FontStyle, note.Location, note.Color, note.FontSize, note.LayoutWidth, note.MinimumHeight);
+                (TextFontStyle)note.FontStyle, note.Location, note.Color, note.FontSize, note.LayoutWidth, note.MinimumHeight,
+                protectedLayout: note.SourceLineLayout);
         if (HasAngledOcrGeometry(source))
             throw new InvalidOperationException("Angled source text cannot be edited in place. Copy it or rotate the snip and try again.");
 
@@ -401,6 +402,8 @@ public sealed partial class EditorSession
         if (replacementBackground.HasValue && (draft.ExistingAnnotationIndex >= 0 || (background >> 24) != 255))
             throw new ArgumentException("Choose an opaque replacement fill for a source image line.", nameof(replacementBackground));
         RectangleF layout = draft.ProtectedLayout;
+        if (!layout.IsEmpty && !HasLineBreak(draft.Text) && HasLineBreak(text))
+            throw new InvalidOperationException("Keep this source edit on one line. Remove line breaks before applying.");
         if (draft.ExistingAnnotationIndex < 0 && (width <= 0 || width > (editorLocation.HasValue ? layout.Width : draft.LayoutWidth) ||
             (editorLocation.HasValue && (!double.IsFinite(position.X) || position.Y != draft.Location.Y ||
             position.X < Math.Min(layout.Left, draft.Location.X) ||
@@ -421,10 +424,31 @@ public sealed partial class EditorSession
             throw new InvalidOperationException("The edit needs more room than this source line has. Shorten the text or reduce its font size.");
         var replacement = new global::SnipStudio.RecognizedTextReplacement(draft.SourceMask, location, text, rtf,
             FromArgb(argb), FromArgb(background), fontSize, width, layout, ink);
-        int index = document.ReplaceRecognizedTextBlocks(new[] { replacement }, draft.Source.ImageIdentity, draft.Source.Revision);
+        int index = document.ReplaceRecognizedTextBlocks(new[] { replacement }, draft.Source.ImageIdentity, draft.Source.Revision,
+            preserveLineLayout: !HasLineBreak(draft.Text));
         if (index < 0)
             throw new InvalidOperationException("The snip changed. Recognize the current image before editing it.");
         return index;
+    }
+
+    public static bool HasLineBreak(string text) => global::SnipStudio.EditorDocument.HasLineBreak(text);
+
+    // A WinUI TextBlock estimates the width while typing. Confirm the exported
+    // RTF with the renderer used for the saved image before committing an
+    // automatically sized line. A manual width must never be silently changed.
+    public float FitRecognizedEditorWidth(string rtf, float width, double left, OcrBounds band)
+    {
+        VerifyAccess();
+        float available = (float)Math.Floor(Math.Min(ImageWidth, band.X + band.Width) - left);
+        if (!float.IsFinite(available) || available <= width || available > MaximumImageDimension || width <= 0)
+            return width;
+        var ink = global::SnipStudio.RichTextLayout.Measure(rtf, width).InkBounds;
+        if (ink.Height <= band.Height && ink.Right < width - 1) return width;
+        var full = global::SnipStudio.RichTextLayout.Measure(rtf, available).InkBounds;
+        if (full.IsEmpty || full.Height > band.Height) return width;
+        float fit = Math.Clamp(MathF.Ceiling(full.Right) + 6, width, available);
+        return fit < available && global::SnipStudio.RichTextLayout.Measure(rtf, fit).InkBounds != full
+            ? available : fit;
     }
 
     /// <summary>

@@ -86,7 +86,10 @@ namespace SnipStudio.WinUI.Backend
                 return new AnnotationSnapshot(index, document.Revision, AnnotationKind.Text, bounds,
                     new TextAnnotationSnapshot(text.Text, text.Rtf, text.FontFamily, (TextFontStyle)text.FontStyle,
                         ToImagePoint(text.Location), ToArgb(text.Color), text.FontSize, text.LayoutWidth,
-                        text.MinimumHeight, ToImageRectangle(text.InkBounds)), null, null) { Owner = this };
+                        text.MinimumHeight, ToImageRectangle(text.InkBounds))
+                    {
+                        EditorWidthLimits = text.SourceLineLayout.IsEmpty ? null : OcrSnapshot.FromRectangle(text.SourceLineLayout)
+                    }, null, null) { Owner = this };
             global::SnipStudio.EmojiAnnotationInfo? emoji = document.GetEmojiAnnotation(index);
             if (emoji != null)
                 return new AnnotationSnapshot(index, document.Revision, AnnotationKind.Emoji, bounds, null, null,

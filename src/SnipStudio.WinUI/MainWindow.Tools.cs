@@ -400,6 +400,11 @@ public sealed partial class MainWindow
         if (draft is null) return;
         if (!Viewport.TextDraftWithinLimit)
             throw new InvalidOperationException("Text is longer than 16,000 native characters. Your draft is kept. Shorten it or split it into text objects before applying.");
+        if (Viewport.HasSourceLineBreak || Viewport.SourceLineLimits.HasValue && EditorSession.HasLineBreak(draft.Text))
+            throw new InvalidOperationException("This source edit must stay on one line. Your draft is kept. Remove the line breaks or undo the paste.");
+        if (Viewport.AutoFitSourceLine && Viewport.SourceLineLimits is OcrBounds band && draft.Text.Length > 0 &&
+            draft.Rtf != (ocrLineDraft?.Rtf ?? session.GetAnnotation(draft.AnnotationIndex)?.Text?.Rtf))
+            draft = draft with { LayoutWidth = session.FitRecognizedEditorWidth(draft.Rtf, draft.LayoutWidth, draft.Location.X, band) };
         if (ocrLineDraft is OcrLineEditSnapshot recognizedLine)
             selectedAnnotationIndex = session.ApplyRecognizedLineEdit(recognizedLine, draft.Text, draft.Rtf, draft.Argb,
                 draft.FontSize, draft.LayoutWidth, draft.ReplacementBackground, draft.Location);
@@ -439,11 +444,12 @@ public sealed partial class MainWindow
     {
         if (closed || ApplyTextButton is null || Viewport is null) return;
         RefreshTextInkChip();
-        ApplyTextButton.IsEnabled = !busy && Viewport.IsTextEditing && Viewport.TextDraftWithinLimit;
+        ApplyTextButton.IsEnabled = !busy && Viewport.IsTextEditing && Viewport.TextDraftWithinLimit && !Viewport.HasSourceLineBreak;
         CancelTextButton.IsEnabled = !busy && Viewport.IsTextEditing;
         UndoButton.IsEnabled = !busy && (Viewport.IsTextEditing ? Viewport.TextCanUndo : session.CanUndo);
         RedoButton.IsEnabled = !busy && (Viewport.IsTextEditing ? Viewport.TextCanRedo : session.CanRedo);
         if (Viewport.IsTextEditing && !Viewport.TextDraftWithinLimit) SetStatus("Text exceeds 16,000 native characters. Shorten the draft before applying; no text has been removed.");
+        else if (Viewport.HasSourceLineBreak) SetStatus("This source edit must stay on one line. Remove the line breaks or undo the paste. Your draft is kept.");
     }
 
     private void OnTextFormatChanged(object sender, SelectionChangedEventArgs args)

@@ -29,10 +29,11 @@ namespace SnipStudio
         public float MinimumHeight { get; private set; }
         public RectangleF Bounds { get; private set; }
         public RectangleF InkBounds { get; private set; }
+        internal RectangleF SourceLineLayout { get; private set; }
         internal TextAnnotationInfo(string text, string rtf, string fontFamily, FontStyle fontStyle, PointF location, Color color, float fontSize, float layoutWidth, RectangleF bounds, RectangleF inkBounds)
             : this(text, rtf, fontFamily, fontStyle, location, color, fontSize, layoutWidth, 0, bounds, inkBounds) { }
-        internal TextAnnotationInfo(string text, string rtf, string fontFamily, FontStyle fontStyle, PointF location, Color color, float fontSize, float layoutWidth, float minimumHeight, RectangleF bounds, RectangleF inkBounds)
-        { Text = text; Rtf = rtf; FontFamily = fontFamily; FontStyle = fontStyle; Location = location; Color = color; FontSize = fontSize; LayoutWidth = layoutWidth; MinimumHeight = minimumHeight; Bounds = bounds; InkBounds = inkBounds; }
+        internal TextAnnotationInfo(string text, string rtf, string fontFamily, FontStyle fontStyle, PointF location, Color color, float fontSize, float layoutWidth, float minimumHeight, RectangleF bounds, RectangleF inkBounds, RectangleF sourceLineLayout = default(RectangleF))
+        { Text = text; Rtf = rtf; FontFamily = fontFamily; FontStyle = fontStyle; Location = location; Color = color; FontSize = fontSize; LayoutWidth = layoutWidth; MinimumHeight = minimumHeight; Bounds = bounds; InkBounds = inkBounds; SourceLineLayout = sourceLineLayout; }
     }
 
     // Immutable annotations make undo inexpensive: ordinary edits share the captured bitmap.
@@ -182,7 +183,7 @@ namespace SnipStudio
         {
             ThrowIfDisposed();
             TextAnnotation text = HasImage && index >= 0 && index < AnnotationCount ? Current.Annotations[index] as TextAnnotation : null;
-            return text == null ? null : new TextAnnotationInfo(text.Text, text.Rtf, text.FontFamily, text.FontStyle, text.Location, text.Color, text.FontSize, text.LayoutWidth, text.MinimumHeight, text.Bounds, text.InkBounds);
+            return text == null ? null : new TextAnnotationInfo(text.Text, text.Rtf, text.FontFamily, text.FontStyle, text.Location, text.Color, text.FontSize, text.LayoutWidth, text.MinimumHeight, text.Bounds, text.InkBounds, text.SourceLineLayout);
         }
 
         public bool IsArrowAnnotation(int index)
@@ -350,9 +351,25 @@ namespace SnipStudio
             if (original == null) return false;
             if (String.IsNullOrEmpty(plain)) return RemoveAnnotation(index);
             layoutWidth = NormalizeTextWidth(layoutWidth); minimumHeight = NormalizeTextWidth(minimumHeight);
-            TextAnnotation replacement = new TextAnnotation(plain, rtf, location, color, fontSize, layoutWidth, minimumHeight, original.FontFamily, original.FontStyle);
+            RectangleF band = original.SourceLineLayout;
+            if (!band.IsEmpty && (location.Y != original.Location.Y || layoutWidth <= 0 ||
+                location.X < Math.Min(band.Left, original.Location.X) ||
+                location.X + layoutWidth > Math.Max(band.Right, original.Bounds.Right) + .001f))
+                throw new InvalidOperationException("Keep the text within its original row. Move the note to edit it freely.");
+            TextAnnotation replacement = new TextAnnotation(plain, rtf, location, color, fontSize, layoutWidth, minimumHeight, original.FontFamily, original.FontStyle, band);
             if (replacement.Text == original.Text && replacement.Rtf == original.Rtf && replacement.Location == original.Location &&
                 replacement.LayoutWidth == original.LayoutWidth && replacement.MinimumHeight == original.MinimumHeight) return false;
+            if (!band.IsEmpty)
+            {
+                RectangleF ink = replacement.InkBounds;
+                foreach (Annotation other in Current.Annotations)
+                {
+                    if (ReferenceEquals(original, other) || other is SourceTextMasksAnnotation) continue;
+                    RectangleF obstacle = other is TextAnnotation note ? note.InkBounds : other.Bounds;
+                    if (ink.IntersectsWith(obstacle) && !original.InkBounds.Contains(RectangleF.Intersect(ink, obstacle)))
+                        throw new InvalidOperationException("The edit would cover another object. Shorten the text or move the note.");
+                }
+            }
             return ReplaceAnnotation(index, replacement);
         }
 
@@ -622,7 +639,8 @@ namespace SnipStudio
         }
 
         internal int ReplaceRecognizedTextBlocks(IList<RecognizedTextReplacement> replacements,
-            object expectedImageIdentity, long expectedRevision, IReadOnlyDictionary<int, TextAnnotation> noteEdits = null)
+            object expectedImageIdentity, long expectedRevision, IReadOnlyDictionary<int, TextAnnotation> noteEdits = null,
+            bool preserveLineLayout = false)
         {
             RequireImage();
             if (replacements == null) throw new ArgumentNullException("replacements");
@@ -652,7 +670,8 @@ namespace SnipStudio
                 // Construct and validate every immutable annotation first. RTF
                 // failures cannot leave a half-translated document or extra Undo.
                 TextAnnotation annotation = new TextAnnotation(replacement.PlainText, replacement.Rtf, replacement.TextLocation,
-                    replacement.Foreground, replacement.FontSize, replacement.LayoutWidth, "Segoe UI", FontStyle.Regular);
+                    replacement.Foreground, replacement.FontSize, replacement.LayoutWidth, 0, "Segoe UI", FontStyle.Regular,
+                    preserveLineLayout ? layout : RectangleF.Empty);
                 RectangleF ink = annotation.InkBounds;
                 if (ink.IsEmpty || ink.Left < layout.Left || ink.Top < layout.Top || ink.Right > layout.Right || ink.Bottom > layout.Bottom)
                     throw new ArgumentException("The complete translated text must fit inside its verified layout region.", "replacements");
@@ -958,6 +977,9 @@ namespace SnipStudio
         {
             return value > 0 ? Math.Max(1, (float)Math.Round(value)) : 0;
         }
+
+        private static readonly char[] LineBreakCharacters = { '\r', '\n', '\v', '\f', '\u0085', '\u2028', '\u2029' };
+        internal static bool HasLineBreak(string value) { return value.IndexOfAny(LineBreakCharacters) >= 0; }
 
         private static string NormalizeRichPlain(string value)
         {
@@ -1505,15 +1527,21 @@ namespace SnipStudio
             internal TextAnnotation(string plain, string rtf, PointF location, Color color, float fontSize, float layoutWidth, string family, FontStyle style)
                 : this(plain, rtf, location, color, fontSize, layoutWidth, 0, family, style) { }
 
-            internal TextAnnotation(string plain, string rtf, PointF location, Color color, float fontSize, float layoutWidth, float minimumHeight, string family, FontStyle style)
+            internal TextAnnotation(string plain, string rtf, PointF location, Color color, float fontSize, float layoutWidth, float minimumHeight, string family, FontStyle style,
+                RectangleF sourceLineLayout = default(RectangleF))
             {
                 ValidatePoint(location); ValidatePositive(fontSize, "fontSize"); ValidateTextWidth(layoutWidth); ValidateTextHeight(minimumHeight);
+                if (!sourceLineLayout.IsEmpty && HasLineBreak(plain))
+                    throw new InvalidOperationException("Keep this source edit on one line. Remove line breaks before applying.");
                 content = new TextContent(plain, rtf, color, fontSize, layoutWidth, family, style);
                 this.location = location;
                 this.minimumHeight = NormalizeTextWidth(minimumHeight);
                 bounds = new RectangleF(location, new SizeF(content.Size.Width, Math.Max(content.Size.Height, this.minimumHeight)));
                 inkBounds = content.InkBounds;
                 inkBounds.Offset(location);
+                SourceLineLayout = sourceLineLayout;
+                if (!sourceLineLayout.IsEmpty && (inkBounds.IsEmpty || !sourceLineLayout.Contains(inkBounds)))
+                    throw new InvalidOperationException("The edit needs more room than this source line has. Shorten the text or reduce its font size.");
             }
 
             private TextAnnotation(TextContent content, PointF location, float minimumHeight)
@@ -1537,6 +1565,9 @@ namespace SnipStudio
             internal float LayoutWidth { get { return content.LayoutWidth; } }
             internal float MinimumHeight { get { return minimumHeight; } }
             internal RectangleF InkBounds { get { return inkBounds; } }
+            // A move deliberately detaches the note from the raster row. History
+            // retains the original immutable annotation, including its limits.
+            internal RectangleF SourceLineLayout { get; private set; }
 
             internal TextAnnotation WithGeometry(PointF newLocation, float newFontSize, float newWidth)
             {
