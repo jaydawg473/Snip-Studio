@@ -15,7 +15,6 @@ public sealed partial class MainWindow
 
     private void ShowSelectionColor(uint? color, bool pen = false)
     {
-        if (pen && color.HasValue) ShowNibColor(color.Value);
         SelectionColorChip.Background = new SolidColorBrush(InkFromArgb(color ?? 0));
         SelectionColorHeading.Text = pen ? "Pen color" : "Outline color";
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(SelectionColorPicker, SelectionColorHeading.Text);

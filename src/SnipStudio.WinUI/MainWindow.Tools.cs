@@ -270,7 +270,7 @@ public sealed partial class MainWindow
                 break;
             default:
                 session.AddStroke(args.Points, args.Argb, args.Width, args.Tool == PreviewTool.Highlighter,
-                    (byte)(args.Argb >> 24), tip: args.Tool == PreviewTool.Pen ? args.PenTip : PenTip.Round);
+                    (byte)(args.Argb >> 24));
                 selectedAnnotationIndex = -1;
                 break;
         }
@@ -664,7 +664,6 @@ public sealed partial class MainWindow
                 return button;
             }
 
-            ComboBox? penTip = null;
             int originalOpacity = 100;
             if (item.Pen is { } stroke)
             {
@@ -678,9 +677,7 @@ public sealed partial class MainWindow
                 outlineOpacity.Value = originalOpacity;
                 outlineColor.IsAlphaEnabled = false;
                 outlineColor.Color = InkFromArgb(stroke.Argb);
-                penTip = new ComboBox { Header = "Tip", ItemsSource = Enum.GetValues<PenTip>(),
-                    SelectedItem = stroke.Tip, HorizontalAlignment = HorizontalAlignment.Stretch };
-                AddRow(ColorAction("Pen color", outlineColor), penTip, outlineWidth, outlineOpacity);
+                AddRow(ColorAction("Pen color", outlineColor), outlineWidth, outlineOpacity);
             }
             else if (hasEndpoints) AddRow(tailX, tailY, headX, headY);
             else AddRow(x, y, width, height);
@@ -708,7 +705,7 @@ public sealed partial class MainWindow
                     uint alpha = percent == originalOpacity ? pen.Argb >> 24 : OpacityAlpha((int)percent);
                     var color = outlineColor.Color;
                     uint argb = (alpha << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
-                    return target.UpdatePenStyle(current, argb, (float)outlineWidth.Value, penTip?.SelectedItem as PenTip?);
+                    return target.UpdatePenStyle(current, argb, (float)outlineWidth.Value);
                 }
                 ShapeStyleEdit? style = null;
                 if (item.Shape is { } original)
@@ -789,7 +786,6 @@ public sealed partial class MainWindow
             outlineColor.ColorChanged += (_, _) => SchedulePreview();
             fillColor.ColorChanged += (_, _) => SchedulePreview();
             linePattern.SelectionChanged += (_, _) => SchedulePreview();
-            if (penTip is not null) penTip.SelectionChanged += (_, _) => SchedulePreview();
             void Apply(object sender, RoutedEventArgs args)
             {
                 if (completion.Task.IsCompleted || token.IsCancellationRequested) return;
@@ -817,7 +813,7 @@ public sealed partial class MainWindow
                 StatusGrid.Visibility = Visibility.Collapsed;
                 PropertiesHost.Visibility = Visibility.Visible;
                 PropertyFields.ChangeView(null, 0, null, true);
-                if (penTip is not null) penTip.Focus(FocusState.Programmatic);
+                if (item.Pen is not null) outlineWidth.Focus(FocusState.Programmatic);
                 else (hasEndpoints ? tailX : x).Focus(FocusState.Programmatic);
                 SchedulePreview();
                 if (!await completion.Task) return false;

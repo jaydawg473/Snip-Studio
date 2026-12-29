@@ -32,7 +32,7 @@ internal sealed record SelectionTransformEventArgs(AnnotationSnapshot Selection,
 
 internal sealed class DrawGestureEventArgs(PreviewTool tool, IReadOnlyList<ImagePoint> points,
     uint argb, float width, bool reachedPointLimit = false, bool freehand = false, bool isDrag = false,
-    double snapTolerance = 0, bool squareEraser = false, bool partialEraser = false, PenTip penTip = PenTip.Round, bool blockHighlight = false) : EventArgs
+    double snapTolerance = 0, bool squareEraser = false, bool partialEraser = false, bool blockHighlight = false) : EventArgs
 {
     internal PreviewTool Tool { get; } = tool;
     internal IReadOnlyList<ImagePoint> Points { get; } = points;
@@ -43,7 +43,6 @@ internal sealed class DrawGestureEventArgs(PreviewTool tool, IReadOnlyList<Image
     internal bool IsDrag { get; } = isDrag;
     internal double SnapTolerance { get; } = snapTolerance;
     internal bool BlockHighlight { get; } = blockHighlight;
-    internal PenTip PenTip { get; } = penTip;
     internal bool PartialEraser { get; } = partialEraser;
     internal bool SquareEraser { get; } = squareEraser;
 }
@@ -68,8 +67,6 @@ public sealed partial class EditorViewport : UserControl
     private CanvasPoint previousPan;
     private uint gestureArgb;
     private float gestureWidth;
-    internal PenTip PenTip { get; set; }
-    private PenTip gestureTip;
     private double gestureSnapTolerance;
     private XamlRoot? observedRoot;
     private ImageRectangle? selectionBounds;
@@ -445,8 +442,6 @@ public sealed partial class EditorViewport : UserControl
         sourceSelectionPointer = null;
         dragRecognizedBands = null;
         gesturePoints.Clear();
-        NibPreview.Visibility = Visibility.Collapsed;
-        NibPreview.Data = null;
         StrokePreview.Points.Clear();
         StrokePreview.Visibility = Visibility.Collapsed;
         SnappedHighlighterGeometry.Children.Clear();
@@ -626,7 +621,6 @@ public sealed partial class EditorViewport : UserControl
         panning = pan;
         previousPan = position;
         gestureArgb = InkArgb;
-        gestureTip = tool == PreviewTool.Pen ? PenTip : PenTip.Round;
         gesturePartialEraser = tool == PreviewTool.Eraser && PartialEraser;
         gestureSquareEraser = tool == PreviewTool.Eraser && SquareEraser;
         gestureWidth = tool == PreviewTool.Eraser && !pan
@@ -662,13 +656,6 @@ public sealed partial class EditorViewport : UserControl
             if (tool == PreviewTool.Eraser)
             {
                 ShowEraserPreview(view.ViewportAt(image));
-            }
-            else if (gestureTip != PenTip.Round)
-            {
-                NibPreview.Data = new PathGeometry { FillRule = FillRule.Nonzero };
-                NibPreview.Fill = new SolidColorBrush(color);
-                AppendNibPreview(gesturePoints[0], gesturePoints[0]);
-                NibPreview.Visibility = Visibility.Visible;
             }
             else if (gestureBlock || gestureSnapTolerance > 0)
             {
@@ -799,8 +786,7 @@ public sealed partial class EditorViewport : UserControl
         if (gesturePoints.Count < MaximumPreviewPoints)
         {
             gesturePoints.Add(next);
-            if (gestureTip != PenTip.Round) AppendNibPreview(last, next);
-            else if (tool != PreviewTool.Eraser) StrokePreview.Points.Add(new Point(display.X, display.Y));
+            if (tool != PreviewTool.Eraser) StrokePreview.Points.Add(new Point(display.X, display.Y));
         }
         else
         {
@@ -929,22 +915,6 @@ public sealed partial class EditorViewport : UserControl
         args.Handled = true;
     }
 
-    private void AppendNibPreview(ImagePoint start, ImagePoint end)
-    {
-        if (NibPreview.Data is not PathGeometry geometry) return;
-        var polygon = PenNib.Sweep(start, end, gestureWidth, gestureTip);
-        Point Display(ImagePoint p)
-        {
-            CanvasPoint position = view.ViewportAt(new CanvasPoint(p.X, p.Y));
-            return new Point(position.X, position.Y);
-        }
-        var figure = new PathFigure { StartPoint = Display(polygon[0]), IsClosed = true, IsFilled = true };
-        var edges = new PolyLineSegment();
-        for (int i = 1; i < polygon.Length; i++) edges.Points.Add(Display(polygon[i]));
-        figure.Segments.Add(edges);
-        geometry.Figures.Add(figure);
-    }
-
     private void CommitCurrentGesture(bool reachedPointLimit)
     {
         bool commit = !panning;
@@ -959,7 +929,7 @@ public sealed partial class EditorViewport : UserControl
         CancelGesture();
         if (commit && points.Length > 0 && (!IsAreaTool(completedTool) ||
             (points.Length > 1 && Math.Abs(points[0].X - points[1].X) >= 0.5 && Math.Abs(points[0].Y - points[1].Y) >= 0.5)))
-            GestureCommitted?.Invoke(this, new DrawGestureEventArgs(completedTool, points, argb, width, reachedPointLimit, freehand, dragged, snapTolerance, gestureSquareEraser, gesturePartialEraser, gestureTip, block));
+            GestureCommitted?.Invoke(this, new DrawGestureEventArgs(completedTool, points, argb, width, reachedPointLimit, freehand, dragged, snapTolerance, gestureSquareEraser, gesturePartialEraser, block));
     }
 
     private static bool IsBoxTool(PreviewTool value) => value is PreviewTool.Rectangle or PreviewTool.Ellipse or PreviewTool.RemoveArea or PreviewTool.Emoji or PreviewTool.OcrSelect or PreviewTool.Text;

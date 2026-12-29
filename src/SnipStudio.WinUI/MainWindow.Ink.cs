@@ -18,48 +18,6 @@ public sealed partial class MainWindow
     private bool syncingStrokeControls;
     private float penWidth = 3, highlighterWidth = 3, shapeWidth = 3;
 
-    private void ShowNibColor(uint argb)
-    {
-        if (RoundNibInk is null || SquareNibInk is null || ChiselNibInk is null) return;
-        var color = InkFromArgb(argb | 0xFF000000u);
-        if (RoundNibInk.Fill is SolidColorBrush current && current.Color == color) return;
-        RoundNibInk.Fill = SquareNibInk.Fill = ChiselNibInk.Fill = new SolidColorBrush(color);
-    }
-
-    private void ShowPenTip(PenTip tip)
-    {
-        ShowNibColor(session.GetAnnotation(selectedAnnotationIndex)?.Pen?.Argb ?? penColor);
-        RoundPenTipButton.IsChecked = tip == PenTip.Round;
-        SquarePenTipButton.IsChecked = tip == PenTip.Square;
-        ChiselPenTipButton.IsChecked = tip == PenTip.Chisel;
-    }
-
-    private async void OnPenTipClicked(object sender, RoutedEventArgs args)
-    {
-        var selection = session.GetAnnotation(selectedAnnotationIndex);
-        ShowPenTip(selection?.Pen?.Tip ?? Viewport.PenTip);
-        if (busy || closed) return;
-        var tip = ReferenceEquals(sender, SquarePenTipButton) ? PenTip.Square : ReferenceEquals(sender, ChiselPenTipButton) ? PenTip.Chisel : PenTip.Round;
-        if (selection?.Pen is { } pen)
-        {
-            await RunActionAsync("Changing pen tip…", async () =>
-            {
-                if (!session.IsAnnotationCurrent(selection) || selection.Index != selectedAnnotationIndex ||
-                    !session.UpdatePenStyle(selection, pen.Argb, pen.Width, tip)) return false;
-                await RefreshPreviewAsync(resetView: false);
-                UpdateSelection();
-                SetStatus($"{tip} tip applied. Ctrl+Z to undo.");
-                return true;
-            });
-            return;
-        }
-        if (selectedTool != PreviewTool.Pen) return;
-        Viewport.CancelGesture();
-        Viewport.PenTip = tip;
-        ShowPenTip(tip);
-        UpdateInkStrokePreview();
-    }
-
     private void OnInkFlyoutOpening(object sender, object args)
     {
         // The picker can extend outside the editor, but must fit the monitor at its current DPI.
@@ -174,7 +132,7 @@ public sealed partial class MainWindow
         Viewport.CancelGesture();
         if (selectedTool == PreviewTool.Highlighter) highlighterColor = argb;
         else if (selectedTool == PreviewTool.Text) textColor = argb;
-        else { penColor = argb; ShowNibColor(argb); }
+        else penColor = argb;
         Viewport.InkArgb = EffectiveInk(argb, selectedTool);
         if (selectedTool == PreviewTool.Text) Viewport.FormatText(null, null, argb, null);
         RefreshTextInkChip();
@@ -295,36 +253,6 @@ public sealed partial class MainWindow
         SyncInkStrokeControls();
     }
 
-    private (PenTip Tip, double Width)? previewedNib;
-
-    private void ShowNibSamples(PenTip tip, double width, SolidColorBrush brush)
-    {
-        bool round = tip == PenTip.Round;
-        InlineNibPreview.Visibility = InkNibPreview.Visibility = round ? Visibility.Collapsed : Visibility.Visible;
-        InlineStrokePreviewLine.Visibility = InkSampleLine.Visibility = round ? Visibility.Visible : Visibility.Collapsed;
-        if (round) return;
-        InlineNibPreview.Fill = InkNibPreview.Fill = brush;
-        if (previewedNib == (tip, width)) return;
-
-        PathGeometry Sample(int segments, Func<int, ImagePoint> point)
-        {
-            var path = new PathGeometry { FillRule = FillRule.Nonzero };
-            for (int i = 0; i < segments; i++)
-            {
-                var polygon = PenNib.Sweep(point(i), point(i + 1), (float)width, tip);
-                var figure = new PathFigure { StartPoint = new(polygon[0].X, polygon[0].Y), IsClosed = true, IsFilled = true };
-                var edges = new PolyLineSegment();
-                for (int j = 1; j < polygon.Length; j++) edges.Points.Add(new(polygon[j].X, polygon[j].Y));
-                figure.Segments.Add(edges);
-                path.Figures.Add(figure);
-            }
-            return path;
-        }
-        InlineNibPreview.Data = Sample(32, i => new(9 + 90d * i / 32, 15 - 6 * Math.Sin(i * Math.PI / 8)));
-        InkNibPreview.Data = Sample(1, i => new(width / 2 + 150 * i, width / 2));
-        previewedNib = (tip, width);
-    }
-
     private void UpdateInkStrokePreview()
     {
         if (Viewport is null) return;
@@ -338,7 +266,6 @@ public sealed partial class MainWindow
             InlineStrokePreviewLine.StrokeThickness = width;
         }
         if (InkSampleLine is null) return;
-        ShowNibSamples(selectedTool == PreviewTool.Pen ? Viewport.PenTip : PenTip.Round, width, brush);
         InkSampleLine.Stroke = brush;
         InkSampleLine.StrokeThickness = width;
         InkSampleLine.StrokeDashArray = StrokePattern(selectedTool.IsShapeTool() ? drawingLinePattern : SnipStudio.ShapeOutlinePattern.Solid);

@@ -594,7 +594,6 @@ public sealed partial class MainWindow : Window
         AnnotationSnapshot? selection = move || ink ? session.GetAnnotation(selectedAnnotationIndex) : null;
         bool editingShape = selection?.Shape is not null;
         bool editingPen = selection?.Pen is not null;
-        bool showPenTips = editingPen || (selectedTool == PreviewTool.Pen && !editingShape && !text);
         if (!move && !drawShape && !editingShape && !editingPen) selection = null;
         ink &= !editingShape && !editingPen;
         drawShape &= !editingPen;
@@ -604,9 +603,7 @@ public sealed partial class MainWindow : Window
         OcrContextBar.Visibility = textActions ? Visibility.Visible : Visibility.Collapsed;
         ObjectOptions.Visibility = ObjectContextBar.Visibility = objectControls ? Visibility.Visible : Visibility.Collapsed;
         CropContextBar.Visibility = crop ? Visibility.Visible : Visibility.Collapsed;
-        PenTipContainer.Visibility = showPenTips ? Visibility.Visible : Visibility.Collapsed;
-        if (showPenTips) ShowPenTip(selection?.Pen?.Tip ?? Viewport.PenTip);
-        InkContextBar.Visibility = drawShape || ink || eraser || editingPen ? Visibility.Visible : Visibility.Collapsed;
+        InkContextBar.Visibility = drawShape || ink || eraser ? Visibility.Visible : Visibility.Collapsed;
         InkColorContainer.Visibility = StrokeEyedropperButton.Visibility = ink ? Visibility.Visible : Visibility.Collapsed;
         bool block = selectedTool == PreviewTool.Highlighter && Viewport.BlockHighlighter;
         StrokeWidthContainer.Visibility = ink && !block ? Visibility.Visible : Visibility.Collapsed;
@@ -660,7 +657,7 @@ public sealed partial class MainWindow : Window
         PreviewTool.Arrow => "Arrow: drag from tail to arrowhead. Select and Object properties can change the endpoints.",
         PreviewTool.Ellipse => "Ellipse: drag its bounding rectangle. Object properties changes outline and fill.",
         PreviewTool.OcrSelect => "Click a line to edit. Drag over words or start on blank space to select an area.",
-        _ => "Pen: drag to draw. Click a stroke to edit its color, tip or width. Click Pen again for drawing options."
+        _ => "Pen: drag to draw. Click a stroke to edit its color or width. Click Pen again for drawing options."
     };
 
     private void ChangeView(Action action)

@@ -243,40 +243,6 @@
                                         Click="OnShapeChoiceClicked" ToolTipService.ToolTip="Arrow">
                         <AppBarToggleButton.Icon><PathIcon Width="20" Height="20" Data="M11,1 H19 V9 H17.2 V4.1 L2.3,19 L1,17.7 L15.9,2.8 H11Z" /></AppBarToggleButton.Icon>
                     </AppBarToggleButton>
-                    <AppBarElementContainer x:Name="PenTipContainer" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal" Spacing="4" Margin="4,0,8,0" VerticalAlignment="Center">
-                            <ToggleButton x:Name="RoundPenTipButton" Click="OnPenTipClicked" Height="30" MinHeight="0" Padding="8,0" AutomationProperties.Name="Round pen tip">
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <Grid Width="22" Height="22" IsHitTestVisible="False">
-                                        <Path x:Name="RoundNibInk" Data="M4 13A7 7 0 1 0 18 13A7 7 0 1 0 4 13Z" Stroke="#17253A" StrokeThickness="1.3" StrokeLineJoin="Round"/>
-                                        <Path Data="M5 2H17L19 5L17 8H5L3 5Z" Fill="#DFE8F1" Stroke="#17253A" StrokeThickness="1.3" StrokeLineJoin="Round"/>
-                                        <Path Data="M7 12Q7 10 9 10" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.75"/>
-                                    </Grid>
-                                    <TextBlock Text="Round" FontSize="12"/>
-                                </StackPanel>
-                            </ToggleButton>
-                            <ToggleButton x:Name="SquarePenTipButton" Click="OnPenTipClicked" Height="30" MinHeight="0" Padding="8,0" AutomationProperties.Name="Square pen tip">
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <Grid Width="22" Height="22" IsHitTestVisible="False">
-                                        <Path x:Name="SquareNibInk" Data="M3 5H19V20H3Z" Stroke="#17253A" StrokeThickness="1.3" StrokeLineJoin="Round"/>
-                                        <Path Data="M2 2H20V6H2Z" Fill="#DFE8F1" Stroke="#17253A" StrokeThickness="1.3" StrokeLineJoin="Round"/>
-                                        <Path Data="M6 9V16" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.75"/>
-                                    </Grid>
-                                    <TextBlock Text="Square" FontSize="12"/>
-                                </StackPanel>
-                            </ToggleButton>
-                            <ToggleButton x:Name="ChiselPenTipButton" Click="OnPenTipClicked" Height="30" MinHeight="0" Padding="8,0" AutomationProperties.Name="Chisel pen tip">
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <Grid Width="22" Height="22" IsHitTestVisible="False">
-                                        <Path x:Name="ChiselNibInk" Data="M2 5H20V9L2 21Z" Stroke="#17253A" StrokeThickness="1.3" StrokeLineJoin="Round"/>
-                                        <Path Data="M2 2H20V6H2Z" Fill="#DFE8F1" Stroke="#17253A" StrokeThickness="1.3" StrokeLineJoin="Round"/>
-                                        <Path Data="M5 9V15" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Opacity="0.75"/>
-                                    </Grid>
-                                    <TextBlock Text="Chisel" FontSize="12"/>
-                                </StackPanel>
-                            </ToggleButton>
-                        </StackPanel>
-                    </AppBarElementContainer>
                     <AppBarElementContainer x:Name="InkColorContainer">
                         <Button x:Name="ColorButton" Style="{StaticResource StudioCaptureActionStyle}" Padding="6,0"
                                 AutomationProperties.Name="Stroke color" ToolTipService.ToolTip="Stroke color">
@@ -302,7 +268,6 @@
                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                                         <Border Background="#FFFFFFFF" />
                                                         <Border Grid.Column="1" Background="#FFD8DDE6" />
-                                                        <Path x:Name="InkNibPreview" Grid.ColumnSpan="2" Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
                                                         <Line x:Name="InkSampleLine" Grid.ColumnSpan="2" X1="0" X2="150" Y1="0" Y2="0" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                                     </Grid>
                                                 </StackPanel>
@@ -345,7 +310,6 @@
                         <Canvas Width="108" Height="30" Margin="8,0,4,0" VerticalAlignment="Center"
                                 AutomationProperties.Name="Freehand stroke preview">
                             <Canvas.Clip><RectangleGeometry Rect="0,0,108,30" /></Canvas.Clip>
-                            <Path x:Name="InlineNibPreview" Stretch="None" Visibility="Collapsed"/>
                             <Path x:Name="InlineStrokePreviewLine" Stretch="None"
                                   Data="M 9,15 C 16,7 23,7 31,15 C 38,23 46,23 54,15 C 62,7 70,7 77,15 C 85,23 92,23 99,15"
                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
