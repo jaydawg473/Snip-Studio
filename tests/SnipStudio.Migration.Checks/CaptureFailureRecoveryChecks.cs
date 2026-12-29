@@ -176,6 +176,24 @@ internal static partial class Program
                 "Tall sparse lines recover the actual displacement even with an incorrect wheel estimate");
         }
 
+        using (var rounded = new Bitmap(first))
+        {
+            // The first frame's bottom tips are clipped by the desktop frame.
+            // At the next position they are fully visible inside the page.
+            for (int y = 1; y <= 7; y++)
+                for (int x = 0; x < 8 - y; x++)
+                {
+                    rounded.SetPixel(x, viewport - y, Color.Gray);
+                    rounded.SetPixel(width - 1 - x, viewport - y, Color.Gray);
+                }
+            using var session = new ScrollingStitchSession(rounded);
+            Check(session.Append(next).Status == ScrollingAppendStatus.Accepted &&
+                session.LatestStrip.Height == offset, "Overlap repair leaves the new strip height unchanged");
+            using var repaired = session.BuildImage();
+            Check(ScrollingCaptureService.FramesIdentical(page, repaired),
+                "The next view restores every clipped corner pixel at the join");
+        }
+
         // Exercise an ordinary chat with repeated link text, irregular gaps,
         // a right-aligned bubble, and a temporarily incomplete first render.
         using (var g = Graphics.FromImage(page))

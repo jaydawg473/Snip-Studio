@@ -102,9 +102,12 @@ namespace SnipStudio
                 // A conservative overestimate of a blank edge merely moves the seam
                 // into the already verified overlap; it does not discard body pixels.
                 int start = next.Height - bottom - best.Offset;
-                addition = normalized.Clone(new Rectangle(0, start, Width, bottom + best.Offset), PixelFormat.Format32bppArgb);
+                // Move the seam above rounded window corners only when the
+                // same rows are unobstructed inside the following frame.
+                int repair = CornerOverlap(strips[strips.Count - 1].Image, normalized, start, bottom, best.Offset);
+                addition = normalized.Clone(new Rectangle(0, start - repair, Width, bottom + best.Offset + repair), PixelFormat.Format32bppArgb);
                 List<Strip> replacement = new List<Strip>(strips.Count + 1);
-                int remaining = Height - bottom;
+                int remaining = Height - bottom - repair;
                 int retainedWholeStrips = 0;
                 foreach (Strip strip in strips)
                 {
@@ -220,6 +223,25 @@ namespace SnipStudio
                 return result;
             }
             catch { result.Dispose(); throw; }
+        }
+
+        private static int CornerOverlap(Bitmap tail, Bitmap next, int start, int bottom, int offset)
+        {
+            const int margin = 12;
+            if (bottom != 0 || offset < margin || start <= margin || tail.Height <= margin || tail.Width < 4 * margin)
+                return 0;
+            // Require a change at both bottom tips. All other pixels in the
+            // band, outside the two corner triangles, must be identical.
+            int right = tail.Width - 1;
+            if (tail.GetPixel(0, tail.Height - 1) == next.GetPixel(0, start - 1) ||
+                tail.GetPixel(right, tail.Height - 1) == next.GetPixel(right, start - 1)) return 0;
+            for (int row = 1; row <= margin; row++)
+            {
+                int inset = margin - row;
+                for (int x = inset; x <= right - inset; x++)
+                    if (tail.GetPixel(x, tail.Height - row) != next.GetPixel(x, start - row)) return 0;
+            }
+            return margin;
         }
 
         private static bool IsUnchanged(SampleFrame a, SampleFrame b)

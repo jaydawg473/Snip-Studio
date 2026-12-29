@@ -105,6 +105,19 @@ internal static partial class Program
                 }
                 Console.WriteLine($"Different pixels={count}, lower corners={corners}, rows={firstY}..{lastY}, joins={string.Join(",", joins)}");
             }
+            if (edge && focused && expected.Size == result.Image.Size)
+            {
+                // No later frame can expose the final rounded window corners.
+                // Check those pixels against the actual displayed window and
+                // every other pixel against the original unwindowed bitmap.
+                using (var g = Graphics.FromImage(expected))
+                {
+                    foreach (int left in new[] { 0, expected.Width - 12 })
+                        g.CopyFromScreen(region.Left + left, region.Bottom - 12, left, expected.Height - 12, new Size(12, 12));
+                }
+                same = ScrollingCaptureService.FramesIdentical(expected, result.Image);
+                Console.WriteLine($"All interior joins plus displayed terminal corners match={same}");
+            }
             return focused && same && result.FrameCount > 1 && result.EndReason == ScrollingCaptureEndReason.UserStopped &&
                 flashes == (show ? result.FrameCount - 1 : 0);
         }
