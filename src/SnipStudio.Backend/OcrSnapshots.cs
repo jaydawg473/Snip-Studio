@@ -47,8 +47,8 @@ public sealed class OcrLineSnapshot
 }
 
 /// <summary>
-/// A detached, immutable OCR result tied to one document revision. Text and raw
-/// output are never spelling-corrected. Font matching does not verify OCR text.
+/// A detached, immutable OCR result tied to one document revision. Raw output
+/// preserves the provider spelling. Ambiguous binary names retain an alternative.
 /// </summary>
 public sealed class OcrSnapshot
 {
@@ -73,6 +73,7 @@ public sealed class OcrSnapshot
     internal bool HasFormControls { get; }
     public string? TimingBreakdown { get; }
     public bool HasUncertainClippedText { get; }
+    public bool HasAmbiguousFilenames { get; }
     public bool WasResized { get; }
     public IReadOnlyList<OcrLineSnapshot> Lines { get; }
     public IReadOnlyList<OcrBounds> ProtectedGraphics { get; }
@@ -116,6 +117,7 @@ public sealed class OcrSnapshot
             var line = new global::SnipStudio.TextLineRegion
             {
                 Text = source?.Text ?? "", Bounds = source?.Bounds ?? RectangleF.Empty,
+                AlternativeSpelling = source?.AlternativeSpelling,
                 ExcludedGraphicBounds = source?.ExcludedGraphicBounds ?? RectangleF.Empty,
                 RecognitionClipBounds = source?.RecognitionClipBounds ?? RectangleF.Empty
             };
@@ -132,6 +134,7 @@ public sealed class OcrSnapshot
                 }
             lines.Add(new OcrLineSnapshot(lines.Count, line.Text, FromRectangle(line.Bounds), words));
             native.Lines.Add(line);
+            if (!string.IsNullOrEmpty(line.AlternativeSpelling)) HasAmbiguousFilenames = true;
         }
         Lines = new ReadOnlyCollection<OcrLineSnapshot>(lines);
         ProtectedGraphics = Array.AsReadOnly(native.ProtectedGraphics

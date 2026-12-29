@@ -42,16 +42,22 @@ public sealed partial class MainWindow
                     SetStatus("Copy skipped because a newer clipboard action is active.");
                     return false;
                 }
-                SetStatus(result.HasUncertainClippedText
-                    ? "A clipped label could not be read reliably."
-                    : "Review identifiers and quantities for possible misreads.");
+                SetStatus(RecognitionStatus(result, "Review identifiers and quantities for possible misreads."));
                 return true;
             }
             ocrTextNavigation = true;
-            SetStatus(result.HasUncertainClippedText ? result.Message : ToolInstruction());
+            SetStatus(RecognitionStatus(result, ToolInstruction()));
             return true;
         }, commitDraft: !copyOnly);
         if (recognized && !copyOnly && !closed) Viewport.Focus(FocusState.Programmatic);
+    }
+
+    private static string RecognitionStatus(OcrSnapshot result, string fallback)
+    {
+        string message = result.HasUncertainClippedText ? result.Message : "";
+        if (result.HasAmbiguousFilenames)
+            message = (message + " A filename has two possible readings. Choose Review recognized text to compare them.").Trim();
+        return string.IsNullOrWhiteSpace(message) ? fallback : message;
     }
 
     private OcrSnapshot? CurrentRecognition() => ocrSnapshot is { Available: true } snapshot && session.IsOcrSnapshotCurrent(snapshot) ? snapshot : null;
@@ -168,25 +174,66 @@ public sealed partial class MainWindow
         await RunActionAsync("Opening recognized text…", async () =>
         {
             OcrSnapshot source = await GetCurrentRecognitionAsync();
-            string copyText = session.PrepareRecognizedTextForCopy(source);
+            OcrCopyReview review = session.PrepareCopyReview(source);
+            string copyText = review.Original;
             var panel = new StackPanel { Spacing = 8 };
-            AddReviewTextBox("Recognized text", copyText, 210);
+            var alternatives = new HashSet<int>();
+            var joinRows = new CheckBox { Content = "Copy side-by-side text on one line" };
+            if (review.CanJoinRows) panel.Children.Add(joinRows);
+            var options = new StackPanel { Spacing = 4 };
+            if (review.Filenames.Count > 0)
+            {
+                panel.Children.Add(options);
+                options.Children.Add(new TextBlock
+                {
+                    Text = "A capital I and a lowercase L look identical here. Select a replacement only if you know the filename.",
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+            var preview = AddReviewTextBox("Text to copy", copyText, 210);
+            foreach (OcrFilenameChoice choice in review.Filenames)
+            {
+                string description = $"Use {choice.Alternative} instead of {choice.Original} (line {choice.LineIndex + 1})";
+                var option = new CheckBox
+                {
+                    Content = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap,
+                        FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas") },
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(option, description);
+                option.Click += (_, _) =>
+                {
+                    if (option.IsChecked == true) alternatives.Add(choice.LineIndex);
+                    else alternatives.Remove(choice.LineIndex);
+                    RefreshCopy();
+                };
+                options.Children.Add(option);
+            }
+            joinRows.Click += (_, _) => RefreshCopy();
+            void RefreshCopy()
+            {
+                copyText = review.Format(joinRows.IsChecked == true, alternatives);
+                preview.Text = copyText;
+            }
             if (!string.Equals(source.RawText.ReplaceLineEndings("\r\n"), copyText, StringComparison.Ordinal) &&
                 !string.Equals(source.RawText, copyText.Replace("\r\n", " ", StringComparison.Ordinal), StringComparison.Ordinal))
                 AddReviewTextBox("Original recognition output", source.RawText, 130);
             if (source.RecoveryRawText.Length > 0)
                 AddReviewTextBox("Additional recognition output", source.RecoveryRawText, 130);
-            void AddReviewTextBox(string header, string text, double height)
+            TextBox AddReviewTextBox(string header, string text, double height)
             {
                 var box = new TextBox { Header = header, Text = text, IsReadOnly = true,
                     AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = height };
                 DesktopTextClipboard.KeepSelectionLocal(box, SetStatus);
                 panel.Children.Add(box);
+                return box;
             }
             var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "Text from your snip", Content = new ScrollViewer { Content = panel, MaxHeight = 400 },
                 PrimaryButtonText = "Copy all text", CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close };
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
             {
+                if (!session.IsOcrSnapshotCurrent(source))
+                    throw new InvalidOperationException("The snip changed. Reopen the text review before copying.");
                 bool copied = SetClipboardText(copyText);
                 SetStatus(copied ? ToolInstruction() : "Copy skipped because a newer clipboard action is active.");
                 return copied;

@@ -536,6 +536,10 @@ internal static partial class OcrFontProof
         }
         var timeSlots = possibleTimes.Where(box => possibleTimes.Count(other =>
             Math.Abs(box.Left-other.Left) < 3 && Math.Abs(box.Width-other.Width) < 5) >= 3).ToHashSet();
+        // A few wide, mixed-font runs can spend the general probe budget
+        // before the small controls are reached. Give them a bounded pass.
+        var disputedLabels = retry == null && result.Lines.Count <= 40
+            ? ProveNativeLabels(result, image, runs, changes, fmt, token) : null;
         foreach (var observed in runs.OrderBy(s => anchors.Contains(s.Area) ? 0 : gaps.Contains(s.Area) ? 1 :
                          pathSlots.Contains(s.Area) || fragments.Contains(s.Area) ? 4 : timeSlots.Contains(s.Area) ? 3 : 2)
                      .ThenByDescending(s => s.W))
@@ -545,6 +549,7 @@ internal static partial class OcrFontProof
             if (result.ProtectedGraphics.Any(r => r.IntersectsWith(run.Area)) ||
                 changes.Any(c => c.run.Area.IntersectsWith(run.Area))) continue;
             var old = result.Lines.Where(l => l.Bounds.IntersectsWith(run.Area)).OrderBy(l => l.Bounds.Left).ToArray();
+            if (disputedLabels is { Count: > 0 } && old.Any(disputedLabels.Contains)) continue;
             var graphic = run.Row.ExcludedGraphicBounds;
             if (!graphic.IsEmpty && result.Lines.Any(l => l.Bounds.IntersectsWith(graphic) &&
                 !l.Bounds.IntersectsWith(run.Area))) continue;

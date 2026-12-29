@@ -1,0 +1,164 @@
+using System.Drawing;
+using System.Drawing.Text;
+using SnipStudio;
+
+internal static partial class Program
+{
+    private static void CheckOcrBinaryGlyphs()
+    {
+        const string upper = "Tool.UI.exe", lower = "Tool.Ul.exe";
+        const string recovery = "unmodified second reading";
+        using var clear = Draw(upper, false, out var bounds);
+        var corrected = Read(lower, bounds);
+        var other = new TextLineRegion { Text = "Other", Bounds = new Rectangle(20, 30, 44, 18) };
+        corrected.Lines.Add(other);
+        corrected.Text += Environment.NewLine + other.Text;
+        OcrBinaryGlyphs.Recover(corrected, clear, CancellationToken.None);
+        Check(corrected.Text == upper + Environment.NewLine + other.Text && corrected.Lines[0].Text == upper &&
+            corrected.Lines[0].Words.Single().Text == upper && corrected.Lines[0].Words[0].Bounds == bounds &&
+            string.IsNullOrEmpty(corrected.Lines[0].AlternativeSpelling) &&
+            corrected.RawText == lower && corrected.RecoveryRawText == recovery,
+            "A unique capital I updates the filename, word and ordered copy while preserving geometry and both raw reads");
+        Check(Verifies("Addin.Al.dll", "Addin.AI.dll", "Addin.Al.dll") &&
+            Verifies("Addin.Al.dll", "Addin.Al.dll", "Addin.Al.dll") &&
+            Verifies(upper, upper, upper) && Verifies("Tool.U1.exe", lower, lower),
+            "Filename proof can recover a lowercase l and preserves genuine spellings and unrelated digits");
+
+        // The fractional advance preceding the ambiguous letter can move the
+        // extension by one pixel, so independently compare both complete draws.
+        bool tied = false;
+        foreach (string prefix in new[] { "Tool", "Host" })
+        {
+            string a = prefix + ".UI.exe", b = prefix + ".Ul.exe";
+            using var image = Draw(a, true, out var ink);
+            using var second = Draw(b, true, out _);
+            bool identical = TextRecognition.ReadPixels(image).AsSpan().SequenceEqual(TextRecognition.ReadPixels(second));
+            tied |= identical;
+            var read = Read(b, ink);
+            OcrBinaryGlyphs.Recover(read, image, CancellationToken.None);
+            Check(read.RawText == b && read.RecoveryRawText == recovery &&
+                read.Text == (identical ? b : a) && read.Lines[0].Text == read.Text &&
+                read.Lines[0].Words.Single().Text == read.Text &&
+                (identical ? read.Lines[0].AlternativeSpelling == a : string.IsNullOrEmpty(read.Lines[0].AlternativeSpelling)),
+                "Identical rendered binary names offer a whole-line alternative without changing OCR or copied text");
+            if (!identical) continue;
+            var reverse = Read(a, ink);
+            OcrBinaryGlyphs.Recover(reverse, image, CancellationToken.None);
+            Check(reverse.Text == a && reverse.Lines[0].AlternativeSpelling == b,
+                "A tied uppercase reading is equally eligible for review");
+
+            var process = Read(b, ink);
+            process.Lines.Add(new TextLineRegion { Text = "Process ID", Bounds = new Rectangle(145, 60, 65, 12) });
+            process.Lines.Add(new TextLineRegion { Text = "0086", Bounds = new Rectangle(177, 262, 33, 12) });
+            process.Lines.Add(new TextLineRegion { Text = "1.0%", Bounds = new Rectangle(256, 262, 34, 12) });
+            OcrBinaryGlyphs.Recover(process, image, default);
+            Check(process.Lines[0].Text == a && process.Lines[0].Words.Single().Text == a &&
+                process.Lines[0].AlternativeSpelling == b && process.RawText == b &&
+                process.Text.StartsWith(a + Environment.NewLine, StringComparison.Ordinal),
+                "A process row ranks the conventional software reading of identical glyphs and retains the original");
+        }
+        Check(tied, "At least one 15 px Segoe UI binary filename exercises a true full-color tie");
+
+        var app = Read("Client.APl.dll", new Rectangle(18, 50, 90, 12));
+        var filename = app.Lines[0];
+        app.Lines.Add(new TextLineRegion { Text = "Client.exe", Bounds = new Rectangle(18, 92, 70, 12) });
+        var amount = new TextLineRegion { Text = "14 KB", Bounds = new Rectangle(168, 50, 38, 12) };
+        app.Lines.Add(amount);
+        Check(OcrBinaryGlyphs.PreferSoftwareTerm(app, filename, "Client.API.dll"),
+            "A binary column with a same-row file size gives context to a software acronym");
+        amount.Bounds = new Rectangle(168, 92, 38, 12);
+        Check(!OcrBinaryGlyphs.PreferSoftwareTerm(app, filename, "Client.API.dll"),
+            "Size under another filename does not provide evidence for the ambiguous row");
+        amount.Bounds = new Rectangle(168, 50, 38, 12);
+        foreach (string segment in new[] { "Al", "Cl", "Il", "El", "Url" })
+        {
+            filename.Text = $"Client.{segment}.dll";
+            Check(!OcrBinaryGlyphs.PreferSoftwareTerm(app, filename, filename.Text.Replace('l', 'I')),
+                "Nonstandard abbreviations and ordinary mixed case must not default to capitals");
+        }
+        filename.Text = "Client.ClI.exe";
+        Check(!OcrBinaryGlyphs.PreferSoftwareTerm(app, filename, "Client.CII.exe"),
+            "Multiple lookalike stems cannot be resolved by one substitution");
+
+        Check(Verifies(@"C:\Tool.UI.exe", @"C:\Tool.Ul.exe", @"C:\Tool.Ul.exe") &&
+            Verifies("Tool.UI.csv", "Tool.Ul.csv", "Tool.Ul.csv") &&
+            Verifies("Tool.II.exe", "Tool.Il.exe", "Tool.Il.exe") &&
+            Verifies("Tool.UI4.exe", "Tool.Ul4.exe", "Tool.Ul4.exe"),
+            "Paths, other extensions, multiple ambiguous letters and numeric segments retain their spelling");
+
+        foreach (Action<TextRecognitionResult> block in new Action<TextRecognitionResult>[]
+        {
+            r => r.ProtectedGraphics.Add(bounds),
+            r => r.Lines[0].ExcludedGraphicBounds = bounds,
+            r => r.Lines[0].RecognitionClipBounds = bounds,
+            r => r.Lines.Add(new TextLineRegion { Text = "near", Bounds = new RectangleF(bounds.Right + 1, bounds.Top, 8, 9) }),
+            r => r.IsCodeLayout = true,
+            r => r.HasUncertainClippedText = true,
+            r => r.TextAngle = 10
+        })
+        {
+            var read = Read(lower, bounds);
+            block(read);
+            OcrBinaryGlyphs.Recover(read, clear, CancellationToken.None);
+            Check(read.Text == lower && read.Lines[0].Words[0].Text == lower &&
+                string.IsNullOrEmpty(read.Lines[0].AlternativeSpelling),
+                "An unsafe crop or layout permits neither an automatic edit nor an alternate spelling");
+        }
+        var canceled = Read(lower, bounds);
+        bool stopped = false;
+        try { OcrBinaryGlyphs.Recover(canceled, clear, new CancellationToken(true)); }
+        catch (OperationCanceledException) { stopped = true; }
+        Check(stopped && canceled.Text == lower, "Canceled filename review leaves the original untouched");
+
+        var corrupted = Read(lower, bounds);
+        var sample = Point.Round(bounds.Location);
+        Color pixel = clear.GetPixel(sample.X, sample.Y);
+        clear.SetPixel(sample.X, sample.Y, Color.FromArgb(pixel.R ^ 1, pixel.G, pixel.B));
+        OcrBinaryGlyphs.Recover(corrupted, clear, CancellationToken.None);
+        Check(corrupted.Text == lower && string.IsNullOrEmpty(corrupted.Lines[0].AlternativeSpelling),
+            "Even a one-channel change outside the ambiguous letter invalidates the complete match");
+
+        static bool Verifies(string printed, string observed, string expected)
+        {
+            using var image = Draw(printed, false, out var ink);
+            var read = Read(observed, ink);
+            OcrBinaryGlyphs.Recover(read, image, CancellationToken.None);
+            return read.Text == expected && read.Lines[0].Text == expected && read.Lines[0].Words.Single().Text == expected &&
+                read.RawText == observed && string.IsNullOrEmpty(read.Lines[0].AlternativeSpelling);
+        }
+
+        static TextRecognitionResult Read(string text, RectangleF ink)
+        {
+            var row = new TextLineRegion { Text = text, Bounds = ink };
+            row.Words.Add(new TextWordRegion { Text = text, Bounds = ink });
+            var read = new TextRecognitionResult { Available = true, Text = text, RawText = text, RecoveryRawText = recovery };
+            read.Lines.Add(row);
+            return read;
+        }
+
+        static Bitmap Draw(string text, bool dark, out RectangleF ink)
+        {
+            var page = new Bitmap(350, 300);
+            var paper = dark ? Color.FromArgb(28, 34, 43) : Color.White;
+            using (var draw = Graphics.FromImage(page))
+            using (var brush = new SolidBrush(dark ? Color.FromArgb(235, 241, 250) : Color.Black))
+            using (var font = new Font(dark ? "Segoe UI" : "Consolas", dark ? 15 : 20, GraphicsUnit.Pixel))
+            using (var format = StringFormat.GenericTypographic)
+            {
+                draw.Clear(paper);
+                draw.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                draw.DrawString(text, font, brush, 33, 257, format);
+            }
+            ink = RectangleF.Empty;
+            for (int y = 250; y < page.Height; y++)
+            for (int x = 20; x < page.Width; x++)
+            {
+                if (page.GetPixel(x, y).ToArgb() == paper.ToArgb()) continue;
+                var dot = new RectangleF(x, y, 1, 1);
+                ink = ink.IsEmpty ? dot : RectangleF.Union(ink, dot);
+            }
+            if (dark) ink.Offset(.5f, .5f);
+            return page;
+        }
+    }
+}

@@ -23,6 +23,8 @@ namespace SnipStudio
     public sealed class TextLineRegion
     {
         public string Text { get; set; }
+        // An equally supported reading is offered only during explicit copy review.
+        internal string AlternativeSpelling { get; set; }
         public RectangleF Bounds { get; set; }
         // A proven neighboring graphic stays protected even when erase/color
         // sampling padding would otherwise extend beyond the text bounds.

@@ -481,6 +481,7 @@ internal static partial class Program
         OcrConversionResult? conversion = null;
         OcrTableSnapshot? table = null;
         string? copyAll = null;
+        object? copyOptions = null;
         string[] actualLines = Array.Empty<string>(), annotationText = Array.Empty<string>();
         string[] missing = Array.Empty<string>(), unexpected = Array.Empty<string>();
         bool exactOrder = false, selectionIndicesMatch = false, undoPixelsMatch = false, redoPixelsMatch = false, convertedTextMatches = false, convertedTextAligned = false;
@@ -503,6 +504,20 @@ internal static partial class Program
             actualLines = recognized.Lines.Select(line => line.Text).ToArray();
             table = session.PrepareRecognizedTable(recognized);
             copyAll = session.PrepareRecognizedTextForCopy(recognized);
+            var review = session.PrepareCopyReview(recognized);
+            if (review.CanJoinRows || review.Filenames.Count > 0)
+            {
+                // These are optional review outputs. The strict score always uses the first reading.
+                copyOptions = new
+                {
+                    RowText = review.CanJoinRows ? review.Format(true, []) : null,
+                    Variants = review.Filenames.Select(v => new
+                    {
+                        v.LineIndex, v.Original, v.Alternative,
+                        Preview = review.Format(false, [v.LineIndex])
+                    }).ToArray()
+                };
+            }
             exactOrder = fixture.ExpectedLines.SequenceEqual(actualLines, StringComparer.Ordinal);
             missing = MissingRows(fixture.ExpectedLines, actualLines);
             unexpected = MissingRows(actualLines, fixture.ExpectedLines);
@@ -560,6 +575,7 @@ internal static partial class Program
             ExpectedLines = fixture.ExpectedLines,
             ActualLines = actualLines,
             CopyAll = recognized is { Available: true } ? copyAll : null,
+            CopyOptions = copyOptions,
             Timing = recognized?.TimingBreakdown,
             Table = table is null ? null : new { table.RowCount, table.ColumnCount, table.Html },
             LineBounds = recognized?.Lines.Select(line => line.Bounds).ToArray(),

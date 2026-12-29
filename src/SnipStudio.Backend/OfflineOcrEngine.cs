@@ -70,8 +70,7 @@ internal static partial class OfflineOcrEngine
                 if (OcrFontProof.TryVerifyPanel(primary, snapshot, token, monoPlane))
                 {
                     token.ThrowIfCancellationRequested();
-                    OcrFontProof.FinishWindow(primary, snapshot, token);
-                    OcrFieldLayout.Separate(primary, snapshot, token);
+                    FinishReading(primary, snapshot, token);
                     primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-panel";
                     return primary;
                 }
@@ -140,13 +139,19 @@ internal static partial class OfflineOcrEngine
                     await OcrFontProof.ReviewTruncatedRunsAsync(primary, snapshot, token).ConfigureAwait(false);
                     EditorSession.OrderDenseTableRows(primary);
                 }
-                OcrFontProof.FinishWindow(primary, snapshot, token);
-                OcrFieldLayout.Separate(primary, snapshot, token);
+                FinishReading(primary, snapshot, token);
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
                     $"layout={(verifiedMono || reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
                 return primary;
             }
         });
+    }
+
+    private static void FinishReading(NativeResult primary, Bitmap snapshot, CancellationToken token)
+    {
+        OcrFontProof.FinishWindow(primary, snapshot, token);
+        OcrFieldLayout.Separate(primary, snapshot, token);
+        OcrBinaryGlyphs.Recover(primary, snapshot, token);
     }
 
     private static void ApplyCode(NativeResult primary, List<NativeLine> code)

@@ -107,7 +107,9 @@ internal sealed class DesktopHelpWindow : Window
 
             Open Text actions again to select or copy recognized words. Drag across words and choose Copy selection, or use Copy all text to copy in reading order. Copy as table uses aligned text from at least two rows. Review identifiers, quantities, and duplicate rows against the image.
 
-            When you edit a recognized line, the box grows into available space on the right as you type. Drag either side handle to set the width yourself. Choose Review recognized text to inspect the OCR results. Use Edit text together to correct selected rows or all recognized text and apply the changes to your snip. Translation runs offline by default. If you configure a translation server, text is sent to it when you select the server and choose Translate. Review the translated rows before applying them.
+            Choose Review recognized text to preview the text before copying. When captions sit side by side, you can copy them on one line. In process and file lists, common software abbreviations take priority when a capital I and a lowercase L look identical. Check the filename against the original file and choose the other spelling if needed. Review choices affect only this copy. You can still edit each caption separately.
+
+            When you edit a recognized line, the box grows into available space on the right as you type. Drag either side handle to set the width yourself. Use Edit text together to correct selected rows or all recognized text and apply the changes to your snip. Translation runs offline by default. If you configure a translation server, text is sent to it when you select the server and choose Translate. Review the translated rows before applying them.
             """, ("ocr-reveal.png", "Recognized file names, dates, types, and sizes show as light highlights in a sample file list."));
         AddSection("Save, redact, and share", """
             Use Save editable snip to reopen the cropped image with its annotations. Standard PNG, JPEG, BMP, and PDF exports flatten annotations.

@@ -203,6 +203,9 @@ internal static partial class Program
         CheckViewerHeader();
         CheckClosingPunctuation();
         CheckOcrCopyRowOrder();
+        CheckOcrBinaryGlyphs();
+        CheckCopyReview();
+        CheckNativeLabels();
         CheckOcrIncompleteCells();
         CheckOcrStatusIndicators();
         CheckOcrTerminalTable();
