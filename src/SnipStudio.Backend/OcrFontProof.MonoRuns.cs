@@ -26,6 +26,8 @@ internal static partial class OcrFontProof
         {
             if (TryNativeEditor(result, source, token)) return true;
             var pixels = plane?.Read(source) ?? WinUI.Backend.OcrMonospace.Green(source);
+            if (TryConsoleWindow(result, source, pixels, token)) return true;
+            if (TryGuidedPane(result, source, pixels, token)) return true;
             if (TryEditorZone(result, source, pixels, token)) return true;
             var guides = new Dictionary<Strip,List<MonoGuide>>();
             var runs = MonoStrips(source, pixels, guides, token);

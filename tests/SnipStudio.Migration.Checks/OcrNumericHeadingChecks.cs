@@ -34,6 +34,19 @@ internal static partial class Program
         Check(session.PrepareRecognizedTable(files)?.TabSeparatedText ==
             "Job\tSize\r\nLoad\t20 KB\r\nLoad\t\r\nSave\t1 MiB\r\nPrint\t1,024 KB",
             "Left-aligned size heading applies to right-aligned storage units and leaves empty sizes blank");
+        var types = new[] { Run("Kind", 120, 0, 27), Run("Task", 120, 1, 24), Run("Task", 120, 2, 24),
+            Run("Data", 120, 3, 24), Run("Item", 120, 4, 24) };
+        var amounts = new[] { Run("512 KB", 379, 1, 42), Run("16 MB", 388, 3, 33), Run("3 KB", 393, 4, 28) };
+        var wide = Snapshot([.. labels, .. types, Run("Size", 290, 0, 24), .. amounts]);
+        Check(session.PrepareRecognizedTable(wide)?.TabSeparatedText ==
+            "Job\tKind\tSize\r\nLoad\tTask\t512 KB\r\nLoad\tTask\t\r\nSave\tData\t16 MB\r\nPrint\tItem\t3 KB",
+            "A wider final storage column keeps the size heading and the empty cell on the correct row");
+        Check(session.PrepareRecognizedTable(Snapshot([.. labels, .. types, Run("Size", 290, 0, 24),
+            Run("Bytes", 381, 0, 36), .. amounts]))?.ColumnCount == 4,
+            "An independent header above the values protects the preceding column");
+        Check(session.PrepareRecognizedTable(Snapshot([.. labels, .. types, Run("Qty", 290, 0, 24),
+            Run("001", 392, 1, 29), Run("200", 392, 3, 29), Run("036", 392, 4, 29)])) == null,
+            "Unlabeled bare numbers cannot bridge the same large gutter");
         const string expected = "Job\tID\tCPU\r\nLoad\t0093\t1.0%\r\nLoad\t258\t0.0%\r\nSave\t\t15.0%\r\nPrint\t1,034\t2.5%";
         Check(session.PrepareRecognizedTable(data)?.TabSeparatedText == expected &&
             session.PrepareRecognizedTextForCopy(data) == expected.Replace("\t\t", " ").Replace('\t', ' '),

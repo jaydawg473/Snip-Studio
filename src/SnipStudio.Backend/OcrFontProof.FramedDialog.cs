@@ -9,9 +9,9 @@ namespace SnipStudio;
 
 internal static partial class OcrFontProof
 {
-    // A scaled window may have an inset, antialiased title band and no
-    // system icon. Require both a drawn cross and aligned, framed footer
-    // buttons. An isolated X or square elsewhere is not enough.
+    // A scaled window may have a flush or inset title band and no system
+    // icon. Require both a drawn cross and aligned, framed footer buttons.
+    // An isolated X or square elsewhere is not enough.
     private static bool TryFramedDialog(TextRecognitionResult result, Bitmap source, byte[] header,
         CancellationToken token)
     {
@@ -20,13 +20,15 @@ internal static partial class OcrFontProof
         int w = source.Width;
         int Pixel(int x, int y) => BitConverter.ToInt32(header, 4 * (y * w + x));
         int paper = Pixel(2, 2);
-        if (paper == Pixel(2, 0) || (paper >>> 24) != 255) return false;
+        bool inset = paper != Pixel(2, 0);
+        if ((paper >>> 24) != 255) return false;
         int h = 2;
         while (h < 76 && Pixel(2, h) == paper) h++;
         if (h is < 24 or >= 76 || w < 6 * h || source.Height < 4 * h || Pixel(2, h + 2) == paper)
             return false;
-        for (int x = 2; x < w - 2; x++)
-            if (Pixel(x, 2) != paper || Pixel(x, h - 1) != paper || Pixel(x, h) != Pixel(2, h)) return false;
+        int edge = inset ? 2 : 0;
+        for (int x = edge; x < w - edge; x++)
+            if (Pixel(x, edge) != paper || Pixel(x, h - 1) != paper || Pixel(x, h) != Pixel(2, h)) return false;
         var titles = lines.Where(l => l.Bounds.Top < h).OrderBy(l => l.Bounds.Left).ToArray();
         if (titles.Length is < 1 or > 2 || titles[0].Bounds.Left > h * 1.5 ||
             titles[0].Bounds.Right > w - h * 2 || titles[0].Bounds.Top < h * .1 ||
@@ -50,6 +52,10 @@ internal static partial class OcrFontProof
             Math.Abs(left + right - 2 * w + 1.2 * h) > h * .25 || Math.Abs(top + bottom - h) > h * .15 ||
             !DrawnCross(cross, Ink, 0, 1)) return false;
         var symbol = titles.ElementAtOrDefault(1);
+        // Without the outer frame, require the OCR mark itself and a
+        // separate title. Don't reinterpret a heading or cut-off row.
+        if (!inset && (symbol == null || titles[0].Words.Count == 0 ||
+            titles[0].Bounds.Left < h * .15 || titles[0].Bounds.Left > h)) return false;
         if (symbol != null && (symbol.Text is not ("x" or "X" or "×" or "><") || symbol.Words.Count != 1 ||
             !RectangleF.Inflate(cross, 2, 2).Contains(symbol.Bounds) ||
             !RectangleF.Inflate(symbol.Bounds, 2, 2).Contains(cross))) return false;
@@ -134,7 +140,10 @@ internal static partial class OcrFontProof
             while (b + 1 < end && At(cx, b + 1) == fill) b++;
             if (l <= previous || a == w - 1 || t == offset || b == end - 1 || b - t is < 16 or > 96 ||
                 t >= r.Top - 2 || b <= r.Bottom + 2 || a - l < 1.4 * (b - t) ||
-                Math.Abs(l + a - r.Left - r.Right) > 8 || Math.Abs(t + b - r.Top - r.Bottom) > 8 ||
+                Math.Abs(l + a - r.Left - r.Right) > 8 ||
+                // Ink with descenders can sit below the center of a scaled
+                // button. Bound the offset by the measured face height.
+                Math.Abs(t + b - r.Top - r.Bottom) > Math.Max(8, r.Height / 2) ||
                 rowTop >= 0 && (Math.Abs(t - rowTop) > 1 || Math.Abs(b - rowBottom) > 1)) return false;
             for (int x = l + 2; x <= a - 2; x++)
                 if (At(x, t) != fill || At(x, b) != fill || At(x, t - 1) == fill || At(x, b + 1) == fill) return false;

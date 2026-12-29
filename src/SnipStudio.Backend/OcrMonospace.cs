@@ -173,6 +173,10 @@ internal static class OcrMonospace
         Bitmap canvas, Graphics g, Font font, StringFormat format, int bg, int fg, Brush brush)
     {
         var offsets = new HashSet<int>();
+        // Prefixes and delimiters often recur on several rows. Keep the
+        // rendered sample only for this face, size, hint and color pair.
+        // Every row must still independently pass the alignment test.
+        var samples = new Dictionary<string, (uint[] Columns, int Ink)>(StringComparer.Ordinal);
         foreach (var first in primary.Lines.SelectMany(line => line.Words)
             .Where(w => w.Text.Length >= 2 && w.Bounds.Left < left + advance * .8).Take(6))
         {
@@ -192,7 +196,7 @@ internal static class OcrMonospace
                 foreach (char c in "$#@") Match(band, c.ToString());
         return offsets;
 
-        void Match(Band band, string sample)
+        (uint[] Columns, int Ink) Render(string sample)
         {
             int width = (int)Math.Floor(sample.Length * advance) - 1;
             g.Clear(Color.FromArgb(bg, bg, bg));
@@ -208,7 +212,16 @@ internal static class OcrMonospace
                         columns[x] |= 1u << y;
                         ink++;
                     }
+            return (columns, ink);
+        }
+
+        void Match(Band band, string sample)
+        {
+            if (!samples.TryGetValue(sample, out var raster))
+                samples.Add(sample, raster = Render(sample));
+            var (columns, ink) = raster;
             if (ink < 4) return;
+            int width = columns.Length;
             for (int origin = left; origin >= Math.Max(0, left - (int)(advance * .75)); origin--)
             {
                 if (origin + width > band.Columns.Length) continue;

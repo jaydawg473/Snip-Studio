@@ -186,6 +186,13 @@ public sealed partial class EditorSession
                 group.All(c => global::SnipStudio.OcrFontProof.IsClockCell(c.Text))) numeric = true;
             if (group.Key != 0 && group.Count() >= 3 && group.All(c => char.IsAsciiDigit(c.Text[0])) &&
                 group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) <= 4) numeric = true;
+            // A count column often starts at the same left edge whether it
+            // contains one digit or two. Require both outer columns to be
+            // occupied, and all values to be digits, before using this cue.
+            if (group.Key > 0 && group.Key < columns - 1 && group.Count() >= 3 &&
+                group.All(c => c.Text.All(char.IsAsciiDigit)) &&
+                group.Max(c => c.Bounds.Left) - group.Min(c => c.Bounds.Left) <= 3 &&
+                bands.All(row => row.Any(c => c.Column == columns - 1))) numeric = true;
         }
         if (!numeric) return;
         var ordered = cells.Select((cell, index) => (cell, line: result.Lines[index]))
@@ -348,6 +355,21 @@ public sealed partial class EditorSession
                 text.All(ch => char.IsAsciiDigit(ch) || ch is '.' or ',' or '%' or '-' or '+');
         }
 
+        // A wide list view may leave more than three character heights
+        // between the final heading and the widest file size. Require
+        // explicit storage units and a larger gutter on the left. An
+        // empty intermediate column or an independent heading wins.
+        static bool WithinHeading(OcrTableCell heading, OcrTableCell[] group, OcrTableCell[][] columns, int index)
+        {
+            float gap = group.Min(c => c.Bounds.Left) - heading.Bounds.Right;
+            if (gap <= 3 * heading.Bounds.Height) return true;
+            if (index != columns.Length - 1 || index < 3 || gap > 8 * heading.Bounds.Height ||
+                !group.All(c => c.Text.Contains(' '))) return false;
+            var preceding = columns[index - 2];
+            return preceding.Any(c => c.Row == 0) && preceding.Length >= 3 &&
+                heading.Bounds.Left - preceding.Max(c => c.Bounds.Right) > gap;
+        }
+
         if (rowCount < 4 || columnCount is < 3 or > 64) return columnCount;
         var columns = cells.GroupBy(c => c.Column).OrderBy(g => g.Key).Select(g => g.ToArray()).ToArray();
         if (!columns.Any(group => group.Length >= 3 && group.Any(c => c.Row == 0))) return columnCount;
@@ -360,7 +382,7 @@ public sealed partial class EditorSession
                 group.All(c => c.Row > 0 && IsNumericValue(c.Text)) &&
                 group.Select(c => c.Row).Distinct().Count() == group.Length &&
                 group.Max(c => c.Bounds.Right) - group.Min(c => c.Bounds.Right) <= 3 &&
-                group.Min(c => c.Bounds.Left) - heading.Bounds.Right <= 3 * heading.Bounds.Height)
+                WithinHeading(heading, group, columns, i))
                 next--;
             foreach (var cell in group) cell.Column = next;
             next++;

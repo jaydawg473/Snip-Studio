@@ -89,13 +89,23 @@ namespace SnipStudio
             box.Text = text;
             box.SelectAll();
             RichEditFormatting.ClearFormatting(box, String.IsNullOrWhiteSpace(fontFamily) ? "Segoe UI" : fontFamily, fontSizePixels, Color.FromArgb(255, color));
-            RichEditFormatting.SetFontFamily(box, String.IsNullOrWhiteSpace(fontFamily) ? "Segoe UI" : fontFamily);
-            RichEditFormatting.SetFontSizePixels(box, fontSizePixels);
-            RichEditFormatting.SetTextColor(box, Color.FromArgb(255, color));
-            RichEditFormatting.SetStyle(box, FontStyle.Bold, (style & FontStyle.Bold) != 0);
-            RichEditFormatting.SetStyle(box, FontStyle.Italic, (style & FontStyle.Italic) != 0);
-            RichEditFormatting.SetStyle(box, FontStyle.Underline, (style & FontStyle.Underline) != 0);
-            RichEditFormatting.SetStyle(box, FontStyle.Strikeout, (style & FontStyle.Strikeout) != 0);
+            if (remember)
+            {
+                RichEditFormatting.SetFontFamily(box, String.IsNullOrWhiteSpace(fontFamily) ? "Segoe UI" : fontFamily);
+                RichEditFormatting.SetFontSizePixels(box, fontSizePixels);
+                RichEditFormatting.SetTextColor(box, Color.FromArgb(255, color));
+                RichEditFormatting.SetStyle(box, FontStyle.Bold, (style & FontStyle.Bold) != 0);
+                RichEditFormatting.SetStyle(box, FontStyle.Italic, (style & FontStyle.Italic) != 0);
+                RichEditFormatting.SetStyle(box, FontStyle.Underline, (style & FontStyle.Underline) != 0);
+                RichEditFormatting.SetStyle(box, FontStyle.Strikeout, (style & FontStyle.Strikeout) != 0);
+            }
+            else
+            {
+                // ClearFormatting has already sent the family, size, color
+                // and cleared effect bits. During OCR, send just the enabled
+                // bits together for each throwaway style candidate.
+                RichEditFormatting.SetStyle(box, style, true);
+            }
             string result = box.Rtf;
             if (remember) RememberMetadata(result, box);
             box.ClearUndo();

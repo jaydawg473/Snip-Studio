@@ -16,8 +16,11 @@ internal static partial class OcrFontProof
         CancellationToken token, bool requireUnique)
     {
         int w=source.Width, h=source.Height;
-        if(result.ProtectedGraphics.Count!=0 || result.DetectedGrid!=null ||
-            result.Lines.Any(l=>!l.ExcludedGraphicBounds.IsEmpty)) return false;
+        if(result.ProtectedGraphics.Count!=0 || result.Lines.Any(l=>!l.ExcludedGraphicBounds.IsEmpty)) return false;
+        // This recovery retains native headings, so never skip the second
+        // read on its account. The first grid pass may include outer margins.
+        if(!requireUnique && TryReadBitmapGrid(result,source,pixels,token)) return true;
+        if(result.DetectedGrid!=null) return false;
         int Rgb(int x,int y)=>BitConverter.ToInt32(pixels,4*(y*w+x));
         var ys=new List<int>();
         for(int y=0;y<h;y++)

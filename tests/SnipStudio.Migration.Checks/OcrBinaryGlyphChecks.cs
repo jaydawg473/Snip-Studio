@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Text;
 using SnipStudio;
@@ -19,10 +20,10 @@ internal static partial class Program
             string.IsNullOrEmpty(corrected.Lines[0].AlternativeSpelling) &&
             corrected.RawText == lower && corrected.RecoveryRawText == recovery,
             "A unique capital I updates the filename, word and ordered copy while preserving geometry and both raw reads");
-        Check(Verifies("Addin.Al.dll", "Addin.AI.dll", "Addin.Al.dll") &&
-            Verifies("Addin.Al.dll", "Addin.Al.dll", "Addin.Al.dll") &&
-            Verifies(upper, upper, upper) && Verifies("Tool.U1.exe", lower, lower),
-            "Filename proof can recover a lowercase l and preserves genuine spellings and unrelated digits");
+        Verify("Addin.Al.dll", "Addin.AI.dll", "Addin.Al.dll");
+        Verify("Addin.Al.dll", "Addin.Al.dll", "Addin.Al.dll");
+        Verify(upper, upper, upper);
+        Verify("Tool.U1.exe", lower, lower);
 
         // The fractional advance preceding the ambiguous letter can move the
         // extension by one pixel, so independently compare both complete draws.
@@ -80,11 +81,10 @@ internal static partial class Program
         Check(!OcrBinaryGlyphs.PreferSoftwareTerm(app, filename, "Client.CII.exe"),
             "Multiple lookalike stems cannot be resolved by one substitution");
 
-        Check(Verifies(@"C:\Tool.UI.exe", @"C:\Tool.Ul.exe", @"C:\Tool.Ul.exe") &&
-            Verifies("Tool.UI.csv", "Tool.Ul.csv", "Tool.Ul.csv") &&
-            Verifies("Tool.II.exe", "Tool.Il.exe", "Tool.Il.exe") &&
-            Verifies("Tool.UI4.exe", "Tool.Ul4.exe", "Tool.Ul4.exe"),
-            "Paths, other extensions, multiple ambiguous letters and numeric segments retain their spelling");
+        Verify(@"C:\Tool.UI.exe", @"C:\Tool.Ul.exe", @"C:\Tool.Ul.exe");
+        Verify("Tool.UI.csv", "Tool.Ul.csv", "Tool.Ul.csv");
+        Verify("Tool.II.exe", "Tool.Il.exe", "Tool.Il.exe");
+        Verify("Tool.UI4.exe", "Tool.Ul4.exe", "Tool.Ul4.exe");
 
         foreach (Action<TextRecognitionResult> block in new Action<TextRecognitionResult>[]
         {
@@ -118,13 +118,44 @@ internal static partial class Program
         Check(corrupted.Text == lower && string.IsNullOrEmpty(corrupted.Lines[0].AlternativeSpelling),
             "Even a one-channel change outside the ambiguous letter invalidates the complete match");
 
-        static bool Verifies(string printed, string observed, string expected)
+        static void Verify(string printed, string observed, string expected)
         {
             using var image = Draw(printed, false, out var ink);
             var read = Read(observed, ink);
+            long started = Stopwatch.GetTimestamp();
             OcrBinaryGlyphs.Recover(read, image, CancellationToken.None);
-            return read.Text == expected && read.Lines[0].Text == expected && read.Lines[0].Words.Single().Text == expected &&
-                read.RawText == observed && string.IsNullOrEmpty(read.Lines[0].AlternativeSpelling);
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            var row = read.Lines.Single();
+            bool valid = read.Text == expected && row.Text == expected && row.Words.Count == 1 &&
+                row.Words[0].Text == expected && read.RawText == observed && read.RecoveryRawText == recovery &&
+                string.IsNullOrEmpty(row.AlternativeSpelling);
+            // Render diagnostics only after the original decision has failed.
+            // No retry can turn a mismatch into a passing assertion.
+            Check(valid, valid ? $"Binary filename {observed} with source {printed}" :
+                $"Binary filename printed={printed} observed={observed} expected={expected} actual={read.Text} " +
+                $"line={row.Text} words={string.Join('|', row.Words.Select(w => w.Text))} " +
+                $"alternate={row.AlternativeSpelling} raw={read.RawText} recovery={read.RecoveryRawText} " +
+                $"ink={ink} elapsedMs={elapsed.TotalMilliseconds:F2} originalOrigin={Difference(false)} " +
+                $"proofOrigin={Difference(true)}");
+
+            string Difference(bool proofOrigin)
+            {
+                using var again = Draw(printed, false, out var area, proofOrigin ? (int)ink.Width + 64 : 0);
+                if (area.Size != ink.Size) return $"different bounds {area}";
+                if (ink.IsEmpty) return "empty";
+                byte[] left = TextRecognition.ReadPixels(image, Rectangle.Round(ink));
+                byte[] right = TextRecognition.ReadPixels(again, Rectangle.Round(area));
+                int count = 0;
+                string first = "";
+                for (int i = 0; i < left.Length; i += 4)
+                {
+                    if (left.AsSpan(i, 4).SequenceEqual(right.AsSpan(i, 4))) continue;
+                    if (count++ == 0)
+                        first = $" at ({i / 4 % (int)ink.Width},{i / 4 / (int)ink.Width}) " +
+                            $"{BitConverter.ToInt32(left, i):X8} vs {BitConverter.ToInt32(right, i):X8}";
+                }
+                return $"{count} differing ARGB pixels{first}";
+            }
         }
 
         static TextRecognitionResult Read(string text, RectangleF ink)
@@ -136,22 +167,25 @@ internal static partial class Program
             return read;
         }
 
-        static Bitmap Draw(string text, bool dark, out RectangleF ink)
+        static Bitmap Draw(string text, bool dark, out RectangleF ink, int proofWidth = 0)
         {
-            var page = new Bitmap(350, 300);
+            var page = proofWidth > 0 ? new Bitmap(proofWidth, 64) : new Bitmap(350, 300);
             var paper = dark ? Color.FromArgb(28, 34, 43) : Color.White;
             using (var draw = Graphics.FromImage(page))
             using (var brush = new SolidBrush(dark ? Color.FromArgb(235, 241, 250) : Color.Black))
             using (var font = new Font(dark ? "Segoe UI" : "Consolas", dark ? 15 : 20, GraphicsUnit.Pixel))
-            using (var format = StringFormat.GenericTypographic)
+            using (var template = StringFormat.GenericTypographic)
+            using (var format = (StringFormat)template.Clone())
             {
+                format.LineAlignment = format.Alignment = StringAlignment.Near;
                 draw.Clear(paper);
                 draw.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                draw.DrawString(text, font, brush, 33, 257, format);
+                draw.DrawString(text, font, brush, proofWidth > 0 ? 6 : 33, proofWidth > 0 ? 4 : 257, format);
+                draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
             }
             ink = RectangleF.Empty;
-            for (int y = 250; y < page.Height; y++)
-            for (int x = 20; x < page.Width; x++)
+            for (int y = proofWidth > 0 ? 0 : 250; y < page.Height; y++)
+            for (int x = proofWidth > 0 ? 0 : 20; x < page.Width; x++)
             {
                 if (page.GetPixel(x, y).ToArgb() == paper.ToArgb()) continue;
                 var dot = new RectangleF(x, y, 1, 1);

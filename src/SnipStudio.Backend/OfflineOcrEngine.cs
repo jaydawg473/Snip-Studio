@@ -137,7 +137,6 @@ internal static partial class OfflineOcrEngine
                     global::SnipStudio.OcrPunctuationRecovery.VerifyPrintedRows(primary, snapshot, token);
                     OcrFontProof.Recover(primary, snapshot, token);
                     await OcrFontProof.ReviewTruncatedRunsAsync(primary, snapshot, token).ConfigureAwait(false);
-                    EditorSession.OrderDenseTableRows(primary);
                 }
                 FinishReading(primary, snapshot, token);
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
@@ -150,6 +149,9 @@ internal static partial class OfflineOcrEngine
     private static void FinishReading(NativeResult primary, Bitmap snapshot, CancellationToken token)
     {
         OcrFontProof.FinishWindow(primary, snapshot, token);
+        // Reconstruct row order after recovering cells and separating
+        // graphics. An extra icon can otherwise create a false column.
+        EditorSession.OrderDenseTableRows(primary);
         OcrFieldLayout.Separate(primary, snapshot, token);
         OcrBinaryGlyphs.Recover(primary, snapshot, token);
     }
