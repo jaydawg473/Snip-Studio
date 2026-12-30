@@ -45,7 +45,7 @@ internal static partial class OcrFontProof
             rows[^1].Add(line);
         }
         if (rows.Count is < 5 or > 48 || rows[0].Count != edges.Count - 1 ||
-            rows.Any(r => r.Count < 2) || rows.Count * (edges.Count - 1) > 200) return;
+            rows.Count * (edges.Count - 1) > 200) return;
         double end = rows[^1].Average(l => l.Bounds.Top + .5 * l.Bounds.Height);
         int pitch = (int)Math.Round((end - top) / (rows.Count - 1.5));
         if (pitch is < 15 or > 56 || top + pitch * (rows.Count - 1) > h) return;
@@ -59,6 +59,7 @@ internal static partial class OcrFontProof
         for (int r = 0; r < rows.Count; r++)
         {
             token.ThrowIfCancellationRequested();
+            int rowStart = ordered.Count;
             for (int c = 0; c < edges.Count - 1; c++)
             {
                 var box = grid.Cell(c, r);
@@ -103,6 +104,11 @@ internal static partial class OcrFontProof
                 absent.Add(strip);
                 ordered.Add(missing);
             }
+            // The OCR may have found only a row label when the count
+            // dropped out and every other cell is intentionally empty.
+            // Require two occupied columns, including any candidates that
+            // must still pass the full raster comparison before commit.
+            if (ordered.Count - rowStart < 2) return;
         }
         if (ordered.Count + merged != lines.Count + absent.Count || anchors.Count < 2) return;
         if (absent.Count > 0 || joins.Count > 0)

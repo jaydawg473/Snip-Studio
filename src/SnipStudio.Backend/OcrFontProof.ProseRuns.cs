@@ -45,6 +45,7 @@ internal static partial class OcrFontProof
             using var g = Graphics.FromImage(canvas);
             using var format = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
             var budget = new WorkBudget { Nodes = 6400, Renders = 96 };
+            int spacingTrials = 192;
             foreach (var group in rows.GroupBy(r => (r.Run.Paper, r.Run.Pen)).OrderByDescending(r => r.Count()).Take(2))
             {
                 if (group.Count() < 2) continue;
@@ -67,10 +68,31 @@ internal static partial class OcrFontProof
                         var line = run.Row;
                         bool Matches(string t) => VerifyNativeInk(source, run, t, font, canvas, g, box);
                         if (Matches(line.Text)) continue;
-                        atlas ??= MakeAtlas(font, TextRenderingHint.SystemDefault, run.Paper, brush, format, gdi: true);
-                        var value = Decode(run, atlas, t => Matches(t) &&
-                            (!atlas.IdenticalStems || KeepsIdenticalLetters(t, line.Text)), budget, token, Pair);
-                        if (budget.Exhausted) return;
+                        // Joined words can contain overlapping stems (e.g. fl)
+                        // that cannot be decoded as isolated glyphs. Preserve
+                        // all letters and prove a single missing space first.
+                        string? value = null;
+                        if (spacingTrials >= line.Text.Length &&
+                            Math.Abs(run.W - CellWidth(g, line.Text, font) - CellWidth(g, " ", font)) <= 4)
+                        {
+                            for (int i = 1; i < line.Text.Length; i++)
+                            {
+                                if (!char.IsLetterOrDigit(line.Text[i-1]) || !char.IsLetterOrDigit(line.Text[i])) continue;
+                                token.ThrowIfCancellationRequested();
+                                spacingTrials--;
+                                string candidate = line.Text.Insert(i, " ");
+                                if (!Matches(candidate)) continue;
+                                if (value != null) { value = null; break; }
+                                value = candidate;
+                            }
+                        }
+                        if (value == null)
+                        {
+                            atlas ??= MakeAtlas(font, TextRenderingHint.SystemDefault, run.Paper, brush, format, gdi: true);
+                            value = Decode(run, atlas, t => Matches(t) &&
+                                (!atlas.IdenticalStems || KeepsIdenticalLetters(t, line.Text)), budget, token, Pair);
+                            if (budget.Exhausted) return;
+                        }
                         if (value == null || Words(run, value, font, g, format, gdi: true) is not { Count: > 0 } words)
                             continue;
                         line.Text = value;

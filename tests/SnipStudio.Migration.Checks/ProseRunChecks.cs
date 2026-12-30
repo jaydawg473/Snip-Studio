@@ -8,7 +8,7 @@ internal static partial class Program
     {
         static TextRecognitionResult Read(string family, bool damage = false, bool protect = false)
         {
-            using var image = new Bitmap(310, 90);
+            using var image = new Bitmap(310, 122);
             using var font = new Font(family, 13, GraphicsUnit.Pixel);
             var paper = Color.FromArgb(21, 30, 32);
             var ink = Color.FromArgb(222, 228, 234);
@@ -19,6 +19,7 @@ internal static partial class Program
                 Add("The green box is ready.", "The green box is ready.", 8);
                 Add("Power cord on the desk.", "Power cord onthe desk.", 34);
                 Add("Wait for me by the gate.", "Wat for me by the gate.", 60);
+                Add("The floor is at level B.", "The floor is atlevel B.", 86);
                 void Add(string printed, string read, int y)
                 {
                     TextRenderer.DrawText(g, printed, font, new Point(12, y), ink, paper,
@@ -40,7 +41,8 @@ internal static partial class Program
             var row = result.Lines[1];
             Check(row.Text == "Power cord on the desk." && row.Words.Count == 5 &&
                 row.Words[2].Text == "on" && row.Words[2].Bounds.Right < row.Words[3].Bounds.Left &&
-                result.Text.EndsWith("Wait for me by the gate.", StringComparison.Ordinal),
+                result.Lines[2].Text == "Wait for me by the gate." &&
+                result.Text.EndsWith("The floor is at level B.", StringComparison.Ordinal),
                 "Native prose proof restores a dropped space, word geometry and missing letters in " + family);
         }
         Check(Read("Georgia", damage: true).Lines[1].Text == "Power cord onthe desk." &&
