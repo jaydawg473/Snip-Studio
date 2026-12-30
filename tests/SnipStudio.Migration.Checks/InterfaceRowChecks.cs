@@ -209,8 +209,57 @@ internal static partial class Program
             "Retain initial OCR, alternate reads, order and neighboring control exclusions");
     }
 
+    private static void CheckPairedLabelWords()
+    {
+        using var image=new Bitmap(360,125);
+        using var face=new Font("Tahoma",15,GraphicsUnit.Pixel);
+        var read=new TextRecognitionResult { Available=true };
+        // Both corrections, neither, and either one independently. A real
+        // numeric range and a real undashed code must remain selectable.
+        (string First,string Last)[] printed=
+            [("D-03","D-09"),("D03","0-09"),("D-03","0-09"),("D03","D-09")];
+        const string input="D03  /   0-09";
+        using (var g=Graphics.FromImage(image))
+        {
+            g.Clear(Color.White);
+            g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+            for (int i=0;i<printed.Length;i++)
+            {
+                int y=9+20*i;
+                var line=new TextLineRegion { Text=input };
+                void Word(int x,string value,string hint)
+                {
+                    g.DrawString(value,face,Brushes.Black,x,y);
+                    var bounds=new RectangleF(x,y+2,(int)Math.Ceiling(g.MeasureString(value,face).Width),17);
+                    line.Words.Add(new TextWordRegion { Text=hint,Bounds=bounds });
+                    line.Bounds=line.Bounds.IsEmpty ? bounds : RectangleF.Union(line.Bounds,bounds);
+                }
+                Word(24,printed[i].First,"D03");
+                Word(93,"/","/");
+                Word(145,printed[i].Last,"0-09");
+                read.Lines.Add(line);
+            }
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+        }
+        string raw=read.RawText=read.Text=string.Join(Environment.NewLine,read.Lines.Select(l=>l.Text));
+        var boxes=read.Lines.SelectMany(l=>l.Words.Select(w=>w.Bounds)).ToArray();
+        OcrFontProof.RecoverInterfaceRows(read,image,default);
+        for (int i=0;i<printed.Length;i++)
+        {
+            var line=read.Lines[i];
+            var (first,last)=printed[i];
+            Check(line.Text==first+"  /   "+last &&
+                line.Words.Select(w=>w.Text).SequenceEqual(new[] {first,"/",last}),
+                $"Verify each neighboring code independently, row {i} got '{line.Text}'");
+        }
+        Check(read.Lines.SelectMany(l=>l.Words.Select(w=>w.Bounds)).SequenceEqual(boxes) &&
+            read.RawText==raw && read.Text==string.Join(Environment.NewLine,read.Lines.Select(l=>l.Text)),
+            "Keep ordinal text, raw transcript and original selection bounds after multiple substitutions");
+    }
+
     private static void CheckInterfaceRows()
     {
+        CheckPairedLabelWords();
         CheckIsolatedLabelWords();
         CheckCompactCaptions();
         CheckColoredCaptions();

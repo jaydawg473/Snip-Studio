@@ -10,13 +10,13 @@ namespace SnipStudio;
 
 internal static partial class OcrFontProof
 {
-    // Code layout fits gaps between word boxes without reading the ink
-    // below the baseline. A detached underscore can occupy exactly one
-    // of those gaps. Independently prove the pane on a staged copy so a
-    // failed proof cannot disturb code indentation or the original words.
-    private static void RecoverCodeUnderscores(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    // Code layout fits gaps between word boxes without reading detached
+    // ink at the top or bottom of the cell. Prove the pane on a staged
+    // copy so a failed proof cannot disturb indentation or original words.
+    private static void RecoverCodePunctuation(TextRecognitionResult result, Bitmap image, CancellationToken token)
     {
-        if (result.Lines.Count is < 4 or > 64 || !result.Lines.Any(l => l.Text.Contains(' ')) ||
+        static bool Candidate(char c) => c == ' ' || !char.IsAscii(c) && char.IsPunctuation(c);
+        if (result.Lines.Count is < 4 or > 64 || !result.Lines.Any(l => l.Text.Any(Candidate)) ||
             result.Lines.Any(l => l.Text.Length is < 1 or > 200 || l.Words.Count > 200 ||
                 !l.RecognitionClipBounds.IsEmpty || !l.ExcludedGraphicBounds.IsEmpty ||
                 !string.IsNullOrEmpty(l.AlternativeSpelling) || l.Words.Any(w => w.Footprint != null))) return;
@@ -34,27 +34,73 @@ internal static partial class OcrFontProof
         if (proof.Lines.Count != result.Lines.Count) return;
 
         var rows = result.Lines.ToArray();
-        bool changed = false;
+        bool changed = false, replay = false;
         for (int i = 0; i < rows.Length; i++)
         {
             var line = proof.Lines[i];
             // Code rows use the first glyph's X for indentation on copy.
-            // Never turn indentation or an existing character into ink.
+            // Keep indentation, letters, digits and ASCII punctuation.
             string before = rows[i].Text, after = line.Text.TrimStart(' ');
             if (before == after) continue;
             if (before.Length != after.Length || !rows[i].Bounds.IntersectsWith(line.Bounds) ||
                 string.Join(" ", line.Words.Select(w => w.Text)) != after) return;
             for (int j = 0; j < before.Length; j++)
-                if (before[j] != after[j] && (before[j] != ' ' || after[j] != '_')) return;
+            {
+                if (before[j] == after[j]) continue;
+                if (!Candidate(before[j]) || !char.IsAscii(after[j]) || !char.IsPunctuation(after[j])) return;
+                if (before[j] != ' ' || after[j] != '_') replay = true;
+            }
             line.Text = after;
             rows[i] = line;
             changed = true;
         }
         if (!changed || !CoversOriginal(result, rows)) return;
+        if (replay && !ReplayCodePunctuation(image,
+            rows.Where((row, i) => row != result.Lines[i]).ToArray(), token)) return;
         token.ThrowIfCancellationRequested();
         result.Lines.Clear();
         result.Lines.AddRange(rows);
         result.Text = string.Join(Environment.NewLine, rows.Select(l => l.Text));
+    }
+
+    // When a gap contains other punctuation or OCR used a typographic
+    // variant, also require one fixed-pitch font to reproduce every ARGB
+    // pixel of every changed row, including real spaces and overhangs.
+    private static bool ReplayCodePunctuation(Bitmap image, TextLineRegion[] rows, CancellationToken token)
+    {
+        var strips = new (Strip Run, Rectangle Box)[rows.Length];
+        var frame = new Rectangle(Point.Empty, image.Size);
+        for (int i = 0; i < rows.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var box = Rectangle.Inflate(Rectangle.Ceiling(rows[i].Bounds), 1, 1);
+            if (box.Width > 1280 || box.Height > Cell || !frame.Contains(box) ||
+                Crop(image, rows[i], box) is not { } run) return false;
+            strips[i] = (run, box);
+        }
+        using var canvas = new Bitmap(strips.Max(s => s.Box.Width) + Cell, Cell);
+        using var g = Graphics.FromImage(canvas);
+        int height = strips.Max(s => s.Run.H);
+        foreach (int size in Enumerable.Range(12, 16).OrderBy(n => Math.Abs(n - height)))
+        foreach (string family in new[] { "Consolas", "Cascadia Mono", "Courier New", "Lucida Console" })
+        {
+            token.ThrowIfCancellationRequested();
+            using var font = new Font(family, size, GraphicsUnit.Pixel);
+            if (font.Name != family) continue;
+            int pitch = CellWidth(g, "M", font);
+            if (CellWidth(g, "iW ", font) != pitch * 3 ||
+                strips.Any(s => Math.Abs(s.Run.Row.Text.Length * pitch - s.Run.W) > pitch)) continue;
+            bool matched = true;
+            foreach (var (run, box) in strips)
+            {
+                token.ThrowIfCancellationRequested();
+                if (VerifyNativeInk(image, run, run.Row.Text, font, canvas, g, box)) continue;
+                matched = false;
+                break;
+            }
+            if (matched) return true;
+        }
+        return false;
     }
 
     // A highlighted editor row gives the height of a whole line, including
@@ -68,7 +114,7 @@ internal static partial class OcrFontProof
             Math.Abs(result.TextAngle ?? 0) > 1) return;
         if (result.IsCodeLayout)
         {
-            RecoverCodeUnderscores(result, image, token);
+            RecoverCodePunctuation(result, image, token);
             return;
         }
         if (w is < 220 or > 1920 || h is < 120 or > 1080 ||

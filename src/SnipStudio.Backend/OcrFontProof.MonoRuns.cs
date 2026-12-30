@@ -673,8 +673,16 @@ internal static partial class OcrFontProof
                 var read=PhaseLine(s,glyphs,nominal,token,edges,support!=null);
                 if (read==null && support!=null && consoleNative!=null && consoleSource!=null &&
                     edges is { Count: 0 })
+                {
                     read=ConfirmConsoleFringes(consoleNative,consoleSource,s,support,font,format,
-                        glyphs,nominal,raster,edges,token);
+                        glyphs,nominal,raster,edges,token,out bool inconsistentAtlas);
+                    // A first-use glyph cache can change between drawing the
+                    // alphabet and the complete row. Rebuild only that face,
+                    // once, under the original budget. Never retain a partial
+                    // row or a prior decision across the two attempts.
+                    if (inconsistentAtlas && candidates.Count==initialCount)
+                        candidates.Add((size,name));
+                }
                 if (read is not { } line) break;
                 // A ClearType edge inside a symbol can round differently
                 // between captures. Allow one such shade in the whole
@@ -737,8 +745,9 @@ internal static partial class OcrFontProof
     private static (TextLineRegion Line,float X,float Last)? ConfirmConsoleFringes(
         TextRecognitionResult native,Bitmap source,Strip run,HashSet<string> support,Font font,
         StringFormat format,List<PhaseGlyph> glyphs,float pitch,MonoRaster raster,List<EdgeShade> edges,
-        CancellationToken token)
+        CancellationToken token,out bool inconsistentAtlas)
     {
+        inconsistentAtlas=false;
         token.ThrowIfCancellationRequested();
         var originals=native.Lines.Where(l=>l.Bounds.IntersectsWith(run.Area)).Take(2).ToArray();
         if (originals.Length!=1 || !originals[0].RecognitionClipBounds.IsEmpty ||
@@ -837,10 +846,22 @@ internal static partial class OcrFontProof
             }
             i=end;
         }
+        if (interior>=0 && (symbol<0 || symbol==interior && letter<0))
+        {
+            // The atlas can change between individual glyphs. An isolated
+            // symbol pixel with zero or one complete fringe can request a
+            // new atlas, but cannot itself establish a matching row.
+            inconsistentAtlas=true;
+            return null;
+        }
         if (letter<0 || symbol<0 || symbol!=interior) return null;
         var residual=new List<EdgeShade>();
         if (PhaseLine(run with { Ink=corrected },glyphs,pitch,token,residual,true) is not { } result ||
-            result.Line.Text!=text || residual.Count!=1 || residual[0].Column!=symbol) return null;
+            result.Line.Text!=text || residual.Count!=1 || residual[0].Column!=symbol)
+        {
+            inconsistentAtlas=true;
+            return null;
+        }
         edges.Add(residual[0]);
         return result;
     }

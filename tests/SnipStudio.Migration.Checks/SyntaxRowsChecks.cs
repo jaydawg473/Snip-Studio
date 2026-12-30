@@ -161,5 +161,36 @@ internal static partial class Program
         var stray = Render();
         image.SetPixel(387, 87, Color.White);
         Reject(stray, "Unexplained pixels outside the code prevent a detached underscore proof");
+
+        // A second, independently rendered input has a missing opening
+        // quote and a typographic dash alongside detached underscores.
+        printed[0] = "bind(unit_id, 'AX-3');";
+        TextRecognitionResult MixedPunctuation()
+        {
+            var read = Render();
+            var first = read.Lines[0];
+            first.Text = first.Text.Replace("'A", " A").Replace('-', '\u2014');
+            first.Words[^1].Text = first.Words[^1].Text.TrimStart('\'').Replace('-', '\u2014');
+            read.Text = read.RawText = string.Join(Environment.NewLine, read.Lines.Select(l => l.Text));
+            return read;
+        }
+        var mixed = MixedPunctuation();
+        string mixedRaw = mixed.RawText;
+        OcrFontProof.RecoverSyntaxRows(mixed, image, default);
+        Check(mixed.IsCodeLayout && mixed.RawText == mixedRaw && mixed.Lines.Select(l => l.Text).SequenceEqual(printed) &&
+            mixed.Text == string.Join(Environment.NewLine, printed) &&
+            string.Join(" ", mixed.Lines[0].Words.Select(w => w.Text)) == printed[0],
+            "Reproduce quotes, ASCII punctuation and detached underscores without consuming the actual word space");
+        var alteredInk = MixedPunctuation();
+        var box = Rectangle.Ceiling(alteredInk.Lines[0].Bounds);
+        var stroke = Enumerable.Range(box.Left, box.Width)
+            .SelectMany(x => Enumerable.Range(box.Top, box.Height).Select(y => new Point(x, y)))
+            .First(p => image.GetPixel(p.X, p.Y).ToArgb() == Color.White.ToArgb());
+        image.SetPixel(stroke.X, stroke.Y, Color.FromArgb(254, 255, 255));
+        Reject(alteredInk, "A channel mismatch with identical ink coverage blocks the full punctuation replay");
+        var digit = MixedPunctuation();
+        digit.Lines[0].Text = digit.Lines[0].Text.Replace('3', '8');
+        digit.Text = string.Join(Environment.NewLine, digit.Lines.Select(l => l.Text));
+        Reject(digit, "A digit conflict cannot be resolved by code punctuation recovery");
     }
 }
