@@ -21,7 +21,6 @@ internal static partial class OcrFontProof
             Crop(image, line, box) is not { } run) return null;
         using var canvas = new Bitmap(run.W + 80, Cell);
         using var g = Graphics.FromImage(canvas);
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         using var format = CreateProofFormat();
         foreach (string name in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma", "Consolas", "Georgia", "Cambria", "Times New Roman" })
         {
@@ -41,6 +40,9 @@ internal static partial class OcrFontProof
                     VerifyNativeInk(image, run, text, font, canvas, g, box, format: layout);
                 foreach (var layout in new StringFormat?[] { null, format })
                 {
+                    // TextRenderer derives the GDI font quality from the
+                    // graphics context. Do not carry a GDI+ hint into GDI.
+                    g.TextRenderingHint = layout == null ? TextRenderingHint.SystemDefault : TextRenderingHint.AntiAliasGridFit;
                     string? found = Matches(word.Text, layout) ? word.Text : null;
                     foreach (string candidate in alternatives)
                     {

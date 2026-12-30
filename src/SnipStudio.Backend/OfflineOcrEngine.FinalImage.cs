@@ -135,8 +135,15 @@ internal static partial class OfflineOcrEngine
             }
             // A scaled reread often loses punctuation. Do not turn its
             // unsupported guesses into dozens of warnings on a correct table.
-            if (alternate != null && confirmed && result.ReviewReads.Count < 4096)
-                result.ReviewReads.Add((alternate, word.Bounds, null));
+            if (alternate != null && result.ReviewReads.Count < 4096)
+            {
+                // A letter among digits can change a quantity even when the
+                // font cannot be identified. Warn, but never alter the copy.
+                bool numericConflict = alternate.Length == word.Text.Length && alternate.All(char.IsAsciiDigit) &&
+                    word.Text.Any(char.IsAsciiDigit) && word.Text.Count(char.IsAsciiLetter) == 1 &&
+                    word.Text.All(c => char.IsAsciiDigit(c) || c is 'O' or 'o' or 'I' or 'l' or 'S' or 'B');
+                if (confirmed || numericConflict) result.ReviewReads.Add((alternate, word.Bounds, null));
+            }
         }
 
         static bool IsLocalChange(string text, string other)
