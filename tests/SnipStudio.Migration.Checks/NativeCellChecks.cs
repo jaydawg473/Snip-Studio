@@ -7,6 +7,7 @@ internal static partial class Program
     private static void CheckNativeCells()
     {
         CheckNativeLattice();
+        CheckFramedGrid();
         string[][] table =
         [
             ["Zone", "Class", "Rate", "Note"],
@@ -127,6 +128,78 @@ internal static partial class Program
                 failed.Lines.SequenceEqual(native.OrderBy(l => l.Bounds.Left).ThenBy(l => l.Bounds.Top)),
                 "A one-channel change in the missing cell blocks both replacement and reordering");
         }
+    }
+
+    private static void CheckFramedGrid()
+    {
+        string[][] data =
+        [
+            ["Part", "Width", "Count"],
+            ["Disc", "26.5 cm", "8"],
+            ["Plate", "17.3 cm", "4"],
+            ["Bar", "15.7 cm", "0"],
+            ["Pin", "11.9 cm", ""]
+        ];
+        int[] xs = [1, 111, 244, 347];
+        const int head = 28, pitch = 26;
+        int bottom = head + (data.Length - 1) * pitch;
+        using var image = new Bitmap(xs[^1] + 1, bottom + 2);
+        using var font = new Font("Consolas", 14, GraphicsUnit.Pixel);
+        var hints = new List<TextLineRegion>();
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.Black);
+            g.FillRectangle(Brushes.SlateGray, 1, 1, xs[^1] - 1, bottom);
+            const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            for (int r = 0; r < data.Length; r++)
+            for (int c = 0; c < data[r].Length; c++)
+            {
+                int x = xs[c] + 1, y = r == 0 ? 2 : head + (r - 1) * pitch + 1;
+                var background = r == 0 ? Brushes.DarkSlateBlue : r % 2 == 0 ? Brushes.AliceBlue : Brushes.White;
+                g.FillRectangle(background, x, y, xs[c + 1] - x, r == 0 ? head - 2 : pitch - 1);
+                string value = data[r][c];
+                if (value.Length == 0) continue;
+                var color = r == 0 ? Color.White : value == "0" ? Color.Firebrick : Color.Black;
+                var origin = new Point(x + 11, y + 4);
+                TextRenderer.DrawText(g, value, font, origin, color, ((SolidBrush)background).Color, flags);
+                if (value == "0") continue;
+                var bounds = new RectangleF(origin.X, origin.Y + 2,
+                    TextRenderer.MeasureText(g, value, font, Size.Empty, flags).Width, 14);
+                hints.Add(InterruptedLine(value, bounds, (value, bounds)));
+            }
+        }
+        var cross = new RectangleF(xs[1] - 6, head + pitch * 2 - 6, 12, 12);
+        hints.Add(InterruptedLine("+", cross, ("+", cross)));
+        bool Read(out TextRecognitionResult result, RectangleF mark = default)
+        {
+            result = new TextRecognitionResult { Available = true };
+            result.Lines.AddRange(hints.OrderBy(l => l.Bounds.Left));
+            result.Text = result.RawText = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+            if (!mark.IsEmpty) result.ProtectedGraphics.Add(mark);
+            return OcrFontProof.TryReadNativeCells(result, image, TextRecognition.ReadPixels(image),
+                CancellationToken.None, early: true);
+        }
+        Check(Read(out var complete) && complete.Lines.Select(l => l.Text).SequenceEqual(
+                data.SelectMany(row => row).Where(t => t.Length != 0)) && complete.RawText.Contains('+'),
+            "A framed grid recovers a colored zero and removes only the spurious rule crossing");
+        foreach(int edge in new[]{0,image.Width-1})
+        {
+            image.SetPixel(edge,head+2,Color.FromArgb(254,0,0,0));
+            Check(!Read(out var clipped) && clipped.DetectedGrid==null && clipped.RawText==clipped.Text,
+                "A translucent side pixel prevents early acceptance of a complete grid");
+            image.SetPixel(edge,head+2,Color.Black);
+        }
+        var width = complete.Lines.Single(l => l.Text == "17.3 cm").Bounds;
+        var suffix = new RectangleF(width.Right - 12, width.Top, 12, width.Height);
+        var neighbor = hints.Single(l => l.Text == "4");
+        neighbor.ExcludedGraphicBounds = suffix;
+        Check(Read(out var confirmed, suffix) && confirmed.ProtectedGraphics.Count == 0 &&
+            confirmed.Lines.All(l => l.ExcludedGraphicBounds.IsEmpty),
+            "Exact aligned measurements can prove a repeated unit belongs to the amount");
+        image.SetPixel(xs[1] + 2, head + pitch * 2 - 2, Color.Crimson);
+        Check(!Read(out var blocked, suffix) && blocked.ProtectedGraphics.Single() == suffix &&
+            blocked.Text == blocked.RawText && blocked.DetectedGrid == null && neighbor.ExcludedGraphicBounds == suffix,
+            "An extra mark near a rule crossing blocks all changes to the native cells");
     }
 
     private static void CheckNativeLattice()

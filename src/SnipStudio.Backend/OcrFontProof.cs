@@ -87,6 +87,7 @@ internal static partial class OcrFontProof
             RecoverDisplayPunctuation(result, source, token);
             RecoverAlignedClocks(result,source,token);
             RecoverFieldLabels(result, source, token);
+            RecoverEditorStatus(result, source, token);
             RecoverPathList(result, source, token);
             RecoverNativePaths(result, source, token);
             RecoverTreeLabels(result, source, token);
@@ -719,15 +720,13 @@ internal static partial class OcrFontProof
                     bool ok = true;
                     for (int col = 0; ok && col < box.Width; col++)
                     {
-                        // A GDI descender such as j can extend two columns back
-                        // across a separator. The whole-line proof checks both.
-                        // With small GDI fonts a following crossbar can
-                        // overhang the last column of a two-pixel period
-                        // or a narrow lowercase l before an underscore.
-                        // The full candidate must still match every pixel.
+                        // A descending j can share the rightmost column
+                        // of a two-pixel period in both GDI and GDI+.
+                        // Allow the bearing during search only. Verification
+                        // still compares the entire candidate with the source.
                         int overlap = kerning != null && glyph.Letter=='f' && box.Width>=6 ? 3 :
                             kerning != null && box.Width >= 4 ? 2 :
-                            box.Width > 2 || kerning != null && box.Width == 2 && glyph.Letter is ('.' or 'l') ? 1 : 0;
+                            box.Width > 2 || box.Width == 2 && (glyph.Letter == '.' || kerning != null && glyph.Letter == 'l') ? 1 : 0;
                         bool shared = left+col < end || col >= box.Width-overlap;
                         for (int j = 0; j < s.H; j++)
                         {

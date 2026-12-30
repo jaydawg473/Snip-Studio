@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -28,7 +29,9 @@ internal static partial class OcrFontProof
             int width = image.Width, height = image.Height;
             var pixels = TextRecognition.ReadPixels(image);
             int At(int x,int y) => BitConverter.ToInt32(pixels,4*(y*width+x));
-            var seen = new HashSet<Rectangle>();
+            // The inner paper can occupy exactly the same area as a
+            // failed stack of labels. Still try the true editor frame.
+            var seen = new HashSet<(Rectangle Area,bool Framed)>();
             foreach (var anchor in anchors.OrderBy(l => l.Bounds.Top))
             {
                 token.ThrowIfCancellationRequested();
@@ -38,17 +41,26 @@ internal static partial class OcrFontProof
                 for (int y = first; y >= Math.Max(1,first-32); y--)
                 {
                     int border = At(x,y);
-                    if (border == At(x,y+1) || border != At(x+180,y)) continue;
+                    if (border != At(x+180,y) || border == At(x,y+1) && border == At(x,y-1)) continue;
                     int left = x, right = x+1;
                     while (left > 0 && At(left-1,y) == border) left--;
                     while (right < width && At(right,y) == border) right++;
                     if (right-left < 222 || x-left > 32 || left == 0 || right == width) continue;
                     int bottom = y+1;
                     while (bottom < height && At(left,bottom) == border && At(right-1,bottom) == border) bottom++;
-                    if (bottom-y < 102 || bottom == height ||
+                    if (bottom-y < 48 || bottom == height ||
                         !Enumerable.Range(left+1,right-left-2).All(k => At(k,bottom-1) == border)) continue;
+                    if (border == At(x,y+1))
+                    {
+                        var panel = Rectangle.FromLTRB(left,y,right,bottom);
+                        if (!seen.Add((panel,false))) continue;
+                        if (seen.Count > 4) return;
+                        if (ReadLabelPane(result,image,pixels,panel,border,token)) return;
+                        continue;
+                    }
+                    if (bottom-y < 102) continue;
                     var frame = Rectangle.FromLTRB(left+1,y+1,right-1,bottom-1);
-                    if (!seen.Add(frame)) continue;
+                    if (!seen.Add((frame,true))) continue;
                     if (seen.Count > 4) return;
 
                     // A vertical scrollbar occupies a narrow strip just
@@ -99,6 +111,8 @@ internal static partial class OcrFontProof
         if (lines.Length < 4 || lines.Any(l => !pane.Contains(Rectangle.Ceiling(l.Bounds)) ||
             !l.ExcludedGraphicBounds.IsEmpty || l.Words.Any(w => w.Footprint != null)) ||
             result.ProtectedGraphics.Any(p => p.IntersectsWith(frame))) return false;
+        int index = result.Lines.IndexOf(lines[0]);
+        if (!result.Lines.GetRange(index,lines.Length).SequenceEqual(lines)) return false;
         RectangleF Offset(RectangleF box,int sign) =>
             new(box.X+sign*pane.X,box.Y+sign*pane.Y,box.Width,box.Height);
         var local = new TextRecognitionResult { Available = true };
@@ -120,9 +134,8 @@ internal static partial class OcrFontProof
         var original = new TextRecognitionResult();
         original.Lines.AddRange(lines);
         if (!CoversOriginal(original,local.Lines)) return false;
-        int index = result.Lines.IndexOf(lines[0]);
         token.ThrowIfCancellationRequested();
-        result.Lines.RemoveAll(lines.Contains);
+        result.Lines.RemoveRange(index,lines.Length);
         result.Lines.InsertRange(index,local.Lines);
         result.Text = string.Join(Environment.NewLine,result.Lines.Select(l => l.Text));
         return true;
@@ -145,5 +158,202 @@ internal static partial class OcrFontProof
             if (TryNativeEditor(local,crop,token,step,offset,clip)) return true;
         }
         return false;
+    }
+
+    // A stack of labels can look like a multiline control, but the
+    // spacing between labels is independent of the actual font height.
+    // Preserve the surrounding UI and verify the entire panel, including
+    // every margin and inter-word gap, before changing any text.
+    private static bool ReadLabelPane(TextRecognitionResult result,Bitmap source,byte[] pixels,
+        Rectangle panel,int paper,CancellationToken token)
+    {
+        if (panel.Width > 1280 || panel.Height > 380 || (uint)paper >> 24 != 255 ||
+            result.ProtectedGraphics.Any(p=>p.IntersectsWith(panel))) return false;
+        var original = result.Lines.Where(l=>l.Bounds.IntersectsWith(panel)).ToArray();
+        if (original.Length is < 3 or > 20 || original.Any(l=>!panel.Contains(Rectangle.Ceiling(l.Bounds)) ||
+            !l.ExcludedGraphicBounds.IsEmpty || l.Words.Any(w=>w.Footprint!=null))) return false;
+        // A neighboring column may alternate with these lines in the
+        // selected reading order. Never move its contents across the panel.
+        int index=result.Lines.IndexOf(original[0]);
+        if (!result.Lines.GetRange(index,original.Length).SequenceEqual(original)) return false;
+        var rows = new List<RectangleF>();
+        foreach (var line in original.OrderBy(l=>l.Bounds.Top))
+        {
+            if (rows.Count>0 && line.Bounds.Top<rows[^1].Top+rows[^1].Height*.5)
+                rows[^1]=RectangleF.Union(rows[^1],line.Bounds);
+            else rows.Add(line.Bounds);
+        }
+        if (rows.Count is < 3 or > 12 || rows.Max(r=>r.Left)-rows.Min(r=>r.Left)>4 ||
+            rows.Count(r=>r.Width>=90)<3) return false;
+        var strips=new List<(Rectangle Box,Strip Run)>();
+        int start=panel.Top;
+        for (int i=0;i<rows.Count;i++)
+        {
+            int end=i==rows.Count-1 ? panel.Bottom : (int)((rows[i].Bottom+rows[i+1].Top)/2);
+            var box=Rectangle.FromLTRB(panel.Left,start,panel.Right,end);
+            if (box.Height is < 10 or > 90 ||
+                Crop(source,new TextLineRegion(),box) is not { } run ||
+                run.Area.Left-panel.Left<3 || run.H is < 6 or > 24) return false;
+            strips.Add((box,run));
+            start=end;
+        }
+        int margin=strips.Min(s=>s.Run.Area.Left);
+        int tallest=strips.Max(s=>s.Run.H);
+        double estimate=rows.Sum(r=>r.Width)/Math.Max(1,original.Sum(l=>l.Text.Length));
+        using var canvas=new Bitmap(95*Cell,Cell);
+        using var draw=Graphics.FromImage(canvas);
+        using var format=(StringFormat)StringFormat.GenericDefault.Clone();
+        draw.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+        var atlas=new byte[checked(4*canvas.Width*canvas.Height)];
+        var atlasRegion=new Rectangle(Point.Empty,canvas.Size);
+        int attempts=0;
+        foreach (int size in Enumerable.Range(10,17).OrderBy(n=>Math.Abs(n-tallest*1.3)))
+        foreach (string family in new[]{"Courier New","Consolas","Cascadia Mono","Lucida Console"})
+        {
+            token.ThrowIfCancellationRequested();
+            using var font=new Font(family,size,GraphicsUnit.Pixel);
+            if (font.Name!=family) continue;
+            // GenericDefault adds leading below the em box. Using just
+            // Font.GetHeight can clip the underscore into a blank cell.
+            var cell=draw.MeasureString("M",font,4096,format);
+            float pitch=draw.MeasureString("MM",font,4096,format).Width-cell.Width;
+            int inner=(int)Math.Floor(pitch)-3, height=(int)Math.Ceiling(cell.Height);
+            if (inner<4 || Math.Abs(pitch-estimate)>1 || height<tallest || height>Cell-2*Pad) continue;
+            if (++attempts>8) return false;
+            var key=new char[inner*height];
+            string Mask(byte[] data,int width,int x0,int y0,int background)
+            {
+                int k=0;
+                for (int y=y0;y<y0+height;y++)
+                for (int x=x0+1;x<=x0+inner;x++)
+                    key[k++]=(char)EditorCoverage(data,4*(y*width+x),background);
+                return new string(key);
+            }
+            // ClearType shifts coverage as the fractional advance
+            // accumulates. Never choose arbitrarily on a mask collision.
+            var letters=new Dictionary<string,char>(StringComparer.Ordinal);
+            for (int phase=-4;phase<=4;phase++)
+            {
+                token.ThrowIfCancellationRequested();
+                draw.Clear(Color.White);
+                for (int i=0;i<95;i++)
+                    draw.DrawString(((char)(i+32)).ToString(),font,Brushes.Black,
+                        i*Cell+Pad-(int)Math.Ceiling(size/6f)+phase/6f,Pad,format);
+                draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+                TextRecognition.CopyPixels(canvas,atlasRegion,atlas);
+                for (int i=0;i<95;i++)
+                {
+                    string mask=Mask(atlas,canvas.Width,i*Cell+Pad,Pad,0xffffff);
+                    char c=(char)(i+32);
+                    letters[mask]=letters.TryGetValue(mask,out char other) && c!=other ? '\0' : c;
+                }
+            }
+            int alternatives=12;
+            for (int origin=margin+1;origin>=Math.Max(panel.Left+2,margin-2);origin--)
+            {
+                var lines=new List<TextLineRegion>();
+                foreach (var (box,run) in strips)
+                {
+                    token.ThrowIfCancellationRequested();
+                    int count=(int)Math.Ceiling((run.Area.Right-origin-1)/pitch);
+                    if (count is < 5 or > 160 || origin+(int)Math.Round((count-1)*pitch)+inner>=box.Right) break;
+                    var chars=new char[count];
+                    for (int y0=run.Area.Top;y0>=Math.Max(box.Top,run.Area.Bottom-height);y0--)
+                    {
+                        if (y0+height>box.Bottom) continue;
+                        int i=0,adjusted=0;
+                        for (;i<count;i++)
+                        {
+                            int x=origin+(int)Math.Round(i*pitch);
+                            string mask=Mask(pixels,source.Width,x,y0,paper);
+                            if (!letters.TryGetValue(mask,out chars[i]) && i>=3 && adjusted<3 && alternatives>0)
+                            {
+                                adjusted++;
+                                alternatives--;
+                                chars[i]=ProposePaneGlyph(letters,mask);
+                            }
+                            if (chars[i]=='\0') break;
+                        }
+                        if (i<count || chars[0]==' ' || chars[^1]==' ') continue;
+                        string text=new(chars);
+                        if (text.Contains("  ",StringComparison.Ordinal)) continue;
+                        var pen=PaneInk(pixels,source.Width,run);
+                        if (!VerifyNativeInk(source,run,text,font,canvas,draw,box,pen,format:format) &&
+                            !ReplayPaneLabel(pixels,source.Width,box,text,font,pen,paper,origin,y0,format)) continue;
+                        if (Words(run,text,font,draw,format,inkWidth:s=>(int)Math.Round((s.Length+.5)*pitch))
+                                is not { Count: >0 } words) continue;
+                        var line=new TextLineRegion { Text=text,Bounds=run.Area };
+                        line.Words.AddRange(words);
+                        lines.Add(line);
+                        break;
+                    }
+                    if (lines.Count==0 || !box.Contains(Rectangle.Ceiling(lines[^1].Bounds))) break;
+                }
+                if (lines.Count!=rows.Count) continue;
+                var before=new TextRecognitionResult();
+                before.Lines.AddRange(original);
+                if (!CoversOriginal(before,lines)) continue;
+                token.ThrowIfCancellationRequested();
+                result.Lines.RemoveRange(index,original.Length);
+                result.Lines.InsertRange(index,lines);
+                result.Text=string.Join(Environment.NewLine,result.Lines.Select(l=>l.Text));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // A subpixel fringe can change one or two coverage bits in a glyph.
+    // This lookup only proposes a candidate. A complete, byte-exact render
+    // is mandatory even when just one subpixel differed from the atlas.
+    private static char ProposePaneGlyph(Dictionary<string,char> letters,string mask)
+    {
+        char winner='\0';
+        foreach (var (key,value) in letters)
+        {
+            int diff=0;
+            for (int i=0;i<key.Length && diff<=2;i++)
+                diff+=System.Numerics.BitOperations.PopCount((uint)(mask[i]^key[i]));
+            if (diff>2) continue;
+            if (value is '\0' or ' ' || winner!='\0' && winner!=value) return '\0';
+            winner=value;
+        }
+        return winner;
+    }
+
+    // A native label can use a point font on a 24-bit surface. Reproduce
+    // its actual insets and default rendering policy as a separate proof,
+    // including all paper pixels beyond the text.
+    private static bool ReplayPaneLabel(byte[] pixels,int width,Rectangle box,string text,Font font,
+        Color pen,int paper,int origin,int top,StringFormat format)
+    {
+        using var surface=new Bitmap(box.Width,box.Height,PixelFormat.Format24bppRgb);
+        using var g=Graphics.FromImage(surface);
+        using var face=new Font(font.Name,font.Size*72f/g.DpiY,GraphicsUnit.Point);
+        using var brush=new SolidBrush(pen);
+        float x=origin-box.Left-(float)Math.Ceiling(font.Size/6f);
+        if (x<0 || top<box.Top || x+g.MeasureString(text,face,4096,format).Width>box.Width) return false;
+        g.Clear(Color.FromArgb(paper));
+        g.DrawString(text,face,brush,x,top-box.Top,format);
+        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+        var rendered=TextRecognition.ReadPixels(surface);
+        for (int y=0;y<box.Height;y++)
+            if (!pixels.AsSpan(4*((box.Top+y)*width+box.Left),4*box.Width)
+                .SequenceEqual(rendered.AsSpan(y*4*box.Width,4*box.Width))) return false;
+        return true;
+    }
+
+    private static Color PaneInk(byte[] pixels,int width,Strip run)
+    {
+        var counts=new Dictionary<int,int>();
+        for (int y=run.Area.Top;y<run.Area.Bottom;y++)
+        for (int x=run.Area.Left;x<run.Area.Right;x++)
+        {
+            int i=4*(y*width+x);
+            if (Math.Abs(pixels[i+1]-run.Pen)>2) continue;
+            int color=BitConverter.ToInt32(pixels,i);
+            counts[color]=counts.GetValueOrDefault(color)+1;
+        }
+        return Color.FromArgb(counts.MaxBy(k=>k.Value).Key);
     }
 }

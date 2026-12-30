@@ -525,7 +525,7 @@ internal static partial class OcrFontProof
 
     // Native OCR may read the right side of a dialog as a separate column.
     // Accept non-overlapping rows above paired controls or a framed input.
-    private static void OrderCaptionedDialog(TextRecognitionResult result, Bitmap source)
+    private static void OrderCaptionedDialog(TextRecognitionResult result, Bitmap source, int maxRowItems = 4)
     {
         var size = source.Size;
         var lines = result.Lines;
@@ -540,7 +540,7 @@ internal static partial class OcrFontProof
             while (end < sorted.Length && Center(sorted[end]) - Center(sorted[start]) <=
                 .4 * Math.Min(anchor.Height, sorted[end].Bounds.Height)) end++;
             // Four compact fields can share a form row or a tab strip.
-            if (end - start > (end == sorted.Length ? 3 : 4)) return;
+            if (end - start > (end == sorted.Length ? 3 : maxRowItems)) return;
             Array.Sort(sorted, start, end - start, Comparer<TextLineRegion>.Create(
                 (a, b) => a.Bounds.Left.CompareTo(b.Bounds.Left)));
             for (int i = start; i < end; i++)

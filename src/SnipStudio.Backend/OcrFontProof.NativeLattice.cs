@@ -1,12 +1,67 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 
 namespace SnipStudio;
 
 internal static partial class OcrFontProof
 {
+    // A grid fitted exactly to its control has no right or bottom margin.
+    // Establish the entire set of crossings before consulting OCR, including
+    // the empty rows and columns that a text detector cannot locate.
+    private static OcrGridRecovery.Grid? FramedLattice(int width, int height, Func<int,int,int> pixel)
+    {
+        int right = width - 1, bottom = height - 2;
+        int edge = pixel(1, 1), rule = pixel(1, bottom);
+        if ((edge >>> 24) != 255 || (rule >>> 24) != 255 ||
+            pixel(right - 1, 1) != edge || pixel(right - 1, bottom) != rule ||
+            pixel(1, bottom - 1) != rule || pixel(5, bottom - 1) == rule) return null;
+        bool Solid(int y, int color)
+        {
+            for (int x = 1; x < right; x++) if (pixel(x, y) != color) return false;
+            return true;
+        }
+        if (!Solid(1, edge) || !Solid(bottom, rule)) return null;
+        int first = 16;
+        while (first <= 64 && !(pixel(5, first) == edge && Solid(first, edge))) first++;
+        if (first > 64 || pixel(1, first + 1) != rule) return null;
+        int pitch = 15;
+        while (pitch <= 56 && first + pitch < bottom &&
+            !(pixel(5, first + pitch) == rule && Solid(first + pitch, rule))) pitch++;
+        if (pitch > 56 || (bottom - first) % pitch != 0) return null;
+        int count = (bottom - first) / pitch;
+        if (count is < 4 or > 39) return null;
+        var ys = Enumerable.Range(0, count + 1).Select(i => first + pitch * i).Prepend(1).ToArray();
+        foreach (int y in ys.Skip(2)) if (!Solid(y, rule)) return null;
+        var xs = new List<int>();
+        for (int x = 1; x < right; x++)
+        {
+            if (pixel(x, first + 1) != rule) continue;
+            if (xs.Count == 16 || xs.Count != 0 && x - xs[^1] < 30) return null;
+            for (int y = 2; y < bottom; y++)
+                if (pixel(x, y) != (y <= first ? edge : rule)) return null;
+            xs.Add(x);
+        }
+        if (xs.Count < 3 || xs.Count * (count + 1) > 180) return null;
+        xs.Add(right);
+        if (xs.Zip(xs.Skip(1)).Any(p => p.Second - p.First is < 30 or > 640)) return null;
+        return new OcrGridRecovery.Grid(xs.ToArray(), ys);
+    }
+
+    // Windows OCR can report a tiny token straddling four cells at the
+    // intersection of the two rules. Its entire box must be free of text
+    // after matching every cell to the original pixels.
+    private static bool AtRuleCrossing(TextLineRegion line, OcrGridRecovery.Grid grid)
+    {
+        var b = line.Bounds;
+        return line.Words.Count == 1 && b.Width is >= 4 and <= 24 && b.Height is >= 4 and <= 24 &&
+            line.Words.All(w => b.Contains(w.Bounds)) &&
+            grid.X.Skip(1).SkipLast(1).Any(x => b.Left < x && b.Right > x && Math.Abs(x-b.Left-b.Width/2) <= 3) &&
+            grid.Y.Skip(2).SkipLast(1).Any(y => b.Top < y && b.Bottom > y && Math.Abs(y-b.Top-b.Height/2) <= 3);
+    }
+
     // Data grids may display only one axis of rules. A beveled heading
     // supplies column positions even when the body has only horizontal
     // rules. Alternating fills establish the pitch without horizontal rules.

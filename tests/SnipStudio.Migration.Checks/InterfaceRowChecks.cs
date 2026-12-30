@@ -4,8 +4,57 @@ using SnipStudio;
 
 internal static partial class Program
 {
+    private static void CheckCompactCaptions()
+    {
+        using var source=new Bitmap(390,166);
+        using var main=new Font("Segoe UI",12,GraphicsUnit.Pixel);
+        using var small=new Font("Tahoma",11,GraphicsUnit.Pixel);
+        using var text=new SolidBrush(Color.FromArgb(32,32,32));
+        var read=new TextRecognitionResult { Available=true };
+        string[] truth=["Overwrite each copy","Photo 190 - Stairwell.jpg","Use advanced mode","OK"];
+        string[] hints=["Ovenærite each copy","Photo 190 - Stainæell.jpg","use advanced mode","0K"];
+        var mark=new Rectangle(12,15,13,13);
+        using(var g=Graphics.FromImage(source))
+        {
+            g.Clear(Color.WhiteSmoke);
+            g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+            g.FillRectangle(Brushes.Navy,mark);
+            for(int i=0;i<truth.Length;i++)
+            {
+                int y=12+i*38;
+                var font=i<2 ? main : small;
+                g.DrawString(truth[i],font,text,27,y);
+                var measured=g.MeasureString(truth[i],font);
+                var line=new TextLineRegion { Text=hints[i],
+                    Bounds=new Rectangle(29,y+3,(int)measured.Width-4,12) };
+                foreach(string word in hints[i].Split(' '))
+                    line.Words.Add(new TextWordRegion { Text=word, Bounds=line.Bounds });
+                read.Lines.Add(line);
+            }
+        }
+        read.Lines[0].ExcludedGraphicBounds=mark;
+        read.ProtectedGraphics.Add(mark);
+        read.RawText=read.Text=string.Join(Environment.NewLine,hints);
+        OcrFontProof.RecoverInterfaceRows(read,source,default);
+        for(int i=0;i<truth.Length;i++)
+        {
+            var line=read.Lines[i];
+            Check(line.Text==truth[i] && string.Join(" ",line.Words.Select(w=>w.Text))==truth[i],
+                $"Recover compact caption {i} from the unmodified raster, got '{line.Text}'");
+        }
+        Check(read.Lines[0].ExcludedGraphicBounds==mark && !read.Lines[0].Bounds.IntersectsWith(mark) &&
+            read.ProtectedGraphics.Single()==mark && read.RawText==string.Join(Environment.NewLine,hints),
+            "Keep neighboring checkbox and original OCR intact");
+        var last=read.Lines[^1];
+        last.Words[0].Text=last.Text=hints[^1];
+        source.SetPixel((int)last.Bounds.Left+1,(int)last.Bounds.Top+2,Color.Magenta);
+        OcrFontProof.RecoverInterfaceRows(read,source,default);
+        Check(last.Text==hints[^1],"Do not change a short caption on conflicting pixels");
+    }
+
     private static void CheckInterfaceRows()
     {
+        CheckCompactCaptions();
         using var source=new Bitmap(540,154);
         using var format=OcrFontProof.CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         using var face=new Font("Segoe UI",12,GraphicsUnit.Pixel);

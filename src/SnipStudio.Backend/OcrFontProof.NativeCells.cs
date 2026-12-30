@@ -14,7 +14,7 @@ internal static partial class OcrFontProof
     // Others draw separators only above a uniformly spaced list. In both
     // cases the native read can omit a short cell or collapse interior gaps.
     internal static bool TryReadNativeCells(TextRecognitionResult result, Bitmap source, byte[] pixels,
-        CancellationToken token)
+        CancellationToken token, bool early = false)
     {
         int w = source.Width, h = source.Height;
         if (result.DetectedGrid != null || result.ProtectedGraphics.Count > 32 ||
@@ -27,6 +27,15 @@ internal static partial class OcrFontProof
         int frame = Pixel(0, 0);
         if ((frame >>> 24) != 255 || Enumerable.Range(0, w).Any(x =>
                 Pixel(x, 0) != frame || Pixel(x, h - 1) != frame)) return false;
+        if (early)
+        {
+            if (FramedLattice(w, h, Pixel) is not { } framed) return false;
+            // Cell proofs exclude the perimeter. Verify both vertical
+            // edges, including alpha, before skipping the second reader.
+            for (int y=1;y<h-1;y++)
+                if (Pixel(0,y)!=frame || Pixel(w-1,y)!=frame) return false;
+            return ReadNativeGrid(result, source, pixels, framed, true, true, token);
+        }
         if (NativeLattice(w, h, Pixel) is { } lattice)
             return ReadNativeGrid(result, source, pixels, lattice, true, true, token);
         if (result.ProtectedGraphics.Count != 0) return false;
@@ -115,6 +124,16 @@ internal static partial class OcrFontProof
         int w = source.Width, h = source.Height;
         int first = grid.Y[1], bottom = grid.Y[^1], last = grid.X[^1];
         int Pixel(int x, int y) => BitConverter.ToInt32(pixels, 4 * (y * w + x));
+        bool framed = last == w - 1 && bottom == h - 2;
+        var crossings = framed ? result.Lines.Where(l => AtRuleCrossing(l, grid)).ToArray() : [];
+        var original = result;
+        if (crossings.Length > 0)
+        {
+            if (crossings.Length > 12 || crossings.Any(l => !l.ExcludedGraphicBounds.IsEmpty)) return false;
+            original = new TextRecognitionResult();
+            original.Lines.AddRange(result.Lines.Except(crossings));
+            original.ProtectedGraphics.AddRange(result.ProtectedGraphics);
+        }
         int margin = Pixel(w - 2, h - 2);
         // A final divider can consume a scanline of the last row. Treat
         // that row as a separate font group only after proving both rules.
@@ -135,9 +154,19 @@ internal static partial class OcrFontProof
         for (int col = 0; col + 1 < grid.X.Length; col++)
         {
             var box = grid.Cell(col, row);
-            if (ruled && row == 0) box.Inflate(-1, -2);
+            if (ruled && row == 0 && !framed) box.Inflate(-1, -2);
+            if (framed && row == 0 && Pixel(5, 2) != Pixel(5, 3))
+            {
+                // The themed header adds an inset top and left highlight.
+                int rim = Pixel(5, 2);
+                if ((rim >>> 24) != 255) return false;
+                for (int x = box.Left; x < box.Right; x++) if (Pixel(x, 2) != rim) return false;
+                if (col == 0)
+                    for (int y = 3; y < first; y++) if (Pixel(2, y) != rim) return false;
+                box = Rectangle.FromLTRB(box.Left + (col == 0 ? 1 : 0), 3, box.Right, box.Bottom);
+            }
             if (footer && box.Bottom == bottom) box.Height--;
-            var native = result.Lines.Where(l => l.Bounds.IntersectsWith(box)).OrderBy(l => l.Bounds.Left).ToArray();
+            var native = original.Lines.Where(l => l.Bounds.IntersectsWith(box)).OrderBy(l => l.Bounds.Left).ToArray();
             if (native.Length > (lattice ? 6 : 1) || native.Any(l => !((RectangleF)box).Contains(l.Bounds))) return false;
             matched += native.Length;
             var line = new TextLineRegion { Text = string.Join(" ", native.Select(l => l.Text)), RecognitionClipBounds = box };
@@ -147,6 +176,7 @@ internal static partial class OcrFontProof
             // GDI ClearType may leave a red or blue fringe one pixel
             // outside the green mask. Reject any other unaccounted mark.
             var allowed = strip == null ? Rectangle.Empty : Rectangle.Inflate(strip.Area, 1, 0);
+            if (crossings.Any(l => l.Bounds.IntersectsWith(allowed))) return false;
             for (int y = box.Top; y < box.Bottom; y++)
             for (int x = box.Left; x < box.Right; x++)
                 if (!allowed.Contains(x, y) && Pixel(x, y) != bg) return false;
@@ -160,18 +190,22 @@ internal static partial class OcrFontProof
                 !RectangleF.Inflate(native[0].Bounds, 3, 3).Contains(strip.Area)) return false;
             strips.Add(strip);
         }
-        if (matched != result.Lines.Count || missing > (lattice ? Math.Min(24, strips.Count / 3) : 5)) return false;
+        if (matched != original.Lines.Count || missing > (lattice ? Math.Min(24, strips.Count / 3) : 5)) return false;
         using var canvas = new Bitmap(672, Cell);
         using var g = Graphics.FromImage(canvas);
         using var format = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         var budget = new WorkBudget();
-        int changes = 0;
+        int changes = crossings.Length;
         var groups = strips.GroupBy(s => (s.Area.Top < first, footer && s.Area.Top > grid.Y[^2],
             lattice ? s.Pen : 0)).ToArray();
         if (groups.Length > 8) return false;
         foreach (var group in groups)
         {
             var seeds = group.Where(s => s.Row.Text.Length >= 3).Take(5).ToArray();
+            // A conditional colour may apply only to one or two digits.
+            // Borrow the body font, never the colour or the candidate text.
+            if (seeds.Length == 0 && lattice && group.First().Area.Top > first)
+                seeds = strips.Where(s => s.Area.Top > first && s.Row.Text.Length >= 3).Take(5).ToArray();
             if (seeds.Length < (lattice ? 1 : 2)) return false;
             using var font = IdentifyBandedFont(seeds, canvas, g, token);
             if (font == null) return false;
@@ -183,7 +217,7 @@ internal static partial class OcrFontProof
                 token.ThrowIfCancellationRequested();
                 bool Matches(string t) => CellMatches(s, t, font, canvas, g) &&
                     VerifyNativeInk(source, s, t, font, canvas, g, s.Row.RecognitionClipBounds,
-                        header: !ruled && s.Area.Top < first);
+                        header: (!ruled || framed) && s.Area.Top < first);
                 string? text = s.Row.Text;
                 if (text.Length == 0 || !Matches(text))
                 {
@@ -209,7 +243,7 @@ internal static partial class OcrFontProof
         var numbers = result.ProtectedGraphics.ToHashSet();
         if (changes == 0 && numbers.Count == 0 ||
             numbers.Any(mark => !VerifiedNumericSuffix(result, lines, mark)) ||
-            !CoversOriginal(result, lines, numericCells: numbers)) return false;
+            !CoversOriginal(original, lines, numericCells: numbers)) return false;
         token.ThrowIfCancellationRequested();
         result.ProtectedGraphics.RemoveAll(numbers.Contains);
         result.Lines.Clear();
@@ -225,17 +259,24 @@ internal static partial class OcrFontProof
     private static bool VerifiedNumericSuffix(TextRecognitionResult result, TextLineRegion[] cells, RectangleF mark)
     {
         static bool Decimal(string text) => System.Text.RegularExpressions.Regex.IsMatch(
-            text, @"\A-?[0-9]+[.,][0-9]+\z");
+            text, @"\A(?:-?[0-9]+[.,][0-9]+|\([0-9]+[.,][0-9]+\))\z");
         var cell = cells.FirstOrDefault(c => c.Bounds.Contains(mark));
-        if (cell == null || !Decimal(cell.Text) || mark.Width <= 0 || mark.Width > .65 * cell.Bounds.Width ||
+        if (cell == null || mark.Width <= 0 || mark.Width > .65 * cell.Bounds.Width ||
             mark.Top != cell.Bounds.Top || mark.Bottom != cell.Bounds.Bottom || mark.Right != cell.Bounds.Right)
             return false;
+        // A repeated unit can be mistaken for a small graphic to the left
+        // of the next column. Require the same unit and full native value.
+        bool unit = cell.Words.Count == 2 && Decimal(cell.Words[0].Text) &&
+            cell.Words[1].Text.All(char.IsAsciiLetter);
+        if (!unit && !Decimal(cell.Text)) return false;
         if (!result.Lines.Any(n => n.Bounds.IntersectsWith(mark) && cell.RecognitionClipBounds.Contains(n.Bounds) &&
-                (n.Text == cell.Text || n.Text == cell.Text.Replace(".", "").Replace(",", "")))) return false;
+                (n.Text == cell.Text || !unit && n.Text == cell.Text.Replace(".", "").Replace(",", "")))) return false;
         if (result.Lines.Any(n => n.ExcludedGraphicBounds == mark &&
                 (n.Bounds.Left < cell.RecognitionClipBounds.Right || n.Bounds.Top >= mark.Bottom ||
                  n.Bounds.Bottom <= mark.Top))) return false;
         return cells.Count(c => c.RecognitionClipBounds.Right == cell.RecognitionClipBounds.Right &&
-            Math.Abs(c.Bounds.Right - cell.Bounds.Right) <= 2 && Decimal(c.Text)) >= 3;
+            Math.Abs(c.Bounds.Right - cell.Bounds.Right) <= 2 && (unit ?
+                c.Words.Count == 2 && c.Words[1].Text == cell.Words[1].Text && Decimal(c.Words[0].Text) :
+                Decimal(c.Text))) >= 3;
     }
 }

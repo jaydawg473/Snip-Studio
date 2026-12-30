@@ -65,6 +65,17 @@ internal static partial class Program
             string.Join(" ", l.Words.Select(w => w.Text)) == rows[i].TrimStart()).All(ok => ok),
             "Every restored word belongs to its own line and can be selected without selecting the indentation");
 
+        var cropped=Render();
+        int inkBottom=image.Height;
+        while(inkBottom>0 && Enumerable.Range(0,image.Width).All(x=>
+            image.GetPixel(x,inkBottom-1).ToArgb()==paper.ToArgb())) inkBottom--;
+        using(var tightEnd=image.Clone(new Rectangle(0,0,image.Width,inkBottom+2),image.PixelFormat))
+        {
+            Check(OcrFontProof.TryReadMonoRows(cropped,tightEnd,default) && cropped.Text==read.Text &&
+                cropped.Lines.Select(l=>l.Bounds).SequenceEqual(read.Lines.Select(l=>l.Bounds)),
+                "Two clear rows below the last character retain every editor line and bound");
+        }
+
         void Reject(TextRecognitionResult native, string reason)
         {
             var before = native.Lines.ToArray();
@@ -128,6 +139,29 @@ internal static partial class Program
         Reject(marked, "A margin with visible ink in the overlapping corner cannot be reduced to recover text");
         Check(marked.ProtectedGraphics.Single() == padding && marked.Lines[2].ExcludedGraphicBounds == padding,
             "A rejected margin change leaves all original protection intact");
+
+        // Capital letters and digits have no descenders here. Their
+        // underscores form a separate stroke below two blank scanlines.
+        string[] settings = ["MAX_SIZE = 2048", "TEMP_VAL = VOLTS", "REF_NUM = 2391", "RATE_HZ = 3600"];
+        var detached = new TextRecognitionResult { Available = true, Language = "en-US" };
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(paper);
+            for (int i = 0; i < settings.Length; i++)
+            {
+                int y = top + i * cell.Height;
+                TextRenderer.DrawText(g, settings[i], face, new Point(left, y), Color.LightSkyBlue, paper, flags);
+                var box = new Rectangle(left, y + 4, cell.Width * settings[i].Length, cell.Height - 8);
+                string guess = settings[i].Replace("_", "");
+                detached.Lines.Add(InterruptedLine(guess, box, (guess, box)));
+            }
+        }
+        detached.Text = detached.RawText = string.Join(Environment.NewLine, detached.Lines.Select(l => l.Text));
+        Check(OcrFontProof.TryReadMonoRows(detached, image, default) &&
+            detached.Lines.Select(l => l.Text).SequenceEqual(settings) &&
+            detached.Lines.All(l => l.Words[0].Bounds.Bottom == l.Bounds.Bottom &&
+                l.Words[0].Bounds.Bottom > l.Words[^1].Bounds.Bottom),
+            "Keep detached underscore strokes with their identifier above a two-scanline gap");
 
         // Rich text can remove leading between consecutive glyph cells.
         // Deliberately omit quotes and slashes from the provider text.
@@ -209,5 +243,45 @@ internal static partial class Program
         Check(OcrFontProof.TryReadMonoRows(editor, window, default) && editor.Lines.Select(l => l.Text)
             .SequenceEqual(new[] { "Open", "Zoom" }.Concat(rows).Concat(["Ready", "Row 1"])),
             "Separate menu commands and verify the status-bar digit outside the editor and scrollbar");
+
+        const int barTop = 124;
+        var barColor = Color.FromArgb(34, 72, 104);
+        TextRecognitionResult StatusBar()
+        {
+            var result = Render();
+            using var g = Graphics.FromImage(image);
+            using var brush = new SolidBrush(barColor);
+            g.FillRectangle(brush, 0, barTop, image.Width, image.Height - barTop);
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            void Paint(string value, int x, bool known)
+            {
+                g.DrawString(value, ui, Brushes.White, x, barTop + 5);
+                if (!known) return;
+                var box = new Rectangle(x + 1, barTop + 7, (int)Math.Ceiling(g.MeasureString(value, ui).Width), 15);
+                result.Lines.Add(InterruptedLine(value, box, (value, box)));
+            }
+            Paint("Saved", 12, false);
+            Paint("Page 26", 241, true);
+            Paint("Zoom 85%", 337, true);
+            result.Text = result.RawText = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+            return result;
+        }
+        var omitted = StatusBar();
+        var known = omitted.Lines.ToArray();
+        OcrFontProof.RecoverEditorStatus(omitted, image, default);
+        Check(omitted.Lines.Count == known.Length + 1 && omitted.Lines[^3].Text == "Saved" &&
+            omitted.Lines[^3].Words.Single().Text == "Saved" && omitted.Lines[^3].Bounds.Top >= barTop &&
+            omitted.Lines.Where(l => l.Text != "Saved").SequenceEqual(known),
+            "Recover an omitted status label from its own pixels before the existing native labels");
+        var damaged = StatusBar();
+        image.SetPixel(104, barTop + 10, Color.FromArgb(196, barColor.G, barColor.B));
+        OcrFontProof.RecoverEditorStatus(damaged, image, default);
+        Check(damaged.Text == damaged.RawText && damaged.Lines.Count == known.Length,
+            "Unexplained colored ink with the same green as the status bar blocks recovery");
+        var protectedBar = StatusBar();
+        protectedBar.ProtectedGraphics.Add(new Rectangle(10, barTop + 2, 48, 20));
+        OcrFontProof.RecoverEditorStatus(protectedBar, image, default);
+        Check(protectedBar.Text == protectedBar.RawText && protectedBar.Lines.Count == known.Length,
+            "Protected status artwork cannot supply a missing label");
     }
 }

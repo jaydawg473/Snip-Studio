@@ -54,15 +54,30 @@ internal static partial class OcrFontProof
         int trials=0;
         var changes=new List<(TextLineRegion Line, Strip Ink, string Text, List<TextWordRegion> Words)>();
         var frame=new Rectangle(Point.Empty,source.Size);
-        foreach (var line in result.Lines)
+        static bool ShortLabel(TextLineRegion l) => l.Words.Count==1 && l.Text.Length is >=2 and <=4 &&
+            l.Text.Any(char.IsAsciiDigit) && l.Text.Any(char.IsAsciiLetter);
+        // Spend the bounded search on mixed short captions and uncertain
+        // glyphs before rows made entirely of ordinary words. Only the
+        // order of the checks changes, never the document's reading order.
+        foreach (var line in result.Lines.OrderByDescending(l=>ShortLabel(l) ||
+            l.Text.Length<=124 && l.Text.Any(c=>c>127)))
         {
             token.ThrowIfCancellationRequested();
             if (budget.Exhausted || trials>=640) break;
-            if (line.Text.Length is < 5 or > 124 || line.Bounds.Width is < 28 or > 1120 ||
-                line.Bounds.Height is < 6 or > 22 || line.Words.Count < 2 ||
-                !line.ExcludedGraphicBounds.IsEmpty || !line.RecognitionClipBounds.IsEmpty ||
+            bool shortLabel=ShortLabel(line);
+            if (line.Text.Length>124 || line.Bounds.Width>1120 ||
+                !shortLabel && (line.Text.Length<5 || line.Bounds.Width<28 || line.Words.Count<2) ||
+                line.Bounds.Height is < 6 or > 22 || !line.RecognitionClipBounds.IsEmpty ||
                 line.Words.Any(w=>w.Footprint!=null) || line.Text.Any(char.IsControl)) continue;
             var box=Rectangle.Inflate(Rectangle.Ceiling(line.Bounds),4,4);
+            // A checkbox can lie just inside our search margin. Trim only
+            // the margin, never the OCR ink or the original exclusion.
+            var graphic=line.ExcludedGraphicBounds;
+            if (!graphic.IsEmpty)
+            {
+                if (graphic.Right>=line.Bounds.Left) continue;
+                box=Rectangle.FromLTRB(Math.Max(box.Left,(int)Math.Ceiling(graphic.Right)),box.Top,box.Right,box.Bottom);
+            }
             if (!Isolated(box)) continue;
             // If the underline reaches the edge of the initial crop the
             // regular crop must reject it. Find the connected extent first.
@@ -102,13 +117,17 @@ internal static partial class OcrFontProof
             }
             Read();
 
-            bool Isolated(Rectangle b) => frame.Contains(b) && !result.ProtectedGraphics.Any(p=>p.IntersectsWith(b)) &&
+            bool Isolated(Rectangle b) => frame.Contains(b) && (graphic.IsEmpty || !graphic.IntersectsWith(b)) &&
+                !result.ProtectedGraphics.Any(p=>p.IntersectsWith(b)) &&
                 !result.Lines.Any(other=>other!=line && other.Bounds.IntersectsWith(b));
 
             void Read()
             {
+                string[] families = body.H<=10 || shortLabel || !graphic.IsEmpty
+                    ? ["Segoe UI","Tahoma","Segoe UI Semibold"]
+                    : ["Segoe UI","Segoe UI Semibold"];
                 foreach (int px in Enumerable.Range(10,9).OrderBy(n=>Math.Abs(n-body.H*1.08)))
-                foreach (string family in new[]{"Segoe UI","Segoe UI Semibold"})
+                foreach (string family in families)
                 {
                     token.ThrowIfCancellationRequested();
                     if (++trials>640 || budget.Exhausted) return;
