@@ -32,6 +32,15 @@ internal static partial class Program
             Check(marks.Count == 1 && marks[0].Start == 1 && marks[0].LineIndex == 0 &&
                 marks[0].Bounds.X > box.Left && marks[0].Bounds.X < box.Right && row.Text == "5O46",
                 "Final comparison flags a substituted digit at its exact index and preserves the copy");
+            // Swap the hypotheses. The source pixels have not changed.
+            // A bad secondary read must not turn a correct digit yellow.
+            (word.Text, row.Text) = ("5046", "5046");
+            second.Lines[0].Words[0].Text = second.Lines[0].Text = "5O46";
+            result.ReviewReads.Clear();
+            result.ReviewReads.Add(("5O46", box, null));
+            OfflineOcrEngine.CompareFinalWords(result, image, second, default);
+            Check(OcrUncertainty.Find(result.Lines, result).Count == 0,
+                "An exact pixel match defeats a false warning from a competing read");
             OfflineOcrEngine.FindMissingText(result, image, default);
             Check(result.PossibleMissingText.Count == 1 && result.PossibleMissingText[0].Contains(35, 60),
                 "Flag an entire omitted word even when neither reader saw it");

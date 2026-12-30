@@ -3,24 +3,22 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Text;
-using System.Linq;
 using System.Threading;
 
 namespace SnipStudio;
 
 internal static partial class OcrFontProof
 {
-    // Suppress a warning only when every source pixel matches and the
-    // same typeface cannot reproduce the competing reading. A near match
-    // or an indistinguishable glyph remains a warning.
-    internal static bool VerifyReviewWord(Bitmap image, TextLineRegion line, TextWordRegion word,
+    // A fresh read can overrule an earlier vote only if one spelling
+    // reproduces all pixels in the crop. Ties preserve existing warnings.
+    internal static string? VerifyReviewWord(Bitmap image, TextLineRegion line, TextWordRegion word,
         HashSet<string> alternatives, CancellationToken token)
     {
         if (word.Footprint != null || word.Bounds.Width is < 2 or > 600 ||
-            word.Bounds.Height is < 5 or > 28 || word.Text.Length > 80) return false;
+            word.Bounds.Height is < 5 or > 28 || word.Text.Length > 80) return null;
         var box = Rectangle.Inflate(Rectangle.Round(word.Bounds), 2, 2);
         if (!new Rectangle(Point.Empty, image.Size).Contains(box) ||
-            Crop(image, line, box) is not { } run) return false;
+            Crop(image, line, box) is not { } run) return null;
         using var canvas = new Bitmap(run.W + 80, Cell);
         using var g = Graphics.FromImage(canvas);
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -32,17 +30,28 @@ internal static partial class OcrFontProof
             float width = g.MeasureString(word.Text, basis, 4096, format).Width;
             if (width < 1) continue;
             int estimate = (int)Math.Round(run.W * 16 / width);
-            foreach (int delta in new[] { 0, 1, -1, 2, -2 })
+            // Narrow tokens have unreliable width estimates due to side bearings.
+            int radius = word.Text.Length <= 4 ? 5 : 2;
+            for (int step = 0; step <= radius * 2; step++)
             {
-                int size = estimate + delta;
+                int size = estimate + (step % 2 == 0 ? step / 2 : -(step + 1) / 2);
                 if (size is < 8 or > 30 || run.H < .38 * size || run.H > 1.2 * size) continue;
                 using var font = new Font(name, size, GraphicsUnit.Pixel);
                 bool Matches(string text, StringFormat? layout) =>
                     VerifyNativeInk(image, run, text, font, canvas, g, box, format: layout);
-                if (Matches(word.Text, null)) return !alternatives.Any(text => Matches(text, null));
-                if (Matches(word.Text, format)) return !alternatives.Any(text => Matches(text, format));
+                foreach (var layout in new StringFormat?[] { null, format })
+                {
+                    string? found = Matches(word.Text, layout) ? word.Text : null;
+                    foreach (string candidate in alternatives)
+                    {
+                        if (!Matches(candidate, layout)) continue;
+                        if (found != null) return null;
+                        found = candidate;
+                    }
+                    if (found != null) return found;
+                }
             }
         }
-        return false;
+        return null;
     }
 }

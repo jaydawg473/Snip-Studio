@@ -67,6 +67,18 @@ internal static partial class OfflineOcrEngine
                 ink += column;
             }
             if (strokes < 2 || ink < mask.Length * .055 || ink > mask.Length * .66) continue;
+            // Two outlined buttons can form a pair of apparent strokes.
+            // A rule across the crop is not evidence of an omitted label.
+            bool rule = false;
+            for (int y = 0; y < gap.Height && !rule; y++)
+            {
+                int occupied = 0;
+                for (int x = 0; x < gap.Width; x++)
+                    if (mask[y * gap.Width + x] <= 160) occupied++;
+                rule = occupied >= gap.Width * .78;
+            }
+            if (rule || known.Any(w => Math.Abs(w.Top + w.Height / 2 - gap.Top - gap.Height / 2) <= 3 &&
+                gap.Height > 2 * w.Height && w.Left < gap.Right + 4 && w.Right > gap.Left - 4)) continue;
             result.PossibleMissingText.Add(gap);
         }
     }
@@ -109,16 +121,21 @@ internal static partial class OfflineOcrEngine
                 }
             }
             if (conflicts.Count == 0) continue;
+            bool confirmed = false;
             if (proofs > 0 && conflicts.Count <= 4)
             {
                 proofs--;
-                if (OcrFontProof.VerifyReviewWord(image, line, word, conflicts, token))
+                string? match = OcrFontProof.VerifyReviewWord(image, line, word, conflicts, token);
+                if (match == word.Text)
                 {
                     result.VerifiedWords.Add((word.Text, word.Bounds));
                     continue;
                 }
+                confirmed = match != null && match == alternate;
             }
-            if (alternate != null && result.ReviewReads.Count < 4096)
+            // A scaled reread often loses punctuation. Do not turn its
+            // unsupported guesses into dozens of warnings on a correct table.
+            if (alternate != null && confirmed && result.ReviewReads.Count < 4096)
                 result.ReviewReads.Add((alternate, word.Bounds, null));
         }
 
