@@ -35,9 +35,33 @@ internal static partial class OcrFontProof
         return new Strip(run.Row,box,ink,run.Paper,run.Pen);
     }
 
+    // A compact caption can have a perfectly identifiable initial while
+    // the unchanged letters have slightly different antialiasing. Only
+    // split on a clear ink boundary. Verify every ARGB pixel of the first
+    // glyph, including its fringe, and retain all other text and geometry.
+    private static bool ProveInitial(Bitmap source, Strip run, Rectangle box,
+        Font font, Bitmap canvas, Graphics g, StringFormat standard, StringFormat fmt)
+    {
+        int gap=0;
+        for (int x=0;x<run.W;x++)
+        {
+            bool blank=true;
+            for (int y=0;y<run.H;y++)
+                if (run.Ink[y*run.W+x]!=run.Paper) { blank=false; break; }
+            if (blank) { gap=x; break; }
+        }
+        if (gap<4 || gap>run.H*2 || run.W-gap<4) return false;
+        var clip=Rectangle.FromLTRB(box.Left,box.Top,run.Area.Left+gap+1,box.Bottom);
+        if (Crop(source,run.Row,clip) is not { } first || first.W!=gap) return false;
+        bool Paint(string glyph) =>
+            VerifyNativeInk(source,first,glyph,font,canvas,g,clip,format:standard) ||
+            VerifyNativeInk(source,first,glyph,font,canvas,g,clip,format:fmt);
+        return Paint("O") && !Paint("0");
+    }
+
     // A single Windows label can have a different background or weight
     // than every neighboring row. Decode the whole run independently of
-    // provider spelling. Only a full ARGB reconstruction may replace it.
+    // provider spelling. Verify the full ARGB raster of the changed region.
     internal static void RecoverInterfaceRows(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         if (!result.Available || result.IsCodeLayout || result.DetectedGrid != null ||
@@ -52,6 +76,7 @@ internal static partial class OcrFontProof
         using var fmt=CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         using var standard=StringFormat.GenericDefault;
         int trials=0;
+        var initials=new List<(TextLineRegion Line,string Text)>();
         var changes=new List<(TextLineRegion Line, Strip Ink, string Text, List<TextWordRegion> Words)>();
         var frame=new Rectangle(Point.Empty,source.Size);
         static bool ShortLabel(TextLineRegion l) => l.Words.Count==1 && l.Text.Length is >=2 and <=4 &&
@@ -134,6 +159,35 @@ internal static partial class OcrFontProof
                     using var normal=new Font(family,px,GraphicsUnit.Pixel);
                     float advance=g.MeasureString(line.Text,normal,2048,fmt).Width;
                     if (advance>body.W+body.H*2 || advance<body.W-(link?130:body.H*2)) continue;
+                    // A short control can lack enough independent strokes
+                    // for a unique atlas path. Try the case and round-glyph
+                    // alternatives as whole captions first. Keep the original
+                    // if it too renders identically. Never infer a number.
+                    if (!link && family!="Segoe UI Semibold" && (shortLabel ||
+                        body.H<=10 && char.IsAsciiLetterLower(line.Text[0])))
+                    {
+                        string? option=shortLabel && line.Text.Count(c=>c=='0')==1 &&
+                            line.Text.All(c=>c=='0' || char.IsAsciiLetterUpper(c))
+                            ? line.Text.Replace('0','O')
+                            : char.IsAsciiLetterLower(line.Text[0])
+                                ? char.ToUpperInvariant(line.Text[0])+line.Text[1..] : null;
+                        bool Paint(string s) => VerifyNativeInk(source,run,s,normal,canvas,g,box,format:standard) ||
+                            VerifyNativeInk(source,run,s,normal,canvas,g,box,format:fmt);
+                        if (option!=null && Math.Abs(advance-body.W)<6 && Paint(option) && !Paint(line.Text) &&
+                            Words(body,option,normal,g,fmt) is { Count: >0 } confirmed)
+                        {
+                            changes.Add((line,run,option,confirmed));
+                            return;
+                        }
+                        if (shortLabel && option!=null && line.Text[0]=='0' &&
+                            Math.Abs(advance-body.W)<6 && ProveInitial(source,run,box,normal,canvas,g,standard,fmt))
+                        {
+                            // The only change is a single-character substitution
+                            // in the existing word. Avoid moving either boundary.
+                            initials.Add((line,option));
+                            return;
+                        }
+                    }
                     var key=(family,px,body.Paper,body.Pen);
                     if (!faces.TryGetValue(key,out var atlas))
                     {
@@ -181,7 +235,12 @@ internal static partial class OcrFontProof
             }
         }
         token.ThrowIfCancellationRequested();
-        if (changes.Count==0) return;
+        if (changes.Count==0 && initials.Count==0) return;
+        foreach (var (line,value) in initials)
+        {
+            line.Text=value;
+            line.Words[0].Text=value;
+        }
         foreach(var change in changes)
         {
             change.Line.Text=change.Text;

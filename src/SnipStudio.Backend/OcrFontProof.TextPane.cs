@@ -266,7 +266,7 @@ internal static partial class OcrFontProof
                         {
                             int x=origin+(int)Math.Round(i*pitch);
                             string mask=Mask(pixels,source.Width,x,y0,paper);
-                            if (!letters.TryGetValue(mask,out chars[i]) && i>=3 && adjusted<3 && alternatives>0)
+                            if (!letters.TryGetValue(mask,out chars[i]) && i>=1 && adjusted<4 && alternatives>0)
                             {
                                 adjusted++;
                                 alternatives--;
@@ -279,7 +279,7 @@ internal static partial class OcrFontProof
                         if (text.Contains("  ",StringComparison.Ordinal)) continue;
                         var pen=PaneInk(pixels,source.Width,run);
                         if (!VerifyNativeInk(source,run,text,font,canvas,draw,box,pen,format:format) &&
-                            !ReplayPaneLabel(pixels,source.Width,box,text,font,pen,paper,origin,y0,format)) continue;
+                            !ReplayPaneLabel(pixels,source.Width,box,text,font,pen,paper,origin,y0,format,pitch)) continue;
                         if (Words(run,text,font,draw,format,inkWidth:s=>(int)Math.Round((s.Length+.5)*pitch))
                                 is not { Count: >0 } words) continue;
                         var line=new TextLineRegion { Text=text,Bounds=run.Area };
@@ -303,43 +303,127 @@ internal static partial class OcrFontProof
         return false;
     }
 
-    // A subpixel fringe can change one or two coverage bits in a glyph.
-    // This lookup only proposes a candidate. A complete, byte-exact render
-    // is mandatory even when just one subpixel differed from the atlas.
-    private static char ProposePaneGlyph(Dictionary<string,char> letters,string mask)
+    // A subpixel fringe can change a channel on up to three edge pixels.
+    // This proposes candidates only. The entire line must independently
+    // pass the color checks, including every separator and margin.
+    internal static char ProposePaneGlyph(Dictionary<string,char> letters,string mask)
     {
         char winner='\0';
         foreach (var (key,value) in letters)
         {
+            if (key.Length!=mask.Length) continue;
             int diff=0;
-            for (int i=0;i<key.Length && diff<=2;i++)
-                diff+=System.Numerics.BitOperations.PopCount((uint)(mask[i]^key[i]));
-            if (diff>2) continue;
+            for (int i=0;i<key.Length && diff<=3;i++)
+            {
+                uint change=(uint)(mask[i]^key[i]);
+                if (change==0) continue;
+                if (!System.Numerics.BitOperations.IsPow2(change)) { diff=4; break; }
+                diff++;
+            }
+            if (diff>3) continue;
             if (value is '\0' or ' ' || winner!='\0' && winner!=value) return '\0';
             winner=value;
         }
         return winner;
     }
 
-    // A native label can use a point font on a 24-bit surface. Reproduce
-    // its actual insets and default rendering policy as a separate proof,
-    // including all paper pixels beyond the text.
+    // A WinForms label can use a point font on a 24-bit surface, or a
+    // pixel font on ARGB. Preserve its origin and check all four channels.
     private static bool ReplayPaneLabel(byte[] pixels,int width,Rectangle box,string text,Font font,
-        Color pen,int paper,int origin,int top,StringFormat format)
+        Color pen,int paper,int origin,int top,StringFormat format,float pitch)
     {
-        using var surface=new Bitmap(box.Width,box.Height,PixelFormat.Format24bppRgb);
-        using var g=Graphics.FromImage(surface);
-        using var face=new Font(font.Name,font.Size*72f/g.DpiY,GraphicsUnit.Point);
+        int x=origin-box.Left-(int)Math.Ceiling(font.Size/6f);
+        if (x<0 || top<box.Top || top>=box.Bottom) return false;
         using var brush=new SolidBrush(pen);
-        float x=origin-box.Left-(float)Math.Ceiling(font.Size/6f);
-        if (x<0 || top<box.Top || x+g.MeasureString(text,face,4096,format).Width>box.Width) return false;
-        g.Clear(Color.FromArgb(paper));
-        g.DrawString(text,face,brush,x,top-box.Top,format);
-        g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
-        var rendered=TextRecognition.ReadPixels(surface);
+        foreach (bool pointFont in new[]{true,false})
+        {
+            using var surface=new Bitmap(box.Width,box.Height,pointFont
+                ? PixelFormat.Format24bppRgb : PixelFormat.Format32bppArgb);
+            using var g=Graphics.FromImage(surface);
+            using var face=pointFont ? new Font(font.Name,font.Size*72f/g.DpiY,GraphicsUnit.Point)
+                : (Font)font.Clone();
+            if (!pointFont) g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+            if (x+g.MeasureString(text,face,4096,format).Width>box.Width) continue;
+            g.Clear(Color.FromArgb(paper));
+            g.DrawString(text,face,brush,x,top-box.Top,format);
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+            var rendered=TextRecognition.ReadPixels(surface);
+            if (MatchPanePixels(pixels,width,box,rendered,text,paper,origin,pitch)) return true;
+        }
+        return false;
+    }
+
+    // On Windows, starting the same font with a different glyph cache can
+    // shift the subpixel edge of a diagonal along the ClearType ramp. A changed
+    // color alone is never evidence of this. Require the actual raster's
+    // channel palette, paired fringes on an alphabetic stroke, and exact
+    // paper, alpha, punctuation, digits and all other pixels.
+    internal static bool MatchPanePixels(byte[] image,int stride,Rectangle box,byte[] raster,
+        string text,int paper,int origin,float pitch)
+    {
+        var differences=new List<(int X,int Y,int Glyph)>();
         for (int y=0;y<box.Height;y++)
-            if (!pixels.AsSpan(4*((box.Top+y)*width+box.Left),4*box.Width)
-                .SequenceEqual(rendered.AsSpan(y*4*box.Width,4*box.Width))) return false;
+        {
+            var row=image.AsSpan(4*((box.Top+y)*stride+box.Left),4*box.Width);
+            var check=raster.AsSpan(4*y*box.Width,4*box.Width);
+            if (row.SequenceEqual(check)) continue;
+            for (int x=0;x<box.Width;x++)
+            {
+                int at=4*x;
+                int a=BitConverter.ToInt32(row.Slice(at,4));
+                int b=BitConverter.ToInt32(check.Slice(at,4));
+                if (a==b) continue;
+                int glyph=(int)Math.Floor((x+box.Left-origin)/pitch);
+                if (differences.Count>=Math.Min(24,text.Length/3) || (a>>>24)!=255 || (b>>>24)!=255 ||
+                    a==paper || b==paper || (uint)glyph>=text.Length ||
+                    !char.IsAsciiLetter(text[glyph])) return false;
+                int peak=0;
+                for (int c=0;c<3;c++) peak=Math.Max(peak,Math.Abs(row[at+c]-check[at+c]));
+                if (peak is < 12 or > 64) return false;
+                differences.Add((x,y,glyph));
+            }
+        }
+        if (differences.Count==0) return true;
+        if (differences.Count<2) return false;
+        foreach (var d in differences)
+        {
+            if (!differences.Any(p=>p.Glyph==d.Glyph && p!=d &&
+                Math.Abs(p.X-d.X)<=1 && Math.Abs(p.Y-d.Y)<=2)) return false;
+        }
+        // Isolated changes and altered stroke interiors cannot be explained
+        // by the antialiasing ramp of the very same rendered label.
+        Span<byte> levels=stackalloc byte[3*256];
+        levels.Clear();
+        for (int i=0;i<raster.Length;i+=4)
+            for (int c=0;c<3;c++) levels[c*256+raster[i+c]]=1;
+        bool usedEndpoint=false;
+        foreach (var d in differences)
+        {
+            int a=4*((box.Top+d.Y)*stride+box.Left+d.X), b=4*(d.Y*box.Width+d.X);
+            for (int c=0;c<3;c++)
+            {
+                int value=image[a+c], expected=raster[b+c];
+                if (value==expected) continue;
+                if (levels[c*256+value]==0) return false;
+                int between=0;
+                for (int k=Math.Min(value,expected)+3;k<Math.Max(value,expected)-2;k++)
+                    if (levels[c*256+k]!=0) between++;
+                if (between==0) continue;
+                // A clipped channel can skip the last intermediate level. Require
+                // another edge of the same letter to move in the same direction.
+                if (between!=1 || usedEndpoint || Math.Max(value,expected)!=255) return false;
+                bool supported=false;
+                foreach (var other in differences)
+                {
+                    if (other==d || other.Glyph!=d.Glyph) continue;
+                    int actual=image[4*((box.Top+other.Y)*stride+box.Left+other.X)+c];
+                    int reference=raster[4*(other.Y*box.Width+other.X)+c];
+                    if ((actual-reference)*(value-expected)>0) { supported=true; break; }
+                }
+                if (!supported) return false;
+                usedEndpoint=true;
+            }
+        }
         return true;
     }
 

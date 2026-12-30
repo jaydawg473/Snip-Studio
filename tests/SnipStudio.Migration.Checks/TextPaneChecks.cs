@@ -69,6 +69,8 @@ internal static partial class Program
             "Unknown ink prevents replacing any line of a bordered diagnostic pane");
         CheckPackedTextPane();
         CheckLabelPane();
+        CheckPaneGlyphCandidates();
+        CheckPanePixels();
     }
 
     private static void CheckPackedTextPane()
@@ -189,5 +191,130 @@ internal static partial class Program
         var conflict=Read();
         Check(conflict.Text==conflict.RawText && conflict.Lines.Count==5,
             "An extra mark in a label panel prevents partially substituting its contents");
+    }
+
+    private static void CheckPaneGlyphCandidates()
+    {
+        // Each mask element represents coverage of three color channels.
+        string stem=new('\u0007',10);
+        string shifted=stem[..^1]+'\u0006';
+        var letters=new Dictionary<string,char>(StringComparer.Ordinal) { [stem]='j' };
+        Check(OcrFontProof.ProposePaneGlyph(letters,shifted)=='j',
+            "A unique single-channel fringe can propose a glyph for full-row verification");
+        Check(OcrFontProof.ProposePaneGlyph(letters,stem[..^1]+'\0')=='\0',
+            "A missing solid pixel exceeds the subpixel proposal limit");
+        var wide=new Dictionary<string,char>(StringComparer.Ordinal) { [stem]='w' };
+        string diagonal="\u0006\u0007\u0003\u0007\u0006"+stem[5..];
+        Check(OcrFontProof.ProposePaneGlyph(wide,diagonal)=='w',
+            "Three separate single-channel shifts can propose the same diagonal letter");
+        Check(OcrFontProof.ProposePaneGlyph(wide,diagonal[..^1]+'\u0003')=='\0',
+            "A fourth channel shift cannot propose a glyph");
+        letters[stem[..^1]+'\u0004']='i';
+        Check(OcrFontProof.ProposePaneGlyph(letters,shifted)=='\0',
+            "Two competing glyphs cannot resolve a subpixel ambiguity");
+        letters[stem[..^1]+'\u0004']='j';
+        Check(OcrFontProof.ProposePaneGlyph(letters,shifted)=='j',
+            "Multiple matching subpixel phases of a single glyph agree");
+        letters[stem[..^1]+'\u0004']=' ';
+        Check(OcrFontProof.ProposePaneGlyph(letters,shifted)=='\0',
+            "A candidate matching the space mask cannot introduce or remove a word boundary");
+        letters[stem[..^1]+'\u0004']='\0';
+        Check(OcrFontProof.ProposePaneGlyph(letters,shifted)=='\0',
+            "An unresolved atlas collision cannot contribute a glyph");
+    }
+
+    private static void CheckPanePixels()
+    {
+        const string label="WMN-0495";
+        const int stride=157;
+        var box=new Rectangle(3,2,149,21);
+        int paper=Color.White.ToArgb();
+        int origin=box.Left+3;
+        byte[] Render(string text)
+        {
+            using var image=new Bitmap(box.Width,box.Height);
+            using var g=Graphics.FromImage(image);
+            using var font=new Font("Courier New",13,GraphicsUnit.Pixel);
+            using var format=StringFormat.GenericDefault;
+            g.Clear(Color.White);
+            g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            g.DrawString(text,font,Brushes.Black,0,0,format);
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+            return TextRecognition.ReadPixels(image);
+        }
+        byte[] Embed(byte[] row)
+        {
+            var image=new byte[4*stride*(box.Bottom+3)];
+            for (int y=0;y<box.Height;y++)
+                Array.Copy(row,4*y*box.Width,image,4*((y+box.Top)*stride+box.Left),4*box.Width);
+            return image;
+        }
+        var raster=Render(label);
+        bool Matches(byte[] source,string text=label) =>
+            OcrFontProof.MatchPanePixels(source,stride,box,raster,text,paper,origin,8.036f);
+        Check(Matches(Embed(raster)), "Identical panel pixels pass with a nonzero inset and larger source stride");
+        Check(!Matches(Embed(Render("WNN-0495"))), "A different rendered letter invalidates the row");
+        Check(!Matches(Embed(Render("WMN-0496"))), "A different rendered digit invalidates the row");
+
+        // Model two neighboring ClearType edge pixels using a known pair
+        // of adjacent levels. Keep a separate copy of each level in the
+        // same raster to make the palette check independent of the font.
+        Array.Fill(raster,(byte)255);
+        int x=14,y0=8;
+        int pixel=4*(y0*box.Width+x);
+        byte[] before=[55,39,34,255,255,196,126,255];
+        byte[] after=[99,38,34,255,255,226,162,255];
+        before.CopyTo(raster,pixel);
+        after.CopyTo(raster,pixel+4*box.Width);
+        int at=4*((y0+box.Top)*stride+box.Left+x);
+        var pair=Embed(raster);
+        after.CopyTo(pair,at);
+        Check(Matches(pair), "Paired alphabetic ClearType fringes can move by an adjacent measured level");
+        Check(!Matches(pair,"W8N-0495"), "Even paired fringes cannot change a digit");
+        Check(!Matches(pair,"W.N-0495"), "Even paired fringes cannot change punctuation");
+        pair[at+3]=254;
+        Check(!Matches(pair), "A one-level alpha change fails even on a matched fringe pair");
+        pair[at+3]=255;
+        pair[at+6]--;
+        Check(!Matches(pair), "A tint missing from the rendered palette rejects a paired fringe");
+        var isolated=Embed(raster);
+        isolated[at+2]++;
+        Check(!Matches(isolated), "One altered red level fails the full-color check");
+        isolated=Embed(raster);
+        isolated[at]=after[0];
+        Check(!Matches(isolated), "One isolated measured fringe is insufficient");
+        isolated=Embed(raster);
+        after.CopyTo(isolated,at-4*stride);
+        Check(!Matches(isolated), "New background ink cannot be explained by ClearType fringes");
+
+        // A cold and warmed synthetic diagonal differed at five pixels.
+        // Rebuild both ramps explicitly so the test also exercises this
+        // branch on machines where the two native renders are identical.
+        const string diagonal="AW03-TEST-00-051";
+        Array.Fill(raster,(byte)255);
+        var cold=new byte[raster.Length];
+        Array.Fill(cold,(byte)255);
+        void Edge(int dx,int dy,uint source,uint render)
+        {
+            int p=pixel+4*(dy*box.Width+dx);
+            BitConverter.GetBytes(source).CopyTo(cold,p);
+            BitConverter.GetBytes(render).CopyTo(raster,p);
+            // The remainder of the row supplies the observed palette.
+            BitConverter.GetBytes(source).CopyTo(cold,p+4*40);
+            BitConverter.GetBytes(source).CopyTo(raster,p+4*40);
+        }
+        Edge(0,0,0xFF222663,0xFF222687);
+        Edge(1,0,0xFFA2E2FF,0xFFC3FFFF);
+        Edge(0,2,0xFF55A4E4,0xFF7EC4FF);
+        Edge(1,4,0xFF552687,0xFF5559A9);
+        Edge(2,4,0xFFC3E2A9,0xFFFFE2A9);
+        // The red ramp includes an intermediate 226 between 195 and 255.
+        raster[pixel+4*50+2]=cold[pixel+4*50+2]=226;
+        Check(Matches(Embed(cold),diagonal),
+            "A measured two-level endpoint is supported by same-direction shifts on that letter");
+        cold[pixel+4+2]=raster[pixel+4+2];
+        cold[pixel+8*box.Width+2]=raster[pixel+8*box.Width+2];
+        Check(!Matches(Embed(cold),diagonal),
+            "An endpoint jump without same-channel corroboration fails even on a connected stroke");
     }
 }

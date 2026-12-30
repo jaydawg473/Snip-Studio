@@ -47,9 +47,44 @@ internal static partial class Program
             "Keep neighboring checkbox and original OCR intact");
         var last=read.Lines[^1];
         last.Words[0].Text=last.Text=hints[^1];
+        var originalBox=last.Bounds;
+        var wordBox=last.Words.Single().Bounds;
+        // Change a colored edge only on the unchanged second glyph.
+        int edge=(int)last.Bounds.Right-1;
+        int top=(int)last.Bounds.Top;
+        var previous=source.GetPixel(edge,top);
+        source.SetPixel(edge,top,Color.FromArgb(previous.R^1,previous.G,previous.B));
+        OcrFontProof.RecoverInterfaceRows(read,source,default);
+        Check(last.Text==truth[^1] && last.Words.Single().Text==truth[^1] &&
+            last.Bounds==originalBox && last.Words.Single().Bounds==wordBox,
+            "An exact initial can be verified despite a different trailing diagonal");
+        source.SetPixel(edge,top,previous);
+        last.Words[0].Text=last.Text=hints[^1];
         source.SetPixel((int)last.Bounds.Left+1,(int)last.Bounds.Top+2,Color.Magenta);
         OcrFontProof.RecoverInterfaceRows(read,source,default);
         Check(last.Text==hints[^1],"Do not change a short caption on conflicting pixels");
+
+        // A real zero and an already correct all-uppercase label must not
+        // be changed by short-caption repair. Use fractional OCR bounds.
+        using var controls=new Bitmap(240,58);
+        var original=new TextRecognitionResult { Available=true, Text="0K\r\nVO" };
+        using(var g=Graphics.FromImage(controls))
+        {
+            g.Clear(Color.FromArgb(253,253,253));
+            g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+            foreach (var (value,x) in new[]{("0K",22),("VO",114)})
+            {
+                g.DrawString(value,small,text,x,13);
+                var box=new RectangleF(x+2.5f,15.5f,16.5f,10);
+                var label=new TextLineRegion { Text=value,Bounds=box };
+                label.Words.Add(new TextWordRegion { Text=value,Bounds=box });
+                original.Lines.Add(label);
+            }
+        }
+        OcrFontProof.RecoverInterfaceRows(original,controls,default);
+        Check(original.Lines.Select(l=>l.Text).SequenceEqual(new[]{"0K","VO"}) &&
+            original.Lines.All(l=>l.Words.Single().Text==l.Text),
+            "A genuine digit and an already correct caption survive short-label repair");
     }
 
     private static void CheckInterfaceRows()
