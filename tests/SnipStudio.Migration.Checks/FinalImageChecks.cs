@@ -7,6 +7,7 @@ internal static partial class Program
 {
     private static void CheckFinalImageComparison()
     {
+        CheckReviewRendering();
         foreach (bool dark in new[] { false, true })
         {
             using var image = new Bitmap(320, 100);
@@ -56,6 +57,59 @@ internal static partial class Program
                 Check(false, "Cancelled image verification must stop");
             }
             catch (OperationCanceledException) { Check(true, "Cancelled image verification stops"); }
+        }
+    }
+
+    private static void CheckReviewRendering()
+    {
+        foreach (var (printed, other, size, bold, clearType) in new[]
+        {
+            ("09:17", "O9:17", 15, true, false),
+            (@"E:\Tools\Data", @"E:\TooIs\Data", 13, false, true),
+            ("35", "3S", 13, false, false)
+        })
+        {
+            using var image = new Bitmap(192, 54);
+            using var font = new Font(bold || clearType ? "Segoe UI" : "Georgia", size,
+                bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+            Color background = clearType ? Color.White : Color.FromArgb(32,31,37);
+            Color ink = clearType ? Color.Black : Color.FromArgb(171,201,246);
+            using (var g = Graphics.FromImage(image))
+            {
+                g.Clear(background);
+                if (clearType)
+                {
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                    using var brush = new SolidBrush(ink);
+                    g.DrawString(printed, font, brush, 18, 12);
+                }
+                else
+                    TextRenderer.DrawText(g, printed, font, new Point(18, 12), ink, background,
+                        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            }
+            var bounds = Rectangle.Empty;
+            for (int y = 0; y < image.Height; y++)
+            for (int x = 0; x < image.Width; x++)
+            {
+                if (image.GetPixel(x, y).ToArgb() == background.ToArgb()) continue;
+                var pixel = new Rectangle(x, y, 1, 1);
+                bounds = bounds.IsEmpty ? pixel : Rectangle.Union(bounds, pixel);
+            }
+            if (!bold && !clearType) image.SetPixel(bounds.Left - 2, bounds.Top + 1, ink);
+            var read = new TextRecognitionResult { Available = true };
+            var line = InterruptedLine(printed, bounds, (printed, bounds));
+            read.Lines.Add(line);
+            read.ReviewReads.Add((other, bounds, null));
+            var second = new TextRecognitionResult { Available = true };
+            Check(OcrUncertainty.Find(read.Lines, read).Count == 1, "A competing read starts flagged " + printed);
+            OfflineOcrEngine.CompareFinalWords(read, image, second, default);
+            Check(OcrUncertainty.Find(read.Lines, read).Count == 0 && line.Text == printed,
+                "Only exact pixels dismiss a competing read " + printed);
+            read.VerifiedWords.Clear();
+            image.SetPixel(bounds.Left, bounds.Top, Color.Red);
+            OfflineOcrEngine.CompareFinalWords(read, image, second, default);
+            Check(OcrUncertainty.Find(read.Lines, read).Count == 1 && line.Text == printed,
+                "A mismatched color keeps the warning " + printed);
         }
     }
 }
