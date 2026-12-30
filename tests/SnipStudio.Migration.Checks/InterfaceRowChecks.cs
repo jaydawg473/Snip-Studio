@@ -85,6 +85,30 @@ internal static partial class Program
         Check(original.Lines.Select(l=>l.Text).SequenceEqual(new[]{"0K","VO"}) &&
             original.Lines.All(l=>l.Words.Single().Text==l.Text),
             "A genuine digit and an already correct caption survive short-label repair");
+
+        // An adjacent label must not decide the capitalization of a
+        // clearly separated first word. Use separate OCR word boxes.
+        foreach (string lead in new[]{"Run","run"})
+        {
+            using var caption=new Bitmap(230,44);
+            using (var g=Graphics.FromImage(caption))
+            {
+                g.Clear(Color.WhiteSmoke);
+                g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+                g.DrawString(lead,small,text,12,12);
+                g.DrawString("tasks now",small,text,48,12);
+            }
+            var state=new TextRecognitionResult { Available=true, Text="run tasks now" };
+            var field=new TextLineRegion { Text=state.Text,Bounds=new RectangleF(14,14,85,11) };
+            field.Words.Add(new TextWordRegion { Text="run",Bounds=new RectangleF(14,14,19,11) });
+            field.Words.Add(new TextWordRegion { Text="tasks",Bounds=new RectangleF(50,14,23,11) });
+            field.Words.Add(new TextWordRegion { Text="now",Bounds=new RectangleF(77,14,20,11) });
+            state.Lines.Add(field);
+            OcrFontProof.RecoverInterfaceRows(state,caption,default);
+            Check(field.Text==lead+" tasks now" && field.Words[0].Text==lead &&
+                field.Words[1].Text=="tasks" && field.Words[1].Bounds.X==50,
+                "Only change the initial when the complete first word confirms its case");
+        }
     }
 
     private static void CheckInterfaceRows()

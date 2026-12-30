@@ -109,9 +109,11 @@ internal static partial class OcrFontProof
                         int y = 0;
                         while (y < strip.H && pixels.AsSpan(y * strip.W * 4, strip.W * 4).SequenceEqual(
                             rendered.AsSpan(((y + ink.Top) * canvas.Width + ink.Left) * 4, strip.W * 4))) y++;
-                        if (y != strip.H && !MatchesSlashEdges(strip, text, pixels, rendered, canvas.Width, ink)) continue;
+                        if (y != strip.H && !text.Contains(" / ", StringComparison.Ordinal)) continue;
+                        var words = Words(strip, text, font, g, format);
+                        if (y != strip.H && !MatchesSlashEdges(strip, text, pixels, rendered, canvas.Width, ink, words)) continue;
                         if (text == strip.Row.Text || winner is { } prior && prior.Text != text) return null;
-                        if (Words(strip, text, font, g, format) is { Count: > 0 } words) winner = (text, words);
+                        if (words is { Count: > 0 }) winner = (text, words);
                     }
                 }
             }
@@ -122,15 +124,22 @@ internal static partial class OcrFontProof
     // GDI+ can quantize a diagonal edge to an adjacent antialiasing level
     // between processes. This exception only applies to one independently
     // read slash, never to the digits, surrounding words or spaces.
-    private static bool MatchesSlashEdges(Strip strip, string text, byte[] source, byte[] rendered, int stride, Rectangle ink)
+    private static bool MatchesSlashEdges(Strip strip, string text, byte[] source, byte[] rendered,
+        int stride, Rectangle ink, List<TextWordRegion>? projected)
     {
         var line = strip.Row;
         int slash = text.IndexOf(" / ", StringComparison.Ordinal);
         if (slash < 0 || text.Length != line.Text.Length || line.Text[slash + 1] is not ('I' or 'l' or '|') ||
-            line.Text.Remove(slash + 1, 1).Insert(slash + 1, "/") != text ||
-            string.Join(" ", line.Words.Select(word => word.Text)) != line.Text) return false;
+            line.Text.Remove(slash + 1, 1).Insert(slash + 1, "/") != text) return false;
+        // Some providers supply line geometry only. In that case Words
+        // measures the candidate and requires blank columns on both sides
+        // of the slash in the source. Never replace conflicting word hints.
+        bool inferred = line.Words.Count == 0;
+        var words = inferred ? projected : line.Words;
+        if (words == null || string.Join(" ", words.Select(w => w.Text)) != (inferred ? text : line.Text)) return false;
         int index = text[..(slash + 1)].Count(c => c == ' ');
-        var word = line.Words[index].Bounds;
+        if (index >= words.Count || words[index].Text.Length != 1 || inferred && words[index].Text != "/") return false;
+        var word = words[index].Bounds;
         if (word.Width <= 0 || word.Width > word.Height) return false;
         word.Inflate(1, 1);
         word.Offset(-strip.Area.Left, -strip.Area.Top);

@@ -59,6 +59,28 @@ internal static partial class OcrFontProof
         return Paint("O") && !Paint("0");
     }
 
+    // For multi-word controls, use the gap between the first two OCR
+    // words. A long caption can have different kerning further down the
+    // line. Case changes still require an exact, unambiguous word raster.
+    private static bool ProveFirstWord(Bitmap source, Strip run, Rectangle box, Font font,
+        Bitmap canvas, Graphics g, StringFormat standard, StringFormat fmt)
+    {
+        var line=run.Row;
+        if (line.Words.Count<2 || string.Join(" ",line.Words.Select(w=>w.Text))!=line.Text) return false;
+        var first=line.Words[0];
+        var next=line.Words[1];
+        if (first.Text.Length is < 2 or > 24 || !char.IsAsciiLetterLower(first.Text[0]) ||
+            first.Bounds.Right+1>next.Bounds.Left || next.Bounds.Left>run.Area.Right) return false;
+        int split=(int)Math.Floor((first.Bounds.Right+next.Bounds.Left)/2);
+        if (split<=run.Area.Left || split>=run.Area.Right) return false;
+        var clip=Rectangle.FromLTRB(box.Left,box.Top,split,box.Bottom);
+        if (Crop(source,line,clip) is not { } word) return false;
+        bool Paint(string value) =>
+            VerifyNativeInk(source,word,value,font,canvas,g,clip,format:standard) ||
+            VerifyNativeInk(source,word,value,font,canvas,g,clip,format:fmt);
+        return Paint(char.ToUpperInvariant(first.Text[0])+first.Text[1..]) && !Paint(first.Text);
+    }
+
     // A single Windows label can have a different background or weight
     // than every neighboring row. Decode the whole run independently of
     // provider spelling. Verify the full ARGB raster of the changed region.
@@ -157,6 +179,15 @@ internal static partial class OcrFontProof
                     token.ThrowIfCancellationRequested();
                     if (++trials>640 || budget.Exhausted) return;
                     using var normal=new Font(family,px,GraphicsUnit.Pixel);
+                    // Control spacing need not equal the font's natural
+                    // space advance. Check the isolated word independently
+                    // of the total line width and keep the provider's boxes.
+                    if (!link && !shortLabel && body.H<=10 && char.IsAsciiLetterLower(line.Text[0]) &&
+                        ProveFirstWord(source,run,box,normal,canvas,g,standard,fmt))
+                    {
+                        initials.Add((line,char.ToUpperInvariant(line.Text[0])+line.Text[1..]));
+                        return;
+                    }
                     float advance=g.MeasureString(line.Text,normal,2048,fmt).Width;
                     if (advance>body.W+body.H*2 || advance<body.W-(link?130:body.H*2)) continue;
                     // A short control can lack enough independent strokes
@@ -179,7 +210,7 @@ internal static partial class OcrFontProof
                             changes.Add((line,run,option,confirmed));
                             return;
                         }
-                        if (shortLabel && option!=null && line.Text[0]=='0' &&
+                        if (shortLabel && option!=null && line.Text[0]=='0' && line.Words[0].Text==line.Text &&
                             Math.Abs(advance-body.W)<6 && ProveInitial(source,run,box,normal,canvas,g,standard,fmt))
                         {
                             // The only change is a single-character substitution
@@ -239,7 +270,7 @@ internal static partial class OcrFontProof
         foreach (var (line,value) in initials)
         {
             line.Text=value;
-            line.Words[0].Text=value;
+            line.Words[0].Text=value[0]+line.Words[0].Text[1..];
         }
         foreach(var change in changes)
         {

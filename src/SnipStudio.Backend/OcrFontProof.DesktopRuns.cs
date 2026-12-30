@@ -475,6 +475,7 @@ internal static partial class OcrFontProof
         fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         var prior = new List<DesktopFace>();
         var atlases = new Dictionary<(DesktopFace,byte,byte),Atlas>();
+        var atlasBuffer = new AtlasBuffer();
         var widths = new Dictionary<(DesktopFace,char,char),int>();
         var budget = new WorkBudget();
         MonoRaster? dialogRaster = null;
@@ -702,7 +703,7 @@ internal static partial class OcrFontProof
                     // no provider hint and can use only an established font.
                     if (atlases.Count >= (old.Length == 0 ? 48 : 40)) continue;
                     using var brush = new SolidBrush(Gray(run.Pen));
-                    atlas = MakeAtlas(font,hintMode,run.Paper,brush,fmt,face.Gdi,face.Transparent);
+                    atlas = MakeAtlas(font,hintMode,run.Paper,brush,fmt,face.Gdi,face.Transparent,buffer: atlasBuffer);
                     atlases.Add(key,atlas);
                 }
                 string? value = null;

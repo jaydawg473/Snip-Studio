@@ -47,5 +47,37 @@ internal static partial class Program
             before.Words.Single(w => w.Text == interval).Bounds is var span &&
             span.Left >= leftEnd && span.Right <= rightStart,
             "An independently recovered interval must fit the complete rendered sentence and keep its own word bounds");
+
+        // Force an adjacent gray level on the diagonal, even if this
+        // machine replays both font-cache states identically.
+        void CheckEdge(int wordIndex, int change, bool accept)
+        {
+            var area = Rectangle.Ceiling(first.Words[wordIndex].Bounds);
+            for (int x = area.Left; x < area.Right; x++)
+            for (int y = area.Top; y < area.Bottom; y++)
+            {
+                var color = image.GetPixel(x, y);
+                if (color.G is <= 32 or >= 220) continue;
+                int level = color.G + change;
+                var hint = new TextLineRegion { Text = "Exports I receipts",
+                    Bounds = new RectangleF(16, 12, headingEnd - 16, 22) };
+                var trial = new TextRecognitionResult { Available = true, RecoveryRawText = heading };
+                trial.Lines.Add(hint);
+                try
+                {
+                    image.SetPixel(x, y, Color.FromArgb(level, level, level));
+                    OcrFontProof.RecoverInlineIntervals(trial, image, CancellationToken.None);
+                    Check(accept ? hint.Text == heading && hint.Words.Count == 3 && hint.Words[1].Text == "/"
+                        : hint.Text == "Exports I receipts" && hint.Words.Count == 0,
+                        $"Missing word boxes, altered word {wordIndex}, intensity shift {change}");
+                }
+                finally { image.SetPixel(x, y, color); }
+                return;
+            }
+            throw new InvalidOperationException("Missing antialiased edge in the inline interval fixture.");
+        }
+        CheckEdge(1, 12, true);
+        CheckEdge(1, 32, false);
+        CheckEdge(0, 12, false);
     }
 }
