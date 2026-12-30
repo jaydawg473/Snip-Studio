@@ -76,14 +76,33 @@ internal static partial class OcrFontProof
         string[] families = ["Consolas", "Cascadia Mono", "Courier New", "Lucida Console"];
         var full = ReadTerminalGrid(rows, inks, families);
         if (full != null && Commit(full.Lines)) return true;
-        // If the opening command has its own brush, fit the output first.
-        // The command must then share its face family and exact horizontal
-        // origin. Its last cell scanline must abut the first output row.
-        if (inks.Skip(1).Any(ink => ink == inks[0])) return false;
-        var body = ReadTerminalGrid(rows.GetRange(1, rows.Count - 1), inks[1..], families);
+        // For different point sizes, fit the first output group and its
+        // preceding prompt. Require all later groups to use exactly those
+        // same two grids. Blank rows belong to the output, never a prompt.
+        var cuts = Enumerable.Range(1, rows.Count-1).Where(i => inks[i] != inks[i-1])
+            .Append(rows.Count).ToArray();
+        if (cuts.Length is < 2 or > 16 || cuts.Length % 2 != 0 || cuts[0] != 1) return false;
+        var body = ReadTerminalGrid(rows.GetRange(1, cuts[1]-1), inks[1..cuts[1]], families);
         if (body == null) return false;
         var heading = ReadTerminalGrid([rows[0]], [inks[0]], [body.Family], body);
-        return heading != null && Commit([..heading.Lines, ..body.Lines]);
+        if (heading == null) return false;
+        var combined = new List<TextLineRegion>(heading.Lines);
+        combined.AddRange(body.Lines);
+        int nextTop = body.End;
+        for (int group = 2; group < cuts.Length; group++)
+        {
+            int start = cuts[group-1], end = cuts[group];
+            bool isPrompt = group % 2 == 0;
+            if (isPrompt && end-start != 1) return false;
+            var grid = isPrompt ? heading : body;
+            var read = ReadTerminalGrid(rows.GetRange(start, end-start), inks[start..end],
+                [grid.Family], repeat: grid);
+            if (read == null || read.Top < nextTop ||
+                (isPrompt ? (read.Top-nextTop) % body.Step != 0 : read.Top != nextTop)) return false;
+            combined.AddRange(read.Lines);
+            nextTop = read.End;
+        }
+        return Commit(combined);
 
         bool Commit(List<TextLineRegion> lines)
         {
@@ -97,7 +116,7 @@ internal static partial class OcrFontProof
         }
 
         TerminalGrid? ReadTerminalGrid(List<Rectangle> rows, Color[] inks, string[] families,
-            TerminalGrid? outputGrid = null)
+            TerminalGrid? outputGrid = null, TerminalGrid? repeat = null)
         {
             int margin = rows.Min(r => r.Left);
             int attempts = 0;
@@ -105,6 +124,7 @@ internal static partial class OcrFontProof
             foreach (int size in Enumerable.Range(12, 13))
             {
                 token.ThrowIfCancellationRequested();
+                if (repeat != null && size != repeat.Size) continue;
                 using var normal = new Font(name, size, GraphicsUnit.Pixel);
                 if (normal.Name != name) continue;
                 var measure = TextRenderer.MeasureText(draw, "M", normal, Size.Empty, CellFlags);
@@ -128,7 +148,7 @@ internal static partial class OcrFontProof
                         rows.Where((r,i) => r.Bottom > starts[i]+step).Any()) continue;
                     for (int x0 = margin+1; x0 >= Math.Max(5, margin-pitch+1); x0--)
                     {
-                        if (outputGrid is not null && x0 != outputGrid.Left) continue;
+                        if ((repeat ?? outputGrid) is { } aligned && x0 != aligned.Left) continue;
                         if (++attempts > 200) return null;
                         var lines = new List<TextLineRegion>();
                         var weights = new Dictionary<Color,Font>();
@@ -141,7 +161,8 @@ internal static partial class OcrFontProof
                             Color ink = inks[i];
                             foreach (Font face in new[] { normal, bold })
                             {
-                                if (outputGrid != null && face.Style == outputGrid.Style) continue;
+                                if (outputGrid != null && face.Style == outputGrid.Style ||
+                                    repeat != null && face.Style != repeat.Style) continue;
                                 if (weights.TryGetValue(ink, out var prior) && prior != face ||
                                     !weights.ContainsKey(ink) && weights.ContainsValue(face)) continue;
                                 if (!maps.TryGetValue((face, ink), out var map))
@@ -195,7 +216,7 @@ internal static partial class OcrFontProof
                             if (lines.Count != i+1) break;
                         }
                         if (lines.Count == rows.Count)
-                            return new(lines, name, size, x0, top, weights[inks[0]].Style);
+                            return new(lines, name, size, x0, top, weights[inks[0]].Style, step, starts[^1]+step);
                     }
                 }
             }
@@ -204,5 +225,5 @@ internal static partial class OcrFontProof
     }
 
     private sealed record TerminalGrid(List<TextLineRegion> Lines, string Family, int Size,
-        int Left, int Top, FontStyle Style);
+        int Left, int Top, FontStyle Style, int Step, int End);
 }

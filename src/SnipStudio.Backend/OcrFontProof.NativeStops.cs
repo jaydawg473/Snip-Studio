@@ -16,7 +16,10 @@ internal static partial class OcrFontProof
     {
         if (!result.Available || result.IsCodeLayout || result.DetectedGrid != null ||
             result.Lines.Count > 160 || !(Math.Abs(result.TextAngle ?? 0) <= .25)) return;
-        int budget = 12, clockBudget = 12;
+        int budget = 12, clockBudget = 12, splitBudget = 8;
+        var readings = result.RecoveryRawText is { Length: > 0 and <= 32768 } raw
+            ? raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal)
+            : null;
         foreach (var line in result.Lines)
         {
             token.ThrowIfCancellationRequested();
@@ -31,6 +34,13 @@ internal static partial class OcrFontProof
             }
             for (int i = 0; i < line.Words.Count; i++)
             {
+                if (readings != null && splitBudget > 0 &&
+                    TryJoinedRead(source, result, line, i, readings, ref splitBudget, token))
+                {
+                    line.Text = string.Join(" ", line.Words.Select(w => w.Text));
+                    result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
+                    continue;
+                }
                 var word = line.Words[i];
                 var text = word.Text;
                 if (text.Length is < 3 or > 32 || word.Bounds.Width is < 9 or > 360 ||
@@ -60,6 +70,87 @@ internal static partial class OcrFontProof
                 result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
             }
         }
+    }
+
+    // A second read can recover time digits or join a split alphanumeric
+    // identifier. It supplies proposals only. Verify the entire token, never
+    // fill the gap solely because a clock occurs elsewhere in the image.
+    private static bool TryJoinedRead(Bitmap source, TextRecognitionResult result, TextLineRegion line, int i,
+        System.Collections.Generic.HashSet<string> reads, ref int budget, CancellationToken token)
+    {
+        var words = line.Words;
+        if (i + 1 >= words.Count) return false;
+        var first = words[i];
+        var second = words[i + 1];
+        int count = 2;
+        string[] candidates;
+        int right;
+        bool time = first.Text.Length <= 2 && first.Text.All(char.IsAsciiDigit);
+        if (time)
+        {
+            count = first.Text.Length == 1 && second.Text.Length == 1 && char.IsAsciiDigit(second.Text[0]) ? 2 : 1;
+            if (i + count >= words.Count || words[i + count].Text.TrimEnd('.', ',') is not ("AM" or "PM")) return false;
+            string hour = count == 1 ? first.Text : first.Text + second.Text;
+            var end = words[i + count - 1].Bounds;
+            right = (int)Math.Floor(words[i + count].Bounds.Left) - 1;
+            if (right - end.Right < end.Height || right - end.Right > 4 * end.Height) return false;
+            candidates = reads.Where(s => s.StartsWith(hour + ":", StringComparison.Ordinal) &&
+                TimeOnly.TryParseExact(s, ["H:mm", "HH:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                .Take(5).ToArray();
+        }
+        else
+        {
+            if (first.Text.Length is < 2 or > 8 || first.Text[^1] is not ('l' or 'I') ||
+                !first.Text[..^1].All(char.IsAsciiLetterUpper) || !char.IsAsciiDigit(second.Text[0]) ||
+                second.Bounds.Left - first.Bounds.Right > first.Bounds.Height * .5f) return false;
+            string id = first.Text[..^1] + "1" + second.Text;
+            if (!reads.Contains(id) && !(id.EndsWith('.') && reads.Contains(id[..^1] + "_"))) return false;
+            right = (int)Math.Ceiling(second.Bounds.Right) + 2;
+            candidates = [id];
+        }
+        if (candidates.Length is < 1 or > 4) return false;
+        var box = Rectangle.FromLTRB((int)Math.Floor(first.Bounds.Left) - 2, (int)Math.Floor(first.Bounds.Top) - 2,
+            right, (int)Math.Ceiling(first.Bounds.Bottom) + 2);
+        if (box.Width is < 10 or > 240 || box.Height is < 9 or > 34 ||
+            !new Rectangle(Point.Empty, source.Size).Contains(box) ||
+            words.Any(w => w != first && (count == 1 || w != second) && w.Bounds.IntersectsWith(box)) ||
+            result.ProtectedGraphics.Any(r => r.IntersectsWith(box)) ||
+            result.Lines.Any(l => l != line && l.Bounds.IntersectsWith(box)) ||
+            Crop(source, line, box) is not { } strip || !line.Bounds.Contains(strip.Area)) return false;
+        budget--;
+        using var canvas = new Bitmap(strip.W + 64, Cell);
+        using var graphics = Graphics.FromImage(canvas);
+        string? match = null;
+        foreach (var family in new[] { "Segoe UI", "Arial", "Tahoma", "Calibri", "Georgia", "Verdana" })
+        foreach (int pt in Enumerable.Range(8, 10))
+        {
+            token.ThrowIfCancellationRequested();
+            using var font = new Font(family, pt, GraphicsUnit.Point);
+            if (font.Name != family) continue;
+            foreach (var value in candidates)
+            {
+                if (!VerifyNativeInk(source, strip, value, font, canvas, graphics, box))
+                {
+                    // RichEdit sometimes adds one rounding pixel between
+                    // the hour digits. Require both halves in the same face.
+                    if (!time || count != 2 || Math.Abs(CellWidth(graphics, value, font) - strip.W) > 3) continue;
+                    int cut = (int)Math.Round((first.Bounds.Right + second.Bounds.Left) / 2);
+                    var left = Rectangle.FromLTRB(box.Left, box.Top, cut, box.Bottom);
+                    var rest = Rectangle.FromLTRB(cut, box.Top, box.Right, box.Bottom);
+                    if (left.Width < 4 || rest.Width < 4 ||
+                        Crop(source, line, left) is not { } head || Crop(source, line, rest) is not { } tail ||
+                        !VerifyNativeInk(source, head, value[..1], font, canvas, graphics, left) ||
+                        !VerifyNativeInk(source, tail, value[1..], font, canvas, graphics, rest)) continue;
+                }
+                if (match != null && match != value) return false;
+                match = value;
+            }
+        }
+        if (match == null) return false;
+        first.Text = match;
+        first.Bounds = strip.Area;
+        if (count == 2) words.RemoveAt(i + 1);
+        return true;
     }
 
     // A compact timestamp can follow a name with no punctuation, a period

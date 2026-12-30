@@ -109,7 +109,10 @@ internal static partial class OcrFontProof
                 }
                 var text = Decode(s, atlas, t => t.Length is >= 2 and <= 10 && t.All(char.IsAsciiLetterOrDigit) &&
                     (!atlas.IdenticalStems || t.IndexOfAny(['I', 'l']) < 0) &&
-                    VerifyNativeInk(source, s, t, font, canvas, g, s.Row.RecognitionClipBounds), budget, token, Pair);
+                    // ListView clips the first ClearType fringe at each subitem's left edge,
+                    // just as its header does. Compare both full rasterizations exactly.
+                    VerifyNativeInk(source, s, t, font, canvas, g, s.Row.RecognitionClipBounds, header: true),
+                    budget, token, Pair);
                 if (text == null || budget.Exhausted) return;
                 s.Row.Text = text;
                 s.Row.Bounds = s.Area;

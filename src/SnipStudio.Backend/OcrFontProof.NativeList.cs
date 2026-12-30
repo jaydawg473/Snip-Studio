@@ -74,6 +74,13 @@ internal static partial class OcrFontProof
                 if (!RectangleF.Inflate(word.Bounds, 1, 1).Contains(mark)) continue;
                 if (word == line.Words[0] && word.Text.Contains(':') &&
                     word.Text.All(c => char.IsAsciiDigit(c) || c is ':' or '.')) return true;
+                // An inline numeric label may have been marked as an icon.
+                // Require its entire spelling twice at the same coordinates.
+                if (word.Text.Length is >= 2 and <= 10 && word.Text.EndsWith(':') &&
+                    word.Text[..^1].All(char.IsAsciiDigit) && word.Bounds.IntersectsWith(mark) &&
+                    result.Lines.Any(original => original.Words.Any(native =>
+                        native.Text == word.Text && native.Bounds.Contains(mark) &&
+                        RectangleF.Inflate(native.Bounds, 2, 2).Contains(word.Bounds)))) return true;
                 if (mark.Width * 2 < word.Bounds.Width && word.Text.Count(char.IsAsciiLetter) >= 4 &&
                     result.Lines.Any(original => original.Words.Any(native =>
                         native.Text == word.Text && native.Bounds.Contains(mark)))) return true;
@@ -112,7 +119,7 @@ internal static partial class OcrFontProof
             rows.Any(center => Math.Abs(Math.IEEERemainder(center - rows[0], step)) > 3)) return false;
         // The first row starts directly on the inner paper for a list,
         // one scanline below the rim for a native multiline edit control.
-        return TryNativeEditor(staged, crop, token, step, 1) ||
-               TryNativeEditor(staged, crop, token, step, 0);
+        return TryNativeEditor(staged, crop, token, step, 1, allowListGap: true) ||
+               TryNativeEditor(staged, crop, token, step, 0, allowListGap: true);
     }
 }

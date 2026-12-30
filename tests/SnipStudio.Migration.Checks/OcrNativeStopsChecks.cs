@@ -6,6 +6,27 @@ internal static partial class Program
 {
     private static void CheckOcrNativeStops()
     {
+        static TextRecognitionResult TimeGap(string alternative, bool damage = false)
+        {
+            using var source = new Bitmap(200, 48);
+            using var font = new Font("Arial", 11, GraphicsUnit.Point);
+            using (var g = Graphics.FromImage(source))
+            {
+                g.Clear(Color.White);
+                TextRenderer.DrawText(g, "9:43", font, new Point(20, 8), Color.Black, Color.White,
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            }
+            if (damage) source.SetPixel(19, 14, Color.Red);
+            var result = new TextRecognitionResult { Available = true, Text = "9 PM", RecoveryRawText = alternative };
+            result.Lines.Add(InterruptedLine(result.Text, new Rectangle(12, 5, 130, 32),
+                ("9", new Rectangle(20, 10, 8, 15)), ("PM", new Rectangle(55, 10, 24, 15))));
+            OcrFontProof.RecoverNativeStops(result, source, default);
+            return result;
+        }
+        Check(TimeGap("by 9:43 PM").Text == "9:43 PM" && TimeGap("9:42").Text == "9 PM" &&
+            TimeGap("9:43", true).Text == "9 PM",
+            "An alternate time must reproduce all ink in the original token and missing interval");
+
         static string Clock(string printed, string read, bool damage = false)
         {
             using var source = new Bitmap(240, 55);

@@ -6,6 +6,24 @@ internal static partial class Program
 {
     private static void CheckOcrUncertainty()
     {
+        foreach (string separator in new[] { "|", "I" })
+        {
+            using var image = new Bitmap(240, 60);
+            using var draw = Graphics.FromImage(image);
+            using var font = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
+            draw.Clear(Color.White);
+            System.Windows.Forms.TextRenderer.DrawText(draw, $"AM {separator} Jesse", font, new Point(20, 20),
+                Color.FromArgb(30, 81, 113), Color.White, System.Windows.Forms.TextFormatFlags.SingleLine |
+                System.Windows.Forms.TextFormatFlags.NoPadding | System.Windows.Forms.TextFormatFlags.NoPrefix);
+            var sample = new TextRecognitionResult { Available = true };
+            sample.Lines.Add(InterruptedLine("AM I Jesse", new Rectangle(20, 24, 75, 15),
+                ("AM", new Rectangle(20,25,24,12)), ("I", new Rectangle(50,24,3,15)),
+                ("Jesse", new Rectangle(58,25,37,12))));
+            OcrFontProof.RecoverVerticalBars(sample, image, default);
+            Check(sample.Lines[0].Text == $"AM {separator} Jesse",
+                "Verify a native bar against its neighbors without replacing a genuine capital I");
+        }
+
         using var session = new EditorSession();
         session.OpenImageBytes(CreateImage(640, 140));
         var baseline = session.GetCaptureBaseline();

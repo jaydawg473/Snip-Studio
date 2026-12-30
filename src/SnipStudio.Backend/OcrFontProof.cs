@@ -177,7 +177,7 @@ internal static partial class OcrFontProof
     // A standalone letter can be a real word. Only replace it when the
     // complete line, including the stroke below the baseline, renders
     // exactly with a bar and no competing stem reproduces the ink.
-    private static void RecoverVerticalBars(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    internal static void RecoverVerticalBars(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         if (result.IsCodeLayout) return;
         int remaining = 8;
@@ -225,11 +225,38 @@ internal static partial class OcrFontProof
                 return false;
             }
             string candidate = Variant("|");
-            if (!Matches(candidate) || Matches(Variant("I")) || Matches(Variant("l")) || Matches(Variant("1"))) continue;
+            bool proved = Matches(candidate) && !Matches(Variant("I")) && !Matches(Variant("l")) && !Matches(Variant("1"));
+            if (!proved && !VerifyBarBetweenWords(source, line, stem, canvas, g, token)) continue;
             stem.Text = "|";
             line.Text = candidate;
             result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
         }
+    }
+
+    // Rich text can kern the first pair differently from a plain GDI string.
+    // Verify the separator and both neighboring words against full-color ink.
+    private static bool VerifyBarBetweenWords(Bitmap source, TextLineRegion line, TextWordRegion stem,
+        Bitmap canvas, Graphics draw, CancellationToken token)
+    {
+        int index = line.Words.IndexOf(stem);
+        var left = line.Words[index - 1];
+        var right = line.Words[index + 1];
+        if (left.Text.Length < 2 || right.Text.Length < 2 || stem.Bounds.Width > stem.Bounds.Height / 2 ||
+            stem.Bounds.Height < Math.Max(left.Bounds.Height, right.Bounds.Height) + 1) return false;
+        var area = Rectangle.Inflate(Rectangle.Round(RectangleF.Union(stem.Bounds,
+            RectangleF.Union(left.Bounds, right.Bounds))), 2, 2);
+        if (!new Rectangle(Point.Empty, source.Size).Contains(area) ||
+            Crop(source, line, area) is not { } run || run.H is < 10 or > 26) return false;
+        foreach (int px in new[] { run.H, run.H - 1, run.H + 1 })
+        foreach (var style in new[] { FontStyle.Bold, FontStyle.Regular })
+        {
+            token.ThrowIfCancellationRequested();
+            using var font = new Font("Segoe UI", px, style, GraphicsUnit.Pixel);
+            bool Match(string symbol) => VerifyNativeInk(source, run, $"{left.Text} {symbol} {right.Text}",
+                font, canvas, draw, area);
+            if (Match("|") && !Match("I") && !Match("l") && !Match("1")) return true;
+        }
+        return false;
     }
 
     internal static void Recover(TextRecognitionResult result, Bitmap source, CancellationToken token)

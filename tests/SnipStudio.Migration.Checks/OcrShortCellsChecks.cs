@@ -8,8 +8,8 @@ internal static partial class Program
     {
         using var image = new Bitmap(313, 154);
         var read = new TextRecognitionResult { Available = true };
-        string[,] cells = { { "Device", "Rack", "Room" }, { "Pump", "A37", "South" },
-            { "Fan", "B68", "West" }, { "Panel", "", "East" }, { "Motor", "C34", "North" } };
+        string[,] cells = { { "Device", "Rack", "Room" }, { "Pump", "x37", "South" },
+            { "Fan", "x68", "West" }, { "Panel", "", "East" }, { "Motor", "C34", "North" } };
         using (var g = Graphics.FromImage(image))
         using (var font = new Font("Segoe UI", 12, GraphicsUnit.Pixel))
         {
@@ -25,7 +25,7 @@ internal static partial class Program
                 if (text == "") continue;
                 var ink = new Rectangle(12 + c * 100, r == 0 ? 6 : 30 + (r - 1) * 21, 46, 13);
                 var paper = r == 0 ? Color.White : r == 2 ? Color.Gainsboro : Color.Black;
-                TextRenderer.DrawText(g, text, font, new Point(ink.Left, ink.Top - 2),
+                TextRenderer.DrawText(g, text, font, new Rectangle(ink.Left, ink.Top - 2, 78, 18),
                     r is 0 or 2 ? Color.Black : Color.White, paper,
                     TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
                 if (c != 1 || r == 0) read.Lines.Add(InterruptedLine(text, ink, (text, ink)));

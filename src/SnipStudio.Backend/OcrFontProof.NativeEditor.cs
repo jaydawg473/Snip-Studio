@@ -122,7 +122,7 @@ internal static partial class OcrFontProof
     }
 
     private static bool TryNativeEditor(TextRecognitionResult result,Bitmap image,CancellationToken token,
-        int paneStep=0,int paneOffset=0,int paneClipLeft=0)
+        int paneStep=0,int paneOffset=0,int paneClipLeft=0,bool allowListGap=false)
     {
         int width=image.Width,height=image.Height;
         if (width<220 || height<100 || result.Lines.Count<4 ||
@@ -361,7 +361,14 @@ internal static partial class OcrFontProof
                         if (column<count || chars[^1]==' ') break;
                         string text=new(chars),content=text.TrimStart(' ');
                         // A repeated horizontal gap can be a table gutter.
-                        if (content.Contains("  ",StringComparison.Ordinal)) break;
+                        int gap = content.IndexOf("  ", StringComparison.Ordinal);
+                        if (gap >= 0)
+                        {
+                            if (!allowListGap || lines.Any(l => l.Text.TrimStart(' ').Contains("  ", StringComparison.Ordinal))) break;
+                            int endGap = gap + 2;
+                            while (endGap < content.Length && content[endGap] == ' ') endGap++;
+                            if (endGap - gap > 4 || content.IndexOf("  ", endGap, StringComparison.Ordinal) >= 0) break;
+                        }
                         int span=count*pitch+2*Pad;
                         if (!budget.Reserve(span)) return false;
                         g.Clear(Color.White);
@@ -393,6 +400,7 @@ internal static partial class OcrFontProof
                         int index=text.Length-content.Length;
                         foreach (string word in content.Split(' '))
                         {
+                            if (word.Length == 0) { index++; continue; }
                             int x0=Math.Max(band.Left,origin+index*pitch-1);
                             int x1=Math.Min(band.Right,origin+(index+word.Length)*pitch+1);
                             int a=x1,b=x0,c=band.Bottom,d=band.Top;

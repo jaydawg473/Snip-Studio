@@ -8,6 +8,7 @@ internal static partial class Program
     {
         CheckCompactActivityLog();
         CheckLightEditorList();
+        CheckListSpacing();
         string[] rows =
         [
             "19:03:59 [OK] Open rack_188.ini",
@@ -60,6 +61,38 @@ internal static partial class Program
         Check(!OcrFontProof.TryNativeList(damaged, image, default) && damaged.Text == "fragmented" &&
             damaged.Lines.Count == 10 && damaged.ProtectedGraphics.Count == 1,
             "A stray mark must reject the complete list proof without partial changes");
+    }
+
+    private static void CheckListSpacing()
+    {
+        using var font = new Font("Consolas", 15, GraphicsUnit.Pixel);
+        string[] rows = ["Status: ready", "Log 27: warning", "Found: 203   Lost: 1", "End: ok"];
+        using var image = new Bitmap(380, 128);
+        var read = new TextRecognitionResult { Available = true };
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.White);
+            g.DrawRectangle(Pens.Gray, 0, 0, 379, 127);
+            g.FillRectangle(Brushes.LightGray, 362, 2, 16, 124);
+            for (int i = 0; i < rows.Length; i++)
+            {
+                int y = 3 + 18*i;
+                TextRenderer.DrawText(g, rows[i], font, new Point(7, y), Color.Black, Color.White,
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                read.Lines.Add(new TextLineRegion { Text = rows[i].Replace("   ", " "),
+                    Bounds = new Rectangle(8, y+4, rows[i].Length*8-4, 10) });
+            }
+        }
+        var number = new TextWordRegion { Text = "28:", Bounds = new Rectangle(38, 24, 25, 13) };
+        read.Lines[1].Words.Add(number);
+        read.ProtectedGraphics.Add(new Rectangle(40, 26, 18, 7));
+        Check(!OcrFontProof.TryNativeList(read, image, default) && read.ProtectedGraphics.Count == 1,
+            "An uncorroborated number cannot override a protected region");
+        number.Text = "27:";
+        Check(OcrFontProof.TryNativeList(read, image, default) && read.ProtectedGraphics.Count == 0 &&
+            read.Lines.Select(l => l.Text).SequenceEqual(rows) && read.Lines[2].Words.Count == 4 &&
+            read.Lines[2].Words[2].Bounds.Left >= 110,
+            "A verified list retains an isolated multi-space gap and the next word's original position");
     }
 
     private static void CheckLightEditorList()
