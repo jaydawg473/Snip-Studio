@@ -1,0 +1,48 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Text;
+using System.Linq;
+using System.Threading;
+
+namespace SnipStudio;
+
+internal static partial class OcrFontProof
+{
+    // Suppress a warning only when every source pixel matches and the
+    // same typeface cannot reproduce the competing reading. A near match
+    // or an indistinguishable glyph remains a warning.
+    internal static bool VerifyReviewWord(Bitmap image, TextLineRegion line, TextWordRegion word,
+        HashSet<string> alternatives, CancellationToken token)
+    {
+        if (word.Footprint != null || word.Bounds.Width is < 2 or > 600 ||
+            word.Bounds.Height is < 5 or > 28 || word.Text.Length > 80) return false;
+        var box = Rectangle.Inflate(Rectangle.Round(word.Bounds), 2, 2);
+        if (!new Rectangle(Point.Empty, image.Size).Contains(box) ||
+            Crop(image, line, box) is not { } run) return false;
+        using var canvas = new Bitmap(run.W + 80, Cell);
+        using var g = Graphics.FromImage(canvas);
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var format = CreateProofFormat();
+        foreach (string name in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma", "Consolas", "Georgia", "Cambria", "Times New Roman" })
+        {
+            token.ThrowIfCancellationRequested();
+            using var basis = new Font(name, 16, GraphicsUnit.Pixel);
+            float width = g.MeasureString(word.Text, basis, 4096, format).Width;
+            if (width < 1) continue;
+            int estimate = (int)Math.Round(run.W * 16 / width);
+            foreach (int delta in new[] { 0, 1, -1, 2, -2 })
+            {
+                int size = estimate + delta;
+                if (size is < 8 or > 30 || run.H < .38 * size || run.H > 1.2 * size) continue;
+                using var font = new Font(name, size, GraphicsUnit.Pixel);
+                bool Matches(string text, StringFormat? layout) =>
+                    VerifyNativeInk(image, run, text, font, canvas, g, box, format: layout);
+                if (Matches(word.Text, null)) return !alternatives.Any(text => Matches(text, null));
+                if (Matches(word.Text, format)) return !alternatives.Any(text => Matches(text, format));
+            }
+        }
+        return false;
+    }
+}

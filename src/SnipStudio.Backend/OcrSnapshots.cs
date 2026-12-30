@@ -75,6 +75,7 @@ public sealed class OcrSnapshot
     public bool HasUncertainClippedText { get; }
     public bool HasAmbiguousFilenames { get; }
     public IReadOnlyList<OcrUncertainCharacter> UncertainCharacters { get; }
+    public IReadOnlyList<OcrBounds> PossibleMissingText { get; }
     public bool WasResized { get; }
     public IReadOnlyList<OcrLineSnapshot> Lines { get; }
     public IReadOnlyList<OcrBounds> ProtectedGraphics { get; }
@@ -149,6 +150,7 @@ public sealed class OcrSnapshot
         native.Text = Text;
         NativeResult = native;
         UncertainCharacters = OcrUncertainty.Find(native.Lines, result);
+        PossibleMissingText = Array.AsReadOnly(result.PossibleMissingText.Select(FromRectangle).ToArray());
     }
 
     private static IEnumerable<NativeLine> VerticalReadingOrder(NativeOcrResult result, out bool form)

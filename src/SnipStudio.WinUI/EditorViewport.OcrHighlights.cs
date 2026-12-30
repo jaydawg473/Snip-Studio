@@ -19,12 +19,12 @@ public sealed partial class EditorViewport
             ? CreateRecognizedTextSpotlight(recognition, view.ImageWidth, view.ImageHeight)
             : null;
         OcrDoubtTint.Data = null;
-        if (recognition is { UncertainCharacters.Count: > 0 })
+        if (recognition is { UncertainCharacters.Count: > 0 } or { PossibleMissingText.Count: > 0 })
         {
             var tint = new GeometryGroup { FillRule = FillRule.Nonzero };
-            foreach (var mark in recognition.UncertainCharacters)
+            foreach (var box in recognition.UncertainCharacters.Select(mark => mark.Bounds)
+                .Concat(recognition.PossibleMissingText))
             {
-                var box = mark.Bounds;
                 double right = Math.Min(view.ImageWidth, box.X + box.Width);
                 double bottom = Math.Min(view.ImageHeight, box.Y + box.Height);
                 if (right > box.X && bottom > box.Y)
@@ -37,7 +37,8 @@ public sealed partial class EditorViewport
 
     private void PositionRecognizedTextHighlights()
     {
-        bool visible = tool == PreviewTool.OcrSelect && Picture.Source is not null && RecognizedTextSpotlight.Data is not null;
+        bool visible = tool == PreviewTool.OcrSelect && Picture.Source is not null &&
+            (RecognizedTextSpotlight.Data is not null || OcrDoubtTint.Data is not null);
         RecognizedTextSpotlight.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         OcrDoubtTint.Visibility = visible && OcrDoubtTint.Data != null ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;

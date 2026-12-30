@@ -61,6 +61,8 @@ namespace SnipStudio
         // Original image coordinates. These readings are hints for review only.
         internal List<(string Text, RectangleF Bounds, int[] Weak)> WeakReadings { get; } = new();
         internal List<(string Text, RectangleF Bounds, int[] Weak)> ReviewReads { get; } = new();
+        internal List<RectangleF> PossibleMissingText { get; } = new();
+        internal HashSet<(string Text, RectangleF Bounds)> VerifiedWords { get; } = new();
 #endif
         public string Language { get; set; }
         public double? TextAngle { get; set; }
@@ -86,6 +88,37 @@ namespace SnipStudio
         // OCR is local. Serial execution avoids competing Windows recognizers and
         // limits the number of native bitmap buffers being processed at once.
         private static readonly SemaphoreSlim Gate = new SemaphoreSlim(1, 1);
+
+#if NET10_0_OR_GREATER
+        // One independent pass without recovery, reordering, or text normalization.
+        // It can challenge the finished reading but cannot edit it.
+        internal static async Task<TextRecognitionResult> ReadForReviewAsync(Bitmap source, CancellationToken token)
+        {
+            await Gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                var engine = OcrEngine.TryCreateFromUserProfileLanguages();
+                if (engine == null || !engine.RecognizerLanguage.LanguageTag.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                    return null;
+                double scale = Math.Min(1.65, Math.Min((double)OcrEngine.MaxImageDimension / Math.Max(source.Width, source.Height),
+                    Math.Sqrt(3200000d / ((double)source.Width * source.Height))));
+                if (scale < .75) return null;
+                var frame = new Rectangle(System.Drawing.Point.Empty, source.Size);
+                using var view = new Bitmap((int)(source.Width * scale), (int)(source.Height * scale), PixelFormat.Format32bppArgb);
+                using (var graphics = Graphics.FromImage(view))
+                {
+                    graphics.Clear(Color.White);
+                    graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                    graphics.DrawImage(source, new Rectangle(System.Drawing.Point.Empty, view.Size), frame, GraphicsUnit.Pixel);
+                }
+                var pixels = ReadPixels(view);
+                PrepareTextContrast(pixels, view.Size, token);
+                return await RecognizePixelsAsync(engine, pixels, source.Size, frame, view.Size, token).ConfigureAwait(false);
+            }
+            finally { Gate.Release(); }
+        }
+#endif
 
         public static Task<TextRecognitionResult> RecognizeAsync(Bitmap image)
         {

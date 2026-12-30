@@ -576,6 +576,7 @@ internal static partial class Program
             ActualLines = actualLines,
             CopyAll = recognized is { Available: true } ? copyAll : null,
             UncertainCharacters = recognized?.UncertainCharacters,
+            PossibleMissingText = recognized?.PossibleMissingText,
             CopyOptions = copyOptions,
             Timing = recognized?.TimingBreakdown,
             CodeLayout = recognized?.NativeResult.IsCodeLayout,

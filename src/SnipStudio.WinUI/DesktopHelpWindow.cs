@@ -107,7 +107,7 @@ internal sealed class DesktopHelpWindow : Window
 
             Open Text actions again to select or copy recognized words. Drag across words and choose Copy selection, or use Copy all text to copy in reading order. Copy as table uses aligned text from at least two rows. Review identifiers, quantities, and duplicate rows against the image.
 
-            Yellow marks possible misreads. Choose Review recognized text to see the exact characters and any suggested words. Some mistakes and missing text may go unmarked. Copy all text keeps the current reading. The yellow marks never appear in copied text or the saved image.
+            After recognition, Snip Studio checks the image again. Yellow marks possible misreads and areas where text may be missing. Choose Review recognized text to see the exact characters and any suggested words. Some mistakes and missing text may go unmarked. Copy all text keeps the current reading. The yellow marks never appear in copied text or the saved image.
 
             When captions sit side by side, you can copy them on one line. In process and file lists, common software abbreviations take priority when a capital I and a lowercase L look identical. Check the filename against the original file and choose the other spelling if needed. Review choices affect only this copy. You can still edit each caption separately.
 

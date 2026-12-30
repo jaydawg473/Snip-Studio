@@ -57,6 +57,11 @@ internal static class OcrUncertainty
                             foreach (int pos in read.Weak)
                                 if ((uint)pos < text.Length) (weak ??= new()).Add(pos);
                     }
+                    if (source.VerifiedWords.Contains((text, word.Bounds)))
+                    {
+                        choices.Clear();
+                        weak = null;
+                    }
                     Inspect(marks, index, offset, line, word, choices, weak, source.IsCodeLayout,
                         source.DetectedGrid == null && !source.IsCodeLayout);
                 }
@@ -71,7 +76,7 @@ internal static class OcrUncertainty
     private static bool Valid(RectangleF box) => box.X >= 0 && box.Y >= 0 &&
         box.Width > 0 && box.Height > 0 && box.Right < 1000000 && box.Bottom < 1000000;
 
-    private static bool SameInk(RectangleF a, RectangleF b)
+    internal static bool SameInk(RectangleF a, RectangleF b)
     {
         var common = RectangleF.Intersect(a, b);
         return common.Width >= .72f * Math.Max(a.Width, b.Width) &&
@@ -127,7 +132,7 @@ internal static class OcrUncertainty
         };
     }
 
-    private static bool Disagrees(string value, string other, int i)
+    internal static bool Disagrees(string value, string other, int i)
     {
         if (value.Length == other.Length)
         {

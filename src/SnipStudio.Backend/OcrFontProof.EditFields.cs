@@ -35,10 +35,21 @@ internal static partial class OcrFontProof
             var next = lines.Where(l => l.Bounds.Left > r.Right &&
                 Math.Abs(Center(l)-Center(label)) <= .45 * Math.Min(r.Height,l.Bounds.Height))
                 .MinBy(l => l.Bounds.Left);
-            if (next == null) continue;
+            // A short, isolated number can disappear entirely. Search beyond
+            // the usual label gutter only as far as an observed value column.
+            // A frame still has to surround every candidate independently.
+            float limit = Math.Min(next?.Bounds.Left ?? w, r.Right+24*r.Height);
+            if (next == null)
+            {
+                var peer = lines.Where(l => l.Bounds.Left > r.Right && l.Bounds.Left <= limit &&
+                    Math.Abs(Center(l)-Center(label)) > r.Height &&
+                    Math.Abs(Center(l)-Center(label)) <= 8*r.Height).MinBy(l => l.Bounds.Left);
+                if (peer == null) continue;
+                limit = peer.Bounds.Left;
+            }
             pixels ??= TextRecognition.ReadPixels(source);
             int cy = (int)Center(label);
-            for (int x = (int)Math.Ceiling(r.Right)+1; x < Math.Min(next.Bounds.Left,r.Right+8*r.Height) && x+4<w; x++)
+            for (int x = (int)Math.Ceiling(r.Right)+1; x < limit && x+4<w; x++)
             {
                 int edge = Pixel(x,cy);
                 if (edge == Pixel(x-1,cy) || edge == Pixel(x+1,cy)) continue;
@@ -63,10 +74,10 @@ internal static partial class OcrFontProof
                     result.ProtectedGraphics.Any(p => p.IntersectsWith(outer)) ||
                     lines.Any(l => l.ExcludedGraphicBounds.IntersectsWith(outer) ||
                         l != next && l.Bounds.IntersectsWith(outer))) continue;
-                if (next.Bounds.Left < outer.Right && (!((RectangleF)box).Contains(next.Bounds) ||
+                if (next != null && next.Bounds.Left < outer.Right && (!((RectangleF)box).Contains(next.Bounds) ||
                     !next.RecognitionClipBounds.IsEmpty || !next.ExcludedGraphicBounds.IsEmpty ||
                     !string.IsNullOrEmpty(next.AlternativeSpelling))) continue;
-                var row = next.Bounds.Left >= outer.Right ? new TextLineRegion() : next;
+                var row = next == null || next.Bounds.Left >= outer.Right ? new TextLineRegion() : next;
                 box = ExcludeDropArrow(box, Pixel);
                 if (Crop(source,row,box) is not { } run || run.H is < 7 or > 26 ||
                     run.Area.Left-box.Left > run.H || Math.Abs(run.Area.Top+run.H/2-cy)>4 ||
@@ -109,7 +120,15 @@ internal static partial class OcrFontProof
             using var brush = new SolidBrush(Gray(run.Pen));
             var atlas = MakeAtlas(face,TextRenderingHint.SystemDefault,run.Paper,brush,format,gdi:true);
             if (run.Area.Left-box.Left<=2) atlas = IncludeInsetGlyphs(atlas,run);
+            // Require matching peers before supplying an omitted number.
+            // Decode the actual ink, including leading zeroes, rather than
+            // trusting an OCR retry that may include a vertical frame edge.
+            bool aligned = run.Row.Bounds.IsEmpty && multipleRows && fields.Count(f =>
+                !f.Run.Row.Bounds.IsEmpty && f.Box.Left == box.Left && f.Box.Right == box.Right &&
+                f.Box.Height == box.Height && f.Run.Paper == run.Paper &&
+                MatchesField(f.Run,f.Box,f.Run.Row.Text,face)) >= 2;
             bool Matches(string text) => (run.Row.Bounds.IsEmpty ?
+                aligned && text.Length is >= 1 and <= 16 && text.All(char.IsAsciiDigit) ||
                 dropDown && text.Any(char.IsLetterOrDigit) || DrivePath(text) ||
                     text.StartsWith(@"\\",StringComparison.Ordinal) :
                 text.StartsWith(run.Row.Text,StringComparison.Ordinal) || text.Contains('\\')) &&

@@ -64,6 +64,7 @@ internal static partial class OfflineOcrEngine
                 {
                     token.ThrowIfCancellationRequested();
                     ApplyCode(primary, verified);
+                    await CheckFinalImageAsync(primary, snapshot, token).ConfigureAwait(false);
                     primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-grid";
                     return primary;
                 }
@@ -71,6 +72,7 @@ internal static partial class OfflineOcrEngine
                 {
                     token.ThrowIfCancellationRequested();
                     FinishReading(primary, snapshot, token);
+                    await CheckFinalImageAsync(primary, snapshot, token).ConfigureAwait(false);
                     primary.TimingBreakdown = $"windows={nativeMs} panel=0 regions=0 total={elapsed.ElapsedMilliseconds} layout=verified-panel";
                     return primary;
                 }
@@ -139,6 +141,7 @@ internal static partial class OfflineOcrEngine
                     await OcrFontProof.ReviewTruncatedRunsAsync(primary, snapshot, token).ConfigureAwait(false);
                 }
                 FinishReading(primary, snapshot, token);
+                await CheckFinalImageAsync(primary, snapshot, token).ConfigureAwait(false);
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
                     $"layout={(verifiedMono || reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
                 return primary;
@@ -149,6 +152,7 @@ internal static partial class OfflineOcrEngine
     private static void FinishReading(NativeResult primary, Bitmap snapshot, CancellationToken token)
     {
         OcrFontProof.FinishWindow(primary, snapshot, token);
+        OcrFontProof.ReviewInlinePathGap(primary, snapshot, token);
         // Reconstruct row order after recovering cells and separating
         // graphics. An extra icon can otherwise create a false column.
         EditorSession.OrderDenseTableRows(primary);
@@ -193,7 +197,7 @@ internal static partial class OfflineOcrEngine
         if (response is not null)
         {
             int previousPasses = primary.RecoveryPasses;
-            Merge(primary, response, snapshot.Size, gray, caseOnly: panelCopy != gray);
+            Merge(primary, response, snapshot.Size, gray, caseOnly: panelCopy != gray, source: snapshot);
             if (panelCopy == gray && TerminalOcrRecovery.Apply(primary, response, gray, snapshot.Size, token))
             {
                 if (primary.RecoveryPasses == previousPasses) RecordRecovery(primary, response);
@@ -381,7 +385,7 @@ internal static partial class OfflineOcrEngine
     }
 
     internal static void Merge(NativeResult primary, Response response, Size size, ReadOnlySpan<byte> gray = default,
-        bool caseOnly = false)
+        bool caseOnly = false, Bitmap? source = null)
     {
         if (response.Kind is not ("light" or "dark") || response.Rows is not { Length: > 0 and <= 64 })
             return;
@@ -416,7 +420,8 @@ internal static partial class OfflineOcrEngine
             if (matches.Count == 1)
             {
                 NativeLine prior = primary.Lines[matches[0]];
-                if (prior.Text == line.Text || WouldReplaceVerifiedLeadingZero(prior, line, size, gray)) continue;
+                if (prior.Text == line.Text || WouldReplaceVerifiedLeadingZero(prior, line, size, gray) ||
+                    OcrFontProof.WouldReplaceVerifiedNumber(prior, line, source)) continue;
             }
             if (matches.Count == 0 && response.Kind != "dark" && primary.Lines.Count > 0)
             {

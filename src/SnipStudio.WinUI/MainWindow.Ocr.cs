@@ -57,6 +57,8 @@ public sealed partial class MainWindow
         string message = result.HasUncertainClippedText ? result.Message : "";
         if (result.HasAmbiguousFilenames)
             message = (message + " A filename has two possible readings. Choose Review recognized text to compare them.").Trim();
+        if (result.PossibleMissingText.Count > 0)
+            message = (message + " Check the yellow areas for text missing from the copy.").Trim();
         if (result.UncertainCharacters.Count > 0)
             message = (message + " Yellow marks possible OCR errors. Click a line to edit or choose Review recognized text.").Trim();
         return string.IsNullOrWhiteSpace(message) ? fallback : message;
@@ -181,6 +183,14 @@ public sealed partial class MainWindow
             var panel = new StackPanel { Spacing = 8 };
             var alternatives = new HashSet<int>();
             var suggestions = new HashSet<int>();
+            if (source.PossibleMissingText.Count > 0)
+                panel.Children.Add(new TextBlock
+                {
+                    Text = $"Possible missing text in {source.PossibleMissingText.Count} highlighted " +
+                        (source.PossibleMissingText.Count == 1 ? "area." : "areas.") +
+                        " Compare the yellow areas with the image before using the copy.",
+                    TextWrapping = TextWrapping.Wrap
+                });
             if (source.UncertainCharacters.Count > 0)
             {
                 panel.Children.Add(new TextBlock

@@ -88,6 +88,12 @@ internal static partial class Program
             }
         }
         if (args.Length == 4 && args[0] == "--video-smoke" && args[2] == "--output") return RunVideoSmoke(args[1], args[3]);
+        if (args.Length == 4 && args[0] == "--ocr-replay")
+        {
+            using var pump = new StaContext();
+            SynchronizationContext.SetSynchronizationContext(pump);
+            return pump.RunWithResult(RunOcrReplayAsync(args[1], args[2], args[3]));
+        }
         if (args.Length == 4 && args[0] == "--ocr-fixtures" && args[2] == "--output") return RunOcrFixtures(args[1], args[3]);
         if ((args.Length == 4 || (args.Length == 6 && args[4] == "--replay")) &&
             args[0] == "--ocr-benchmark" && int.TryParse(args[2], out int seed) &&
@@ -225,6 +231,10 @@ internal static partial class Program
         CheckOcrCopyRowOrder();
         CheckOcrBinaryGlyphs();
         CheckOcrUncertainty();
+        CheckFinalImageComparison();
+        CheckNumericRead();
+        CheckFormGap();
+        CheckInlinePathGap();
         CheckOcrNativeList();
         CheckOcrMissingWord();
         CheckOcrFormOrder();
