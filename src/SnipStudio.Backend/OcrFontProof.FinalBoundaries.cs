@@ -14,6 +14,8 @@ internal static partial class OcrFontProof
         token.ThrowIfCancellationRequested();
         ReviewSplitCaption(result, image, token, warnOnly: true);
         ReviewProseRuns(result, image, token, warnOnly: true);
+        ReviewInlineTimes(result, image, token, warnOnly: true);
+        RecoverShortCells(result, image, token, warnOnly: true);
     }
 
     private static void Flag(TextWordRegion word, TextRecognitionResult result, int position)

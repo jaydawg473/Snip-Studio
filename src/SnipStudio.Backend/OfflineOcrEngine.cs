@@ -163,6 +163,7 @@ internal static partial class OfflineOcrEngine
         OcrFontProof.ReviewInlinePathGap(primary, snapshot, token);
         OcrFontProof.ReviewSplitCaption(primary, snapshot, token);
         OcrFontProof.ReviewProseRuns(primary, snapshot, token);
+        OcrFontProof.ReviewInlineTimes(primary, snapshot, token, warnOnly: false);
         // Reconstruct row order after recovering cells and separating
         // graphics. An extra icon can otherwise create a false column.
         EditorSession.OrderDenseTableRows(primary);

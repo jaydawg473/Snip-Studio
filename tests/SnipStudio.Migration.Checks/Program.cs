@@ -234,6 +234,8 @@ internal static partial class Program
         CheckFinalImageComparison();
         CheckFieldReview();
         CheckFinalBoundaries();
+        CheckInlineTime();
+        CheckSparseReview();
         CheckNumericRead();
         CheckFormGap();
         CheckInlinePathGap();

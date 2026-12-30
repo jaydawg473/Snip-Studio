@@ -13,8 +13,10 @@ internal static partial class OcrFontProof
     // A Windows details view can have header dividers, a single selected row
     // and a blank tail. The tail is not part of the row pitch. Keep the native
     // cells, and require a unique full-color proof for every new short label.
-    internal static void RecoverShortCells(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    internal static void RecoverShortCells(TextRecognitionResult result, Bitmap source, CancellationToken token,
+        bool warnOnly = false)
     {
+        token.ThrowIfCancellationRequested();
         int w = source.Width, h = source.Height;
         var lines = result.Lines;
         if (result.DetectedGrid != null || result.IsCodeLayout || result.ProtectedGraphics.Count != 0 ||
@@ -56,6 +58,7 @@ internal static partial class OcrFontProof
         var joins = new List<Strip>();
         int merged = 0;
         var anchors = new List<Strip>();
+        var peers = new List<(int Column, Rectangle Box, TextLineRegion Line)>();
         for (int r = 0; r < rows.Count; r++)
         {
             token.ThrowIfCancellationRequested();
@@ -87,6 +90,8 @@ internal static partial class OcrFontProof
                     var existing = hits[0];
                     if (!((RectangleF)box).Contains(existing.Bounds)) return;
                     ordered.Add(existing);
+                    if (r > 0 && existing.Text.Length is 1 or 2 && existing.Text.All(char.IsAsciiLetterOrDigit))
+                        peers.Add((c, box, existing));
                     if (r > 0 && anchors.Count < 5 && existing.Text.Length is >= 3 and <= 32 &&
                         Crop(source, existing, box) is { } witness) anchors.Add(witness);
                     continue;
@@ -111,6 +116,21 @@ internal static partial class OcrFontProof
             if (ordered.Count - rowStart < 2) return;
         }
         if (ordered.Count + merged != lines.Count + absent.Count || anchors.Count < 2) return;
+        if (warnOnly)
+        {
+            // Use only the native header rules, the observed rows and the
+            // occupied ink in a gap. A replay need not have a saved grid.
+            foreach (var run in absent)
+            {
+                int column = grid.Locate(run.Area).Column;
+                if (run.W >= 2 && run.W <= 2.5 * run.H &&
+                    peers.Count(p => p.Column == column && Math.Abs(p.Line.Bounds.Left - run.Area.Left) <= 4 &&
+                        Math.Abs(p.Line.Bounds.Height - run.H) <= 4) >= 2 &&
+                    !result.PossibleMissingText.Any(b => b.IntersectsWith(run.Area)))
+                    result.PossibleMissingText.Add(run.Area);
+            }
+            return;
+        }
         if (absent.Count > 0 || joins.Count > 0)
         {
             using var canvas = new Bitmap(672, Cell);
@@ -141,10 +161,11 @@ internal static partial class OcrFontProof
                     atlas = MakeAtlas(font, TextRenderingHint.SystemDefault, s.Paper, brush, format, true);
                     maps.Add((s.Paper, s.Pen), atlas);
                 }
-                // A count can be a single digit. Keep single letters in the
-                // uniqueness search so an identical O and 0 cannot force a
-                // number. Only accept a lone digit after proving the cell.
-                var text = Decode(s, atlas, t => t.Length is >= 1 and <= 10 &&
+                // A rectangular ListView draw can clip the first subpixel.
+                // Offer this shape only for search. The full cell, including
+                // every margin, must still reproduce in all color channels.
+                var shapes = IncludeInsetGlyphs(atlas, s);
+                var text = Decode(s, shapes, t => t.Length is >= 1 and <= 10 &&
                     (t.All(char.IsAsciiLetterOrDigit) || t.Length > 1 && t[^1] == '%' && t[..^1].All(char.IsAsciiDigit) ||
                      t.Contains(':') && t.Split(':') is { Length: 2 or 3 } fields &&
                      fields.All(field => field.Length is 1 or 2 && field.All(char.IsAsciiDigit))) &&
@@ -153,7 +174,19 @@ internal static partial class OcrFontProof
                     // just as its header does. Compare both full rasterizations exactly.
                     VerifyNativeInk(source, s, t, font, canvas, g, s.Row.RecognitionClipBounds, header: true),
                     budget, token, Pair);
-                if (text == null || budget.Exhausted || text.Length == 1 && !char.IsAsciiDigit(text[0])) return;
+                if (text == null || budget.Exhausted) return;
+                // Keep letters and digits in the same uniqueness search. A
+                // lone letter additionally needs an independently read and
+                // pixel-verified uppercase sibling in this same column.
+                if (text.Length == 1 && !char.IsAsciiDigit(text[0]))
+                {
+                    int column = grid.Locate(s.Area).Column;
+                    if (!char.IsAsciiLetterUpper(text[0]) || !peers.Any(p => p.Column == column &&
+                        p.Line.Text.Length == 1 && char.IsAsciiLetterUpper(p.Line.Text[0]) &&
+                        Math.Abs(p.Line.Bounds.Left - s.Area.Left) <= 4 &&
+                        Crop(source, p.Line, p.Box) is { } sibling && sibling.H == s.H &&
+                        VerifyNativeInk(source, sibling, p.Line.Text, font, canvas, g, p.Box, header: true))) return;
+                }
                 s.Row.Text = text;
                 s.Row.Bounds = s.Area;
                 s.Row.Words.Add(new TextWordRegion { Text = text, Bounds = s.Area });
