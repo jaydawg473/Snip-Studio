@@ -22,6 +22,7 @@ internal static class OcrUncertainty
         var marks = new List<OcrUncertainCharacter>();
         var reads = source.ReviewReads.Where(r => Valid(r.Bounds) && r.Text.Length is > 0 and <= 128)
             .ToLookup(r => Band(r.Bounds));
+        var hints = source.WeakReadings.Where(r => Valid(r.Bounds)).ToLookup(r => r.Text, StringComparer.Ordinal);
         int comparisons = 0;
         for (int index = 0; index < lines.Count; index++)
         {
@@ -38,6 +39,13 @@ internal static class OcrUncertainty
                 {
                     var choices = new HashSet<string>(StringComparer.Ordinal);
                     HashSet<int>? weak = null;
+                    foreach (var hint in hints[text])
+                    {
+                        if (++comparisons > 150000) break;
+                        if (!SameInk(word.Bounds, hint.Bounds)) continue;
+                        foreach (int pos in hint.Weak)
+                            if ((uint)pos < text.Length) (weak ??= new()).Add(pos);
+                    }
                     int band = Band(word.Bounds);
                     for (int b = band - 1; b <= band + 1 && comparisons < 150000; b++)
                     foreach (var read in reads[b])
@@ -107,7 +115,7 @@ internal static class OcrUncertainty
                 choices.Any(other => Disagrees(value, other, i)) ? "OCR readings differ" : null;
             if (reason != null && !char.IsSurrogate(c) && !char.IsWhiteSpace(c))
                 output.Add(new(index, offset + i, 1, new(x, word.Bounds.Top, width, word.Bounds.Height),
-                    reason, suggestion, offset));
+                    reason, suggestion != null && suggestion[i] != c ? suggestion : null, offset));
             x += width;
         }
 

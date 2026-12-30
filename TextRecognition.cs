@@ -59,6 +59,7 @@ namespace SnipStudio
         internal bool HasVerifiedSwitches { get; set; }
         internal string TimingBreakdown { get; set; }
         // Original image coordinates. These readings are hints for review only.
+        internal List<(string Text, RectangleF Bounds, int[] Weak)> WeakReadings { get; } = new();
         internal List<(string Text, RectangleF Bounds, int[] Weak)> ReviewReads { get; } = new();
 #endif
         public string Language { get; set; }

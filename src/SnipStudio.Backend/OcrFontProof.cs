@@ -123,6 +123,7 @@ internal static partial class OcrFontProof
             OrderNativeControls(result, source, token);
             RecoverSyntaxRows(result, source, token);
             OrderMessageAndAgenda(result, source, token);
+            RecoverShortCells(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
         {

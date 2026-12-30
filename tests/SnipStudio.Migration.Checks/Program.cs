@@ -233,6 +233,7 @@ internal static partial class Program
         CheckOcrInitials();
         CheckOcrNativeStops();
         CheckOcrRichTerminal();
+        CheckOcrShortCells();
         CheckBitmapGrid();
         CheckMonoColumns();
         CheckRepeatedRowIcons();

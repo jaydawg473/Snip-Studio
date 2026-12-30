@@ -1,0 +1,126 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Text;
+using System.Linq;
+using System.Threading;
+
+namespace SnipStudio;
+
+internal static partial class OcrFontProof
+{
+    // A Windows details view can have header dividers, a single selected row
+    // and a blank tail. The tail is not part of the row pitch. Keep the native
+    // cells, and require a unique full-color proof for every new short label.
+    internal static void RecoverShortCells(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    {
+        int w = source.Width, h = source.Height;
+        var lines = result.Lines;
+        if (result.DetectedGrid != null || result.IsCodeLayout || result.ProtectedGraphics.Count != 0 ||
+            w is < 240 or > 2800 || h is < 90 or > 1800 || lines.Count is < 11 or > 160 ||
+            lines.Any(l => !l.ExcludedGraphicBounds.IsEmpty || !l.RecognitionClipBounds.IsEmpty ||
+                l.Bounds.Height is < 5 or > 32 || l.Words.Any(v => v.Footprint != null))) return;
+        var header = TextRecognition.ReadPixels(source, new Rectangle(0, 0, w, Math.Min(h, 65)));
+        int Pixel(int x, int y) => BitConverter.ToInt32(header, 4 * (y * w + x));
+        int paper = Pixel(1, 2);
+        var edges = new List<int> { 5 };
+        int top = 0;
+        for (int x = 2; x < w - 1; x++)
+        {
+            int rule = Pixel(x, 2);
+            if (rule == paper) continue;
+            if (edges.Count >= 17 || x - edges[^1] is < 30 or > 640 || Pixel(x, 1) != paper) return;
+            int y = 3;
+            while (y < 65 && Pixel(x, y) == rule) y++;
+            if (y is < 16 or > 64 || top != 0 && top != y) return;
+            top = y;
+            edges.Add(x);
+        }
+        if (edges.Count < 4 || w - edges[^1] > 24) return;
+        var rows = new List<List<TextLineRegion>>();
+        foreach (var line in lines.OrderBy(l => l.Bounds.Top))
+        {
+            if (rows.Count == 0 || rows[^1].Max(l => l.Bounds.Bottom) <= line.Bounds.Top) rows.Add([]);
+            rows[^1].Add(line);
+        }
+        if (rows.Count is < 5 or > 48 || rows[0].Count != edges.Count - 1 ||
+            rows.Any(r => r.Count < 2) || rows.Count * (edges.Count - 1) > 200) return;
+        double end = rows[^1].Average(l => l.Bounds.Top + .5 * l.Bounds.Height);
+        int pitch = (int)Math.Round((end - top) / (rows.Count - 1.5));
+        if (pitch is < 15 or > 56 || top + pitch * (rows.Count - 1) > h) return;
+        var grid = new OcrGridRecovery.Grid(edges.ToArray(), Enumerable.Range(0, rows.Count)
+            .Select(i => top - 1 + i * pitch).Prepend(1).ToArray());
+        var ordered = new List<TextLineRegion>();
+        var absent = new List<Strip>();
+        var anchors = new List<Strip>();
+        for (int r = 0; r < rows.Count; r++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (int c = 0; c < edges.Count - 1; c++)
+            {
+                var box = grid.Cell(c, r);
+                var hits = rows[r].Where(l => l.Bounds.IntersectsWith(box)).ToArray();
+                if (hits.Length > 1) return;
+                if (hits.Length == 1)
+                {
+                    var existing = hits[0];
+                    if (!((RectangleF)box).Contains(existing.Bounds)) return;
+                    ordered.Add(existing);
+                    if (r > 0 && anchors.Count < 5 && existing.Text.Length is >= 3 and <= 32 &&
+                        Crop(source, existing, box) is { } witness) anchors.Add(witness);
+                    continue;
+                }
+                if (r == 0) return;
+                var missing = new TextLineRegion { RecognitionClipBounds = box };
+                if (Crop(source, missing, box) is not { } strip)
+                {
+                    var bytes = TextRecognition.ReadPixels(source, box);
+                    if (System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(bytes.AsSpan())
+                        .IndexOfAnyExcept(BitConverter.ToInt32(bytes)) >= 0) return;
+                    continue;
+                }
+                if (strip.W > 80 || absent.Count >= 12) return;
+                absent.Add(strip);
+                ordered.Add(missing);
+            }
+        }
+        if (ordered.Count != lines.Count + absent.Count || anchors.Count < 2) return;
+        if (absent.Count > 0)
+        {
+            using var canvas = new Bitmap(672, Cell);
+            using var g = Graphics.FromImage(canvas);
+            using var format = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
+            using var font = IdentifyBandedFont(anchors.ToArray(), canvas, g, token);
+            if (font == null) return;
+            int Pair(char a, char b) => CellWidth(g, string.Concat(a, b), font) -
+                CellWidth(g, a.ToString(), font) - CellWidth(g, b.ToString(), font);
+            var maps = new Dictionary<(byte, byte), Atlas>();
+            var budget = new WorkBudget();
+            foreach (var s in absent)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!maps.TryGetValue((s.Paper, s.Pen), out var atlas))
+                {
+                    if (maps.Count >= 4) return;
+                    using var brush = new SolidBrush(Gray(s.Pen));
+                    atlas = MakeAtlas(font, TextRenderingHint.SystemDefault, s.Paper, brush, format, true);
+                    maps.Add((s.Paper, s.Pen), atlas);
+                }
+                var text = Decode(s, atlas, t => t.Length is >= 2 and <= 10 && t.All(char.IsAsciiLetterOrDigit) &&
+                    (!atlas.IdenticalStems || t.IndexOfAny(['I', 'l']) < 0) &&
+                    VerifyNativeInk(source, s, t, font, canvas, g, s.Row.RecognitionClipBounds), budget, token, Pair);
+                if (text == null || budget.Exhausted) return;
+                s.Row.Text = text;
+                s.Row.Bounds = s.Area;
+                s.Row.Words.Add(new TextWordRegion { Text = text, Bounds = s.Area });
+            }
+        }
+        if (lines.SequenceEqual(ordered)) return;
+        token.ThrowIfCancellationRequested();
+        lines.Clear();
+        lines.AddRange(ordered);
+        result.DetectedGrid = grid;
+        result.Text = string.Join(Environment.NewLine, ordered.Select(l => l.Text));
+    }
+}

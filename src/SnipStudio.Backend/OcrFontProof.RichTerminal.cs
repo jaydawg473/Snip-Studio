@@ -13,7 +13,7 @@ internal static partial class OcrFontProof
 {
     // Rich edit controls can use a different weight and ink for commands.
     // A uniform margin and a common grid must account for the entire pane.
-    // Only the row's type weight and color can vary. No shell syntax is inferred.
+    // A separately styled command can start the pane on its own grid.
     internal static bool TryRichTerminal(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         int w = source.Width, h = source.Height;
@@ -52,7 +52,7 @@ internal static partial class OcrFontProof
             first = -1; left = w; right = 0;
         }
         if (first >= 0 || rows.Count < 4 || rows.Count(r => r.Width > 60) < 3) return false;
-        int margin = rows.Min(r => r.Left);
+
         var paper = Color.FromArgb(bg);
         // Estimate the brush only to generate hypotheses. The full-color
         // comparison below includes bearings, separators and trailing ink.
@@ -73,107 +73,136 @@ internal static partial class OcrFontProof
         if (inks.Distinct().Count() != 2) return false;
         using var canvas = new Bitmap(95 * Cell, Cell);
         using var draw = Graphics.FromImage(canvas);
-        int attempts = 0;
-        foreach (var name in new[] { "Consolas", "Cascadia Mono", "Courier New", "Lucida Console" })
-        foreach (int size in Enumerable.Range(12, 13))
+        string[] families = ["Consolas", "Cascadia Mono", "Courier New", "Lucida Console"];
+        var full = ReadTerminalGrid(rows, inks, families);
+        if (full != null && Commit(full.Lines)) return true;
+        // If the opening command has its own brush, fit the output first.
+        // The command must then share its face family and exact horizontal
+        // origin. Its last cell scanline must abut the first output row.
+        if (inks.Skip(1).Any(ink => ink == inks[0])) return false;
+        var body = ReadTerminalGrid(rows.GetRange(1, rows.Count - 1), inks[1..], families);
+        if (body == null) return false;
+        var heading = ReadTerminalGrid([rows[0]], [inks[0]], [body.Family], body);
+        return heading != null && Commit([..heading.Lines, ..body.Lines]);
+
+        bool Commit(List<TextLineRegion> lines)
         {
+            if (!CoversOriginal(result, lines)) return false;
             token.ThrowIfCancellationRequested();
-            using var normal = new Font(name, size, GraphicsUnit.Pixel);
-            if (normal.Name != name) continue;
-            var measure = TextRenderer.MeasureText(draw, "M", normal, Size.Empty, CellFlags);
-            int pitch = measure.Width, step = measure.Height;
-            if (pitch < 7 || step > Cell-2*Pad || CellWidth(draw, "Wi ", normal) != pitch*3 ||
-                rows.Any(r => r.Height > step)) continue;
-            using var bold = new Font(normal, FontStyle.Bold);
-            var maps = new Dictionary<(Font, Color), Dictionary<string,char>>();
-            var key = new int[(pitch-2)*step];
-            string GlyphKey(byte[] data, int stride, int x, int y)
+            result.Lines.Clear();
+            result.Lines.AddRange(lines);
+            result.Text = string.Join(Environment.NewLine, lines.Select(l => l.Text));
+            result.IsCodeLayout = false;
+            return true;
+        }
+
+        TerminalGrid? ReadTerminalGrid(List<Rectangle> rows, Color[] inks, string[] families,
+            TerminalGrid? outputGrid = null)
+        {
+            int margin = rows.Min(r => r.Left);
+            int attempts = 0;
+            foreach (var name in families)
+            foreach (int size in Enumerable.Range(12, 13))
             {
-                for (int j = 0; j < step; j++)
-                    Buffer.BlockCopy(data, 4*((y+j)*stride+x+1), key, 4*j*(pitch-2), 4*(pitch-2));
-                return new string(MemoryMarshal.Cast<int,char>(key.AsSpan()));
-            }
-            for (int top = rows[0].Top; top >= Math.Max(2, rows[0].Bottom-step); top--)
-            {
-                int[] starts = rows.Select(r => top + (r.Top-top)/step*step).ToArray();
-                if (starts.Distinct().Count() != rows.Count || starts[^1]+step > h-2 ||
-                    rows.Where((r,i) => r.Bottom > starts[i]+step).Any()) continue;
-                for (int x0 = margin+1; x0 >= Math.Max(5, margin-pitch+1); x0--)
+                token.ThrowIfCancellationRequested();
+                using var normal = new Font(name, size, GraphicsUnit.Pixel);
+                if (normal.Name != name) continue;
+                var measure = TextRenderer.MeasureText(draw, "M", normal, Size.Empty, CellFlags);
+                int pitch = measure.Width, step = measure.Height;
+                if (pitch < 7 || step > Cell-2*Pad || CellWidth(draw, "Wi ", normal) != pitch*3 ||
+                    rows.Any(r => r.Height > step) || outputGrid is not null && size == outputGrid.Size) continue;
+                using var bold = new Font(normal, FontStyle.Bold);
+                var maps = new Dictionary<(Font, Color), Dictionary<string,char>>();
+                var key = new int[(pitch-2)*step];
+                string GlyphKey(byte[] data, int stride, int x, int y)
                 {
-                    if (++attempts > 200) return false;
-                    var lines = new List<TextLineRegion>();
-                    var weights = new Dictionary<Color,Font>();
-                    for (int i = 0; i < rows.Count; i++)
+                    for (int j = 0; j < step; j++)
+                        Buffer.BlockCopy(data, 4*((y+j)*stride+x+1), key, 4*j*(pitch-2), 4*(pitch-2));
+                    return new string(MemoryMarshal.Cast<int,char>(key.AsSpan()));
+                }
+                for (int top = rows[0].Top; top >= Math.Max(2, rows[0].Bottom-step); top--)
+                {
+                    int[] starts = rows.Select(r => top + (r.Top-top)/step*step).ToArray();
+                    if (outputGrid is not null && top + step != outputGrid.Top) continue;
+                    if (starts.Distinct().Count() != rows.Count || starts[^1]+step > h-2 ||
+                        rows.Where((r,i) => r.Bottom > starts[i]+step).Any()) continue;
+                    for (int x0 = margin+1; x0 >= Math.Max(5, margin-pitch+1); x0--)
                     {
-                        token.ThrowIfCancellationRequested();
-                        Rectangle row = rows[i];
-                        int y0 = starts[i], count = (row.Right-x0+pitch-2)/pitch;
-                        if (count is < 1 or > 180 || x0+pitch*count+2 > w-2) break;
-                        Color ink = inks[i];
-                        foreach (Font face in new[] { normal, bold })
+                        if (outputGrid is not null && x0 != outputGrid.Left) continue;
+                        if (++attempts > 200) return null;
+                        var lines = new List<TextLineRegion>();
+                        var weights = new Dictionary<Color,Font>();
+                        for (int i = 0; i < rows.Count; i++)
                         {
-                            if (weights.TryGetValue(ink, out var prior) && prior != face ||
-                                !weights.ContainsKey(ink) && weights.ContainsValue(face)) continue;
-                            if (!maps.TryGetValue((face, ink), out var map))
+                            token.ThrowIfCancellationRequested();
+                            Rectangle row = rows[i];
+                            int y0 = starts[i], count = (row.Right-x0+pitch-2)/pitch;
+                            if (count is < 1 or > 180 || x0+pitch*count+2 > w-2) break;
+                            Color ink = inks[i];
+                            foreach (Font face in new[] { normal, bold })
                             {
-                                maps[(face, ink)] = map = new(StringComparer.Ordinal);
+                                if (outputGrid != null && face.Style == outputGrid.Style) continue;
+                                if (weights.TryGetValue(ink, out var prior) && prior != face ||
+                                    !weights.ContainsKey(ink) && weights.ContainsValue(face)) continue;
+                                if (!maps.TryGetValue((face, ink), out var map))
+                                {
+                                    maps[(face, ink)] = map = new(StringComparer.Ordinal);
+                                    draw.Clear(paper);
+                                    for (int k = 0; k < 95; k++)
+                                        DrawCell(draw, ((char)(k+32)).ToString(), face, Pad+k*Cell, ink, paper);
+                                    draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+                                    byte[] glyphs = TextRecognition.ReadPixels(canvas);
+                                    for (int k = 0; k < 95; k++)
+                                        map.TryAdd(GlyphKey(glyphs, canvas.Width, Pad+k*Cell, Pad), (char)(k+32));
+                                }
+                                if (map.Count != 95) continue;
+                                char[] letters = new char[count];
+                                int j = 0;
+                                for (; j < count; j++)
+                                    if (!map.TryGetValue(GlyphKey(pixels, w, x0+j*pitch, y0), out letters[j])) break;
+                                if (j < count || letters[0] == ' ' || letters[^1] == ' ') continue;
+                                string text = new(letters);
+                                if (text.Contains("  ", StringComparison.Ordinal)) continue;
                                 draw.Clear(paper);
-                                for (int k = 0; k < 95; k++)
-                                    DrawCell(draw, ((char)(k+32)).ToString(), face, Pad+k*Cell, ink, paper);
+                                DrawCell(draw, text, face, Pad, ink, paper);
                                 draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
-                                byte[] glyphs = TextRecognition.ReadPixels(canvas);
-                                for (int k = 0; k < 95; k++)
-                                    map.TryAdd(GlyphKey(glyphs, canvas.Width, Pad+k*Cell, Pad), (char)(k+32));
+                                var box = new Rectangle(Pad-2, Pad, count*pitch+4, step);
+                                var proof = TextRecognition.ReadPixels(canvas, box);
+                                if (row.Left < x0-2 || row.Right > x0+count*pitch+2 ||
+                                    !Enumerable.Range(0,step).All(y => pixels.AsSpan(4*((y0+y)*w+x0-2), box.Width*4)
+                                        .SequenceEqual(proof.AsSpan(4*y*box.Width, box.Width*4)))) continue;
+                                var line = new TextLineRegion { Bounds = row, Text = text };
+                                int column = 0;
+                                foreach (string word in text.Split(' '))
+                                {
+                                    int begin = x0+column*pitch, end = begin+word.Length*pitch;
+                                    Rectangle bounds = Rectangle.Empty;
+                                    for (int y = row.Top; y < row.Bottom; y++)
+                                    for (int x = begin-1; x <= end; x++)
+                                        if (At(x,y) != bg)
+                                        {
+                                            var p = new Rectangle(x,y,1,1);
+                                            bounds = bounds.IsEmpty ? p : Rectangle.Union(bounds,p);
+                                        }
+                                    if (bounds.IsEmpty) return null;
+                                    line.Words.Add(new TextWordRegion { Text = word, Bounds = bounds });
+                                    column += word.Length+1;
+                                }
+                                lines.Add(line);
+                                weights[ink] = face;
+                                break;
                             }
-                            if (map.Count != 95) continue;
-                            char[] letters = new char[count];
-                            int j = 0;
-                            for (; j < count; j++)
-                                if (!map.TryGetValue(GlyphKey(pixels, w, x0+j*pitch, y0), out letters[j])) break;
-                            if (j < count || letters[0] == ' ' || letters[^1] == ' ') continue;
-                            string text = new(letters);
-                            if (text.Contains("  ", StringComparison.Ordinal)) continue;
-                            draw.Clear(paper);
-                            DrawCell(draw, text, face, Pad, ink, paper);
-                            draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
-                            var box = new Rectangle(Pad-2, Pad, count*pitch+4, step);
-                            var proof = TextRecognition.ReadPixels(canvas, box);
-                            if (row.Left < x0-2 || row.Right > x0+count*pitch+2 ||
-                                !Enumerable.Range(0,step).All(y => pixels.AsSpan(4*((y0+y)*w+x0-2), box.Width*4)
-                                    .SequenceEqual(proof.AsSpan(4*y*box.Width, box.Width*4)))) continue;
-                            var line = new TextLineRegion { Bounds = row, Text = text };
-                            int column = 0;
-                            foreach (string word in text.Split(' '))
-                            {
-                                int begin = x0+column*pitch, end = begin+word.Length*pitch;
-                                Rectangle bounds = Rectangle.Empty;
-                                for (int y = row.Top; y < row.Bottom; y++)
-                                for (int x = begin-1; x <= end; x++)
-                                    if (At(x,y) != bg)
-                                    {
-                                        var p = new Rectangle(x,y,1,1);
-                                        bounds = bounds.IsEmpty ? p : Rectangle.Union(bounds,p);
-                                    }
-                                if (bounds.IsEmpty) return false;
-                                line.Words.Add(new TextWordRegion { Text = word, Bounds = bounds });
-                                column += word.Length+1;
-                            }
-                            lines.Add(line);
-                            weights[ink] = face;
-                            break;
+                            if (lines.Count != i+1) break;
                         }
-                        if (lines.Count != i+1) break;
+                        if (lines.Count == rows.Count)
+                            return new(lines, name, size, x0, top, weights[inks[0]].Style);
                     }
-                    if (lines.Count != rows.Count || !CoversOriginal(result, lines)) continue;
-                    token.ThrowIfCancellationRequested();
-                    result.Lines.Clear();
-                    result.Lines.AddRange(lines);
-                    result.Text = string.Join(Environment.NewLine, lines.Select(l => l.Text));
-                    result.IsCodeLayout = false;
-                    return true;
                 }
             }
+            return null;
         }
-        return false;
     }
+
+    private sealed record TerminalGrid(List<TextLineRegion> Lines, string Family, int Size,
+        int Left, int Top, FontStyle Style);
 }

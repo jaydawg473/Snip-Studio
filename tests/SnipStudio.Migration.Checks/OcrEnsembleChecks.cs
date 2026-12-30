@@ -59,6 +59,17 @@ internal static partial class Program
         Check(mapped.Words.Single().Bounds.ToRectangle() == area &&
             !Engine.MapReviewRows(sheet, response with { Panel = null }).Any(), "Map worker coordinates into source pixels only for a matching sheet");
         var primary = new SnipStudio.TextRecognitionResult { Available = true };
+        var weakRow = row with { Confidence = .88, Words = [new Engine.Word("Valid", box, [2])] };
+        var weakResponse = response with { Rows = [weakRow] };
+        var weakSample = new SnipStudio.TextRecognitionResult { Available = true };
+        weakSample.Lines.Add(InterruptedLine("Valid", area, ("Valid", area)));
+        Engine.RememberWeakTokens(weakSample, sheet, weakResponse, default);
+        Check(!Engine.MapReviewRows(sheet, weakResponse).Any() &&
+            OcrUncertainty.Find(weakSample.Lines, weakSample).Single() is { Start: 2, SuggestedWord: null },
+            "Weak short reads can flag an existing character without becoming a correction");
+        weakSample.Lines[0].Text = weakSample.Lines[0].Words[0].Text = "Valld";
+        Check(OcrUncertainty.Find(weakSample.Lines, weakSample).Count == 0,
+            "A weak read cannot suggest an alternative when the final word changed");
         var another = mapped with { Agreement = 1 };
         Check(!Engine.InsertVerifiedRegion(primary, area, [mapped], [another, another]),
             "One repeated object cannot vote twice");

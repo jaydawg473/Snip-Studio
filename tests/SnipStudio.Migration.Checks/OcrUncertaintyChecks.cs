@@ -32,6 +32,13 @@ internal static partial class Program
             review.Format(false, [], []) == row.Text && session.PrepareRecognizedTextForCopy(snap) == row.Text &&
             session.Revision == baseline.Revision && session.AnnotationCount == 0,
             "Only explicit review changes a copy and it preserves numbers, repeated words and source pixels");
+        result.ReviewReads.Add(("fike", row.Words[2].Bounds, [0]));
+        var mixed = new OcrSnapshot(session, baseline.ImageIdentity, baseline.Revision, result);
+        var mixedReview = session.PrepareCopyReview(mixed);
+        Check(mixed.UncertainCharacters.Count == 3 && mixed.UncertainCharacters[0].SuggestedWord == null &&
+            mixedReview.Suggestions.Count == 1 && mixedReview.Suggestions[0].Start == 11 &&
+            mixedReview.Format(false, [], [0]) == "open the file fike 750 KB",
+            "A weak neighboring character does not duplicate a suggestion or create a no-op checkbox");
         result.ReviewReads.Add(("fine", row.Words[2].Bounds, null));
         Check(OcrUncertainty.Find(result.Lines, result).All(c => c.SuggestedWord == null),
             "Conflicting letter suggestions cannot pick a winner");

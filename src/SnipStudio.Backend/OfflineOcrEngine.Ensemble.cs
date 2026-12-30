@@ -75,6 +75,7 @@ internal static partial class OfflineOcrEngine
                 var response = await ReadLocalResponseAsync<Response>(root, host, request, token).ConfigureAwait(false);
                 primary.IndependentRegions += sheet.Slots.Length;
                 independent.AddRange(MapReviewRows(sheet, response));
+                RememberWeakTokens(primary, sheet, response, token);
             }
         }
         RememberReadings(primary, independent, token);
@@ -248,12 +249,36 @@ internal static partial class OfflineOcrEngine
         return new(new Size(width, height), pixels, tiles.Select(t => t.Slot).ToArray(), tiles.Select(t => t.Source).ToArray());
     }
 
-    internal static IEnumerable<Row> MapReviewRows(ReviewSheet sheet, Response? response)
+    // Averaging one weak character into a short label can drop the whole row below
+    // the correction threshold. Keep only the weak offsets for matching words.
+    // These observations cannot vote for an edit or supply a suggested spelling.
+    internal static void RememberWeakTokens(NativeResult primary, ReviewSheet sheet, Response? response,
+        CancellationToken token)
+    {
+        HashSet<string>? originals = null;
+        foreach (var row in MapReviewRows(sheet, response, weakOnly: true))
+        {
+            token.ThrowIfCancellationRequested();
+            originals ??= primary.Lines.SelectMany(line => line.Words).Select(w => w.Text).ToHashSet(StringComparer.Ordinal);
+            foreach (var word in row.Words)
+            {
+                if (primary.WeakReadings.Count >= 512) return;
+                if (word.Weak is { Length: > 0 and <= 128 } && originals.Contains(word.Text))
+                    primary.WeakReadings.Add((word.Text, word.Bounds.ToRectangle(), word.Weak));
+            }
+        }
+    }
+
+    internal static IEnumerable<Row> MapReviewRows(ReviewSheet sheet, Response? response, bool weakOnly = false)
     {
         var frame = new Rectangle(Point.Empty, sheet.Size);
         if (response is not { Kind: "sparse-column", Rows.Length: > 0 and <= MaximumSparseRows } ||
             response.Panel?.ToRectangle() != frame) yield break;
-        foreach (var row in AgreeingRows(response.Rows))
+        var rows = weakOnly ? response.Rows.Where(row => row?.Bounds != null && row.Agreement >= 2 &&
+            row.Confidence is >= .75 and < .95 && row.Text is { Length: > 0 and <= 512 } &&
+            !row.Text.Any(char.IsControl) && row.Words is { Length: > 0 and <= 128 } &&
+            row.Words.Any(word => word?.Weak is { Length: > 0 })) : AgreeingRows(response.Rows);
+        foreach (var row in rows)
         {
             int i = Array.FindIndex(sheet.Slots, s => ((RectangleF)s).Contains(row.Bounds.ToRectangle()));
             if (i < 0) continue;
