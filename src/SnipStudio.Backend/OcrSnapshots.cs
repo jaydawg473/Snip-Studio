@@ -104,6 +104,7 @@ public sealed class OcrSnapshot
             Language = Language, Message = Message, TextAngle = TextAngle,
             RecoveryPasses = RecoveryPasses, WasResized = WasResized, HasUncertainClippedText = HasUncertainClippedText,
             DetectedGrid = result.DetectedGrid, IndependentRegions = IndependentRegions, RetriedRegions = RetriedRegions,
+            HasVerifiedSwitches = result.HasVerifiedSwitches,
             IsCaptionedDialog = result.IsCaptionedDialog
         };
         native.ProtectedGraphics.AddRange(result.ProtectedGraphics);
@@ -150,8 +151,11 @@ public sealed class OcrSnapshot
 
     private static IEnumerable<NativeLine> VerticalReadingOrder(NativeOcrResult result, out bool form)
     {
-        form = false;
+        // The switch detector has already paired each state with its
+        // title. Treat them as independent controls during Copy All.
+        form = result.HasVerifiedSwitches;
         var lines = result.Lines;
+        if (form) return lines;
         if (lines.Count is < 2 or > 4096 ||
             (result.TextAngle is double angle && (!double.IsFinite(angle) || Math.Abs(angle) > 2)))
             return lines;

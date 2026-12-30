@@ -201,6 +201,12 @@ internal static partial class Program
         CheckRadioControls();
         CheckEditFields();
         CheckInterfaceRows();
+        CheckCommandGlyphs();
+        CheckButtonRows();
+        CheckActionStrip();
+        CheckEndControls();
+        CheckSyntaxRows();
+        CheckCardOrder();
         CheckTextPane();
         CheckNumericControls();
         CheckItalicRuns();

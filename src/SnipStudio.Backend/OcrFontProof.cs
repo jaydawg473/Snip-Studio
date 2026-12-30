@@ -114,7 +114,12 @@ internal static partial class OcrFontProof
             RecoverNumericControls(result, source, token);
             RecoverEditFields(result, source, token);
             RecoverInterfaceRows(result, source, token);
+            ProtectCommandGlyphs(result, source, token);
+            RecoverActionStrip(result, source, token);
+            RecoverEndControls(result, source, token);
             OrderNativeControls(result, source, token);
+            RecoverSyntaxRows(result, source, token);
+            OrderMessageAndAgenda(result, source, token);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or ExternalException)
         {

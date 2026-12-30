@@ -55,6 +55,31 @@ internal static partial class Program
         variant[7 * 4] ^= 1;
         Check(!MarkerMatches(), "A single-channel variation cannot substitute for a rendered shade");
 
+        // Exercise both GDI+ coverage states without relying on which
+        // Windows font cache happens to generate the page on this run.
+        var tile = ramp.Concat(ramp).Concat(ramp).ToArray();
+        var ink = new Rectangle(0, 0, 16, 3);
+        var pixels = tile.ToArray();
+        void Shade(int at, int index) => Array.Copy(ramp, 4 * index, pixels, 4 * at, 4);
+        Shade(18, 3);
+        Shade(23, 8);
+        Check(OcrFontProof.MatchesPairedCoverage(pixels, tile, 16, ink, 0, 9, prefix: true) &&
+            !OcrFontProof.MatchesPairedCoverage(pixels, tile, 16, ink, 0, 7, prefix: true) &&
+            !OcrFontProof.TransfersMarkerInk(pixels, tile, 16, ink, 0, 9),
+            "Both sides of the same identifier prefix can round one level without touching a digit");
+        Shade(27, 12);
+        Check(!OcrFontProof.MatchesPairedCoverage(pixels, tile, 16, ink, 0, 9, prefix: true),
+            "A change outside the initial glyph rejects the entire proposed label");
+        pixels = tile.ToArray();
+        Shade(9, 8);
+        Shade(23, 8);
+        Check(OcrFontProof.TransfersMarkerInk(pixels, tile, 16, ink, 6, 11) &&
+            !OcrFontProof.TransfersMarkerInk(pixels, tile, 16, ink, 8, 11),
+            "An antialiased diagonal can transfer one shade across neighboring rows only within a marker");
+        Shade(23, 6);
+        Check(!OcrFontProof.TransfersMarkerInk(pixels, tile, 16, ink, 6, 11),
+            "A marker cannot gain coverage on both pixels");
+
         var label = ramp.Concat(ramp).ToArray();
         Array.Copy(ramp, 15 * 4, label, 11 * 4, 4);
         var edge = label.ToArray();

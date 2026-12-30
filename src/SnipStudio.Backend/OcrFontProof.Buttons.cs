@@ -12,11 +12,12 @@ internal static partial class OcrFontProof
 {
     // A themed dialog can use a different text rasterizer for the footer.
     // Locate closed button frames independently of any OCR hint, then require
-    // a complete, unambiguous render of the centered monochrome caption.
-    private static void RecoverButtonLabels(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    // a complete, unambiguous render of the centered caption.
+    internal static void RecoverButtonLabels(TextRecognitionResult result, Bitmap source, CancellationToken token)
     {
         if (result.DetectedGrid != null || result.IsCodeLayout || result.Lines.Count is < 2 or > 40 ||
             source.Width is < 64 or > 3200 || source.Height < 48) return;
+        token.ThrowIfCancellationRequested();
         int width = source.Width, height = Math.Min(source.Height, 144);
         int offset = source.Height - height;
         var pixels = TextRecognition.ReadPixels(source, new Rectangle(0, offset, width, height));
@@ -41,12 +42,13 @@ internal static partial class OcrFontProof
                     !Enumerable.Range(left,right-left+1).All(i => At(i,bottom) == border)) continue;
                 // Inset past the beveled corners and keep edits inside the frame.
                 var box = Rectangle.FromLTRB(left+4,offset+y+4,right-3,offset+bottom-3);
-                if (result.Lines.Any(l => l.Bounds.IntersectsWith(box) || l.ExcludedGraphicBounds.IntersectsWith(box)) ||
+                if (result.Lines.Any(l => l.Bounds.IntersectsWith(box) || l.ExcludedGraphicBounds.IntersectsWith(box) ||
+                    l.RecognitionClipBounds.IntersectsWith(box)) ||
                     result.ProtectedGraphics.Any(r => r.IntersectsWith(box)) ||
                     captions.Any(s => s.Area.IntersectsWith(box))) continue;
                 var row = new TextLineRegion { Text = "", RecognitionClipBounds = box };
                 if (Crop(source,row,box) is not { } strip || strip.W < 9 || strip.H < 7 ||
-                    strip.Paper - strip.Pen < 90 || strip.Ink.Any(v => v != strip.Paper && v != strip.Pen) ||
+                    strip.Paper - strip.Pen < 90 ||
                     Math.Abs(strip.Area.Left + strip.Area.Right - box.Left - box.Right) > 8 ||
                     Math.Abs(strip.Area.Top + strip.Area.Bottom - box.Top - box.Bottom) > box.Height/3) continue;
                 captions.Add(strip);
@@ -54,29 +56,31 @@ internal static partial class OcrFontProof
             }
         }
         if (captions.Count == 0) return;
-        const TextRenderingHint mode = TextRenderingHint.SingleBitPerPixelGridFit;
-        using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
-        fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        using var fmt = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         using var standard = StringFormat.GenericDefault;
         using var canvas = new Bitmap(captions.Max(s => s.W)+64,Cell);
         using var g = Graphics.FromImage(canvas);
-        g.TextRenderingHint = mode;
-        var atlases = new Dictionary<(int,byte,byte),Atlas>();
+        var atlases = new Dictionary<(int,byte,byte,TextRenderingHint),Atlas>();
+        var buffer = new AtlasBuffer();
         var budget = new WorkBudget();
         var recovered = new List<TextLineRegion>();
         foreach (var strip in captions)
         {
+            bool shaded = strip.Ink.Any(v => v != strip.Paper && v != strip.Pen);
+            var mode = shaded ? TextRenderingHint.ClearTypeGridFit : TextRenderingHint.SingleBitPerPixelGridFit;
+            g.TextRenderingHint = mode;
+            TextLineRegion? winner = null;
             using var brush = new SolidBrush(Gray(strip.Pen));
             foreach (int size in Enumerable.Range(10,17).OrderBy(n => Math.Abs(n-strip.H*1.25)))
             {
                 token.ThrowIfCancellationRequested();
                 if (budget.Exhausted || strip.H < size*.55 || strip.H > size*1.15) continue;
                 using var font = new Font("Segoe UI",size,GraphicsUnit.Pixel);
-                var key = (size,strip.Paper,strip.Pen);
+                var key = (size,strip.Paper,strip.Pen,mode);
                 if (!atlases.TryGetValue(key,out var atlas))
                 {
-                    if (atlases.Count >= 24) continue;
-                    atlas = MakeAtlas(font,mode,strip.Paper,brush,fmt);
+                    if (atlases.Count >= 24) { winner = null; break; }
+                    atlas = MakeAtlas(font,mode,strip.Paper,brush,fmt,buffer:buffer);
                     atlases.Add(key,atlas);
                 }
                 bool Matches(string text, StringFormat layout)
@@ -88,6 +92,23 @@ internal static partial class OcrFontProof
                     var area = Bounds(rendered,canvas.Width,0,canvas.Width,strip.Paper);
                     if (area.Size != strip.Area.Size || area.Right >= canvas.Width-1 || area.Bottom >= Cell-1)
                         return false;
+                    if (shaded)
+                    {
+                        // The green mask locates glyphs. Check every channel
+                        // through the whole inset, including ClearType fringes
+                        // and blank margins where an icon could be hiding.
+                        var box = Rectangle.Round(strip.Row.RecognitionClipBounds);
+                        int paper = Gray(strip.Paper).ToArgb();
+                        for (int y = box.Top; y < box.Bottom; y++)
+                        for (int x = box.Left; x < box.Right; x++)
+                        {
+                            int u = x - strip.Area.X + area.X, v = y - strip.Area.Y + area.Y;
+                            int expected = (uint)u < canvas.Width && (uint)v < Cell
+                                ? BitConverter.ToInt32(rendered,4*(v*canvas.Width+u)) : paper;
+                            if (BitConverter.ToInt32(pixels,4*((y-offset)*width+x)) != expected) return false;
+                        }
+                        return true;
+                    }
                     for (int y = 0; y < strip.H; y++)
                     for (int x = 0; x < strip.W; x++)
                         if (rendered[4*((area.Y+y)*canvas.Width+area.X+x)+1] != strip.Ink[y*strip.W+x])
@@ -96,15 +117,23 @@ internal static partial class OcrFontProof
                 }
                 // The default layout includes a fractional side bearing that
                 // can shift individual letters relative to typographic layout.
-                string? value = Decode(strip,atlas,s => Matches(s,fmt) || Matches(s,standard),budget,token);
-                if (value == null || budget.Exhausted || value.Count(char.IsLetter) < 2 ||
-                    Words(strip,value,font,g,fmt) is not { Count: > 0 } words) continue;
-                strip.Row.Text = value;
-                strip.Row.Bounds = strip.Area;
-                strip.Row.Words.AddRange(words);
-                recovered.Add(strip.Row);
-                break;
+                bool matched = false;
+                string? value = Decode(strip,atlas,s =>
+                {
+                    if (!Matches(s,fmt) && !Matches(s,standard)) return false;
+                    matched = true;
+                    return true;
+                },budget,token);
+                if (budget.Exhausted || matched && value == null) { winner = null; break; }
+                if (value == null) continue;
+                if (winner != null && winner.Text != value || value.Count(char.IsLetter) < 2 ||
+                    Words(strip,value,font,g,fmt) is not { Count: > 0 } words) { winner = null; break; }
+                winner = new TextLineRegion { Text = value, Bounds = strip.Area,
+                    RecognitionClipBounds = strip.Row.RecognitionClipBounds };
+                winner.Words.AddRange(words);
+                if (!shaded) break;
             }
+            if (winner != null) recovered.Add(winner);
         }
         token.ThrowIfCancellationRequested();
         if (recovered.Count == 0) return;

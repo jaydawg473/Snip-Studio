@@ -157,10 +157,28 @@ internal static partial class OcrFontProof
                                 if (y != s.H)
                                 {
                                     if (mode != TextRenderingHint.AntiAlias) continue;
+                                    int Edge(int end) => Pad - r.Left + (int)g.MeasureString(text[..end], font, 4096, format).Width;
                                     if (text == s.Row.Text)
                                     {
-                                        if (!text.All(c => char.IsAsciiLetter(c) || c is '.' or ' ') ||
-                                            !MatchesNativeLetterEdge(data[i], bytes, stride, r, paper[i].ToArgb())) continue;
+                                        bool label = text.All(c => char.IsAsciiLetter(c) || c is '.' or ' ') &&
+                                            MatchesNativeLetterEdge(data[i], bytes, stride, r, paper[i].ToArgb());
+                                        // Unhinted glyph coverage can round differently on the
+                                        // two sides of a letter. Keep this exception inside a
+                                        // single existing prefix and compare all digits exactly.
+                                        if (!label)
+                                        {
+                                            if (text.Length < 3 || !char.IsAsciiLetter(text[0]) ||
+                                                !text[1..].All(char.IsAsciiDigit) || --renders < 0) continue;
+                                            // A short code may not sample all 16 levels. Use
+                                            // the same font and brushes for a reference ramp.
+                                            g.Clear(paper[i]);
+                                            g.DrawString("AaBbWw0123456789", font, brush, Pad, Pad + offset, format);
+                                            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+                                            var ramp = TextRecognition.ReadPixels(canvas,
+                                                new Rectangle(0, 0, Math.Min(canvas.Width, 220), Cell));
+                                            if (!MatchesPairedCoverage(data[i], bytes, stride, r, 0, Edge(1),
+                                                prefix: true, ramp)) continue;
+                                        }
                                     }
                                     else
                                     {
@@ -171,7 +189,6 @@ internal static partial class OcrFontProof
                                             !text.StartsWith(s.Row.Text + " ", StringComparison.Ordinal) ||
                                             !char.IsPunctuation(text[at]) || !text[(at + 1)..].All(char.IsAsciiDigit))
                                             continue;
-                                        int Edge(int end) => Pad - r.Left + (int)g.MeasureString(text[..end], font, 4096, format).Width;
                                         if (!TransfersMarkerInk(data[i], bytes, stride, r, Edge(at), Edge(at + 1))) continue;
                                     }
                                 }
@@ -232,15 +249,25 @@ internal static partial class OcrFontProof
             Math.Abs(((shade >> 16) & 255) - ((paper >> 16) & 255)) is >= 1 and <= 9;
     }
 
-    // GDI+ may redistribute a single coverage level between two adjacent
-    // pixels of an antialiased diagonal. Require the exact 16-color ramp of
-    // the rendered cell, opposite one-step changes in the same row and no
-    // change to the ink footprint, foreground, background or any other pixel.
+    // The two sampled shades can move along a slanted stroke. Require
+    // opposite steps within the mark. Never accept a difference in the
+    // appended digits, background, solid ink, alpha or another channel.
     internal static bool TransfersMarkerInk(byte[] actual, byte[] rendered, int stride, Rectangle ink,
-        int left, int right)
+        int left, int right) => MatchesPairedCoverage(actual, rendered, stride, ink, left, right, prefix: false);
+
+    internal static bool MatchesPairedCoverage(byte[] actual, byte[] rendered, int stride, Rectangle ink,
+        int left, int right, bool prefix, byte[]? reference = null)
     {
         if (left < 0 || right > ink.Width || right - left < 2) return false;
         var colors = new HashSet<int>();
+        if (reference != null)
+        {
+            for (int k = 0; k < reference.Length; k += 4)
+            {
+                colors.Add(BitConverter.ToInt32(reference, k));
+                if (colors.Count > 16) return false;
+            }
+        }
         int first = -1, second = -1;
         int Expected(int n) => BitConverter.ToInt32(rendered,
             4 * ((ink.Top + n / ink.Width) * stride + ink.Left + n % ink.Width));
@@ -253,10 +280,18 @@ internal static partial class OcrFontProof
             int x = n % ink.Width;
             if (x < left || x >= right || second >= 0) return false;
             if (first < 0) first = n;
-            else if (n == first + 1 && x > left) second = n;
-            else return false;
+            else second = n;
         }
         if (second < 0 || colors.Count != 16) return false;
+        int dx = Math.Abs(second % ink.Width - first % ink.Width);
+        int dy = second / ink.Width - first / ink.Width;
+        if (prefix)
+        {
+            if (dy != 0 || dx < 3 || first % ink.Width >= left + (right - left) / 2 ||
+                second % ink.Width < left + (right - left) / 2 || first < ink.Width ||
+                second >= (ink.Height - 1) * ink.Width) return false;
+        }
+        else if (!(dy == 0 && dx == 1 || dy == 1 && dx is 1 or 2)) return false;
         var ramp = colors.OrderBy(rgb => (rgb >> 8) & 255).ToArray();
         if (ramp.Select(rgb => (rgb >> 8) & 255).Distinct().Count() != ramp.Length) return false;
         int Step(int n)
@@ -265,6 +300,6 @@ internal static partial class OcrFontProof
             return a is > 0 and < 15 && b is > 0 and < 15 ? b - a : 0;
         }
         int delta = Step(first);
-        return Math.Abs(delta) == 1 && Step(second) == -delta;
+        return Math.Abs(delta) == 1 && Step(second) == (prefix ? delta : -delta);
     }
 }
