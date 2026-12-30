@@ -211,13 +211,14 @@ internal static partial class Program
 
     private static void CheckPairedLabelWords()
     {
-        using var image=new Bitmap(360,125);
+        using var image=new Bitmap(360,182);
         using var face=new Font("Tahoma",15,GraphicsUnit.Pixel);
         var read=new TextRecognitionResult { Available=true };
         // Both corrections, neither, and either one independently. A real
         // numeric range and a real undashed code must remain selectable.
         (string First,string Last)[] printed=
-            [("D-03","D-09"),("D03","0-09"),("D-03","0-09"),("D03","D-09")];
+            [("D-03","D-09"),("D03","0-09"),("D-03","0-09"),("D03","D-09"),
+             ("I-1","I-09"),("I-I","1-09"),("I-1","1-09"),("I-I","I-09")];
         const string input="D03  /   0-09";
         using (var g=Graphics.FromImage(image))
         {
@@ -226,7 +227,7 @@ internal static partial class Program
             for (int i=0;i<printed.Length;i++)
             {
                 int y=9+20*i;
-                var line=new TextLineRegion { Text=input };
+                var line=new TextLineRegion { Text=i<4 ? input : "I-I  /   1-09" };
                 void Word(int x,string value,string hint)
                 {
                     g.DrawString(value,face,Brushes.Black,x,y);
@@ -234,9 +235,9 @@ internal static partial class Program
                     line.Words.Add(new TextWordRegion { Text=hint,Bounds=bounds });
                     line.Bounds=line.Bounds.IsEmpty ? bounds : RectangleF.Union(line.Bounds,bounds);
                 }
-                Word(24,printed[i].First,"D03");
+                Word(24,printed[i].First,i<4 ? "D03" : "I-I");
                 Word(93,"/","/");
-                Word(145,printed[i].Last,"0-09");
+                Word(145,printed[i].Last,i<4 ? "0-09" : "1-09");
                 read.Lines.Add(line);
             }
             g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
@@ -325,8 +326,48 @@ internal static partial class Program
         }
     }
 
+    private static void CheckLabelWordMargin()
+    {
+        // A neighboring character can extend one blue sample to the left
+        // of its native box. The disputed identifier still needs a complete
+        // two-pixel margin. A shift inside the margin must stop the repair.
+        foreach (bool inside in new[] { false,true })
+        {
+            using var image=new Bitmap(340,48);
+            using var font=new Font("Tahoma",13,GraphicsUnit.Pixel);
+            var line=new TextLineRegion { Text="I-5 and 1-2 to" };
+            using (var g=Graphics.FromImage(image))
+            {
+                g.Clear(Color.White);
+                g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+                void Word(int x,int width,string printed,string hint)
+                {
+                    g.DrawString(printed,font,Brushes.Black,x,10);
+                    var bounds=new RectangleF(x,11,width,16);
+                    line.Words.Add(new TextWordRegion { Text=hint,Bounds=bounds });
+                    line.Bounds=line.Bounds.IsEmpty ? bounds : RectangleF.Union(line.Bounds,bounds);
+                }
+                Word(12,28,"I-5","I-5");
+                Word(70,29,"and","and");
+                Word(132,24,"I-2","1-2");
+                Word(159,22,"to","to");
+            }
+            image.SetPixel(inside ? 157 : 158,16,Color.FromArgb(255,255,224));
+            var read=new TextRecognitionResult { Available=true,Text=line.Text,RawText=line.Text };
+            read.Lines.Add(line);
+            var original=line.Words[2].Bounds;
+            OcrFontProof.RecoverInterfaceRows(read,image,default);
+            Check(read.RawText=="I-5 and 1-2 to" && line.Words[2].Bounds==original &&
+                line.Words[2].Text==(inside ? "1-2" : "I-2") &&
+                line.Text==(inside ? read.RawText : "I-5 and I-2 to") && read.Text==line.Text,
+                "Only the shared edge of a confirmed neighboring word can sit outside the identifier proof");
+        }
+    }
+
     private static void CheckInterfaceRows()
     {
+        CheckLabelWordMargin();
+        CheckChecklistMark();
         CheckLabelPrefixRounding();
         CheckPairedLabelWords();
         CheckIsolatedLabelWords();

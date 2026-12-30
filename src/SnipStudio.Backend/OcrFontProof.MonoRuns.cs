@@ -775,11 +775,59 @@ internal static partial class OcrFontProof
         return null;
     }
 
+    // The raster cache can change glyphs independently between two
+    // draws. Two triplets may therefore move in the same direction.
+    // Still require one letter and one symbol at most, and the same
+    // single interior symbol that must survive the full glyph check.
+    internal static bool ClassifyConsoleEdges(string text, float pitch, int height,
+        List<(int Y,int Subpixel,int Step)> changes, out int interior, out List<(int X,int Y)> samples)
+    {
+        samples=[];
+        interior=-1;
+        if (changes.Count is 0 or >9 || !(pitch>0) || !float.IsFinite(pitch)) return false;
+        int letter=-1,symbol=-1;
+        for (int i=0;i<changes.Count;)
+        {
+            var first=changes[i];
+            int end=i+1;
+            while (end<changes.Count && changes[end].Y==first.Y &&
+                changes[end].Subpixel==changes[end-1].Subpixel+1) end++;
+            int left=first.Subpixel/3,right=changes[end-1].Subpixel/3;
+            int col=(int)Math.Floor((left-Pad)/pitch);
+            if ((uint)col>=text.Length || (int)Math.Floor((right-Pad)/pitch)!=col ||
+                text[col] is ' ' or 'I' or 'l' or '|' || char.IsAsciiDigit(text[col]) ||
+                first.Y<=0 || first.Y>=height-1) return false;
+            if (end-i==3 && first.Step is -1 or 1 && changes[i+1].Step==first.Step &&
+                changes[i+2].Step==first.Step)
+            {
+                if (char.IsAsciiLetter(text[col]))
+                {
+                    if (letter>=0) return false;
+                    letter=col;
+                }
+                else
+                {
+                    if (symbol>=0) return false;
+                    symbol=col;
+                }
+                samples.Add(((first.Subpixel+1)/3,first.Y));
+            }
+            else
+            {
+                if (interior>=0 || left!=right || char.IsAsciiLetter(text[col])) return false;
+                interior=col;
+            }
+            i=end;
+        }
+        return interior>=0 && (symbol<0 || symbol==interior);
+    }
+
+
     // ClearType rounds each glyph independently. A changed coverage
     // sample moves three consecutive subpixels by one palette level.
     // Check each full triplet against the rendered row, including the
     // neighboring pixel when the triplet straddles a pixel boundary.
-    // Two triplets must still be on different glyphs in opposite directions.
+    // A second triplet must belong to the other glyph, with either direction.
     private static (TextLineRegion Line,float X,float Last)? ConfirmConsoleFringes(
         TextRecognitionResult native,Bitmap source,Strip run,HashSet<string> support,Font font,
         StringFormat format,List<PhaseGlyph> glyphs,float pitch,MonoRaster raster,List<EdgeShade> edges,
@@ -844,51 +892,16 @@ internal static partial class OcrFontProof
                 }
             }
         }
+        if (!ClassifyConsoleEdges(text,pitch,run.H,changes,out int interior,out var samples)) return null;
         var corrected=(byte[])run.Ink.Clone();
-        int direction=0,letter=-1,symbol=-1,interior=-1;
-        for (int i=0;i<changes.Count;)
+        foreach (var (x,y) in samples)
         {
-            var first=changes[i];
-            int end=i+1;
-            while (end<changes.Count && changes[end].Y==first.Y &&
-                changes[end].Subpixel==changes[end-1].Subpixel+1) end++;
-            int left=first.Subpixel/3,right=changes[end-1].Subpixel/3;
-            int col=(int)Math.Floor((left-Pad)/pitch);
-            if ((uint)col>=text.Length || (int)Math.Floor((right-Pad)/pitch)!=col ||
-                text[col] is ' ' or 'I' or 'l' or '|' || first.Y<=0 || first.Y>=run.H-1) return null;
-            if (end-i==3 && Math.Abs(first.Step)==1 && changes[i+1].Step==first.Step &&
-                changes[i+2].Step==first.Step)
-            {
-                if (direction==first.Step) return null;
-                direction=first.Step;
-                if (char.IsAsciiLetter(text[col]))
-                {
-                    if (letter>=0) return null;
-                    letter=col;
-                }
-                else
-                {
-                    if (symbol>=0) return null;
-                    symbol=col;
-                }
-                int x=(first.Subpixel+1)/3;
-                int pixel=first.Y*run.W+x-box.Left;
-                byte value=reference[4*((box.Top+first.Y)*width+x)+1];
-                if (!SameInk(corrected[pixel],value,run)) return null;
-                corrected[pixel]=value;
-            }
-            else
-            {
-                if (interior>=0 || left!=right || char.IsAsciiLetter(text[col])) return null;
-                interior=col;
-            }
-            i=end;
+            int pixel=y*run.W+x-box.Left;
+            byte value=reference[4*((box.Top+y)*width+x)+1];
+            if (!SameInk(corrected[pixel],value,run)) return null;
+            corrected[pixel]=value;
         }
-        // Both OCR reads must agree with the reconstructed line, and
-        // exactly one interior symbol edge must survive the glyph check.
-        // Either glyph can round differently even within a single draw.
-        if (interior<0 || symbol>=0 && symbol!=interior) return null;
-        if (letter<0 && symbol<0)
+        if (samples.Count==0)
         {
             // No fringe to correct. Only rebuilding the atlas can resolve
             // a disagreement with the complete row in this case.

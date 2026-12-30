@@ -122,7 +122,7 @@ internal static partial class OcrFontProof
         if (CodeParts(text) is not { } current) yield break;
         foreach (var other in row)
         {
-            if (other.Text==text || CodeParts(other.Text) is not { } peer ||
+            if (other.Text==text || CodeParts(other.Text,prefixOnly:true) is not { } peer ||
                 current.Prefix.Length!=peer.Prefix.Length || !current.Dashed && !peer.Dashed) continue;
             string prefix=current.Prefix.All(char.IsAsciiLetterUpper) ? current.Prefix : peer.Prefix;
             if (!prefix.All(char.IsAsciiLetterUpper)) continue;
@@ -130,7 +130,7 @@ internal static partial class OcrFontProof
             if (candidate!=text) yield return candidate;
         }
 
-        static (string Prefix,string Suffix,bool Dashed)? CodeParts(string value)
+        static (string Prefix,string Suffix,bool Dashed)? CodeParts(string value,bool prefixOnly=false)
         {
             if (value.Length is <2 or >12) return null;
             int dash=value.IndexOf('-');
@@ -142,7 +142,11 @@ internal static partial class OcrFontProof
             }
             if (split is <1 or >4) return null;
             string prefix=value[..split], suffix=value[(dash<0 ? split : split+1)..];
-            if (suffix.Length==0 || !suffix.All(char.IsAsciiDigit) ||
+            // Corrections on a line are committed together. A second
+            // identifier can supply its letter prefix even if its own
+            // trailing stem has not yet been resolved. Never copy that stem.
+            bool unresolved=prefixOnly && dash>=0 && (suffix is "I" or "l");
+            if (suffix.Length==0 || !unresolved && !suffix.All(char.IsAsciiDigit) ||
                 !prefix.All(char.IsAsciiLetterUpper) && !prefix.All(char.IsAsciiDigit)) return null;
             return (prefix,suffix,dash>=0);
         }
@@ -164,7 +168,8 @@ internal static partial class OcrFontProof
         g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
         using var fmt=CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         using var standard=StringFormat.GenericDefault;
-        int trials=0, captionChecks=96, wordChecks=12;
+        // Leave room for both members of up to eight paired identifiers.
+        int trials=0, captionChecks=96, wordChecks=16;
         var recovered=result.RecoveryRawText is { Length: >0 and <=16384 } raw
             ? raw.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Take(512).ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal);
@@ -264,6 +269,10 @@ internal static partial class OcrFontProof
                     var candidates=LabelWordAlternates(text,recovered,line.Words).Distinct().Take(5).ToArray();
                     if (candidates.Length is 0 or >4) continue;
                     var clip=Rectangle.Inflate(Rectangle.Ceiling(word.Bounds),3,3);
+                    // The adjacent word can paint one ClearType column left
+                    // of its native box. Keep two full columns of padding
+                    // and compare every channel up to that shared boundary.
+                    if (line.Words.Any(w=>w!=word && w.Bounds.Left==clip.Right)) clip.Width--;
                     if (!box.Contains(clip) || !Isolated(clip) ||
                         line.Words.Any(w=>w!=word && w.Bounds.IntersectsWith(clip)) ||
                         Crop(source,line,clip) is not { } ink) continue;

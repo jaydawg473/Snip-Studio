@@ -168,8 +168,34 @@ internal static partial class Program
         }
     }
 
+    private static void CheckConsoleRasterPairs()
+    {
+        // Force every relative direction, independent of the order in
+        // which this machine caches its native letter and symbol shapes.
+        foreach (int letter in new[] {-1,1})
+        foreach (int symbol in new[] {-1,1})
+        {
+            List<(int Y,int Subpixel,int Step)> changes=[
+                (3,20,letter),(3,21,letter),(3,22,letter),
+                (6,52,0),
+                (9,54,symbol),(9,55,symbol),(9,56,symbol)];
+            Check(SnipStudio.OcrFontProof.ClassifyConsoleEdges("A&B",10,13,changes,out int interior,out var samples) &&
+                interior==1 && samples.SequenceEqual(new[]{(7,3),(18,9)}),
+                "Independent palette shifts leave the correction on the same symbol");
+            bool Rejected(string text) => !SnipStudio.OcrFontProof.ClassifyConsoleEdges(text,10,13,changes,out _,out _);
+            Check(Rejected("1&B") && Rejected("A1B") && Rejected("I&B") && Rejected("AAB") &&
+                Rejected("@&B"),"Do not transfer an edge to digits, ambiguous stems or two symbols");
+            changes[1]=(3,21,-letter);
+            Check(Rejected("A&B"),"Reject a nonuniform triplet on the letter");
+            changes[1]=(3,21,letter);
+            changes[3]=(6,82,0);
+            Check(Rejected("A&!"),"The interior and rounded symbol must agree");
+        }
+    }
+
     private static void CheckConsoleSymbolEdge()
     {
+        CheckConsoleRasterPairs();
         using var image = new Bitmap(440, 142, PixelFormat.Format32bppArgb);
         using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         using var face = new Font("Consolas", 16, GraphicsUnit.Pixel);

@@ -31,6 +31,12 @@ internal static partial class OcrFontProof
                 !line.Text.StartsWith(first.Text + " ", StringComparison.Ordinal) ||
                 b.Width is < 8 or > 54 || Math.Abs(b.Width - b.Height) > 2 ||
                 line.Words[1].Bounds.Left - b.Right is < 3 or > 40) continue;
+            if (first.Text == "•" && RepeatedChecklistMark(result, source, line, token) is { } check &&
+                Safe(line, check) && line.Words.Skip(1).All(w => w.Bounds.Left >= check.Right + 2))
+            {
+                Protect(line, check, true);
+                continue;
+            }
             int margin = b.Width > 20 ? 6 : 2;
             var crop = Rectangle.Inflate(Rectangle.Round(b), margin, margin);
             if (ChoiceInk(source, crop) is not { } mark || !Safe(line, mark) ||
@@ -79,6 +85,46 @@ internal static partial class OcrFontProof
             owner.Bounds = owner.Words.Select(w => w.Bounds).Aggregate(RectangleF.Union);
             result.Text = string.Join(Environment.NewLine, lines.Select(l => l.Text));
         }
+    }
+
+    // A selected caption can start immediately beside the checkbox. The
+    // provider may report only its inset as a bullet. Locate the full square
+    // in the same gutter as two independently protected neighboring controls.
+    private static Rectangle? RepeatedChecklistMark(TextRecognitionResult result, Bitmap source,
+        TextLineRegion line, CancellationToken token)
+    {
+        var bullet = line.Words[0].Bounds;
+        if (result.ProtectedGraphics.Count < 2 || !line.Bounds.Contains(bullet) ||
+            !line.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).SequenceEqual(line.Words.Select(w => w.Text)))
+            return null;
+        int probes = 0;
+        Rectangle previous = Rectangle.Empty;
+        foreach (var peer in result.Lines)
+        {
+            var clip = peer.ExcludedGraphicBounds;
+            if (clip.Width is < 11 or > 26 || Math.Abs(clip.Height - clip.Width) > 2 ||
+                !peer.RecognitionClipBounds.IsEmpty || !result.ProtectedGraphics.Contains(clip) ||
+                Math.Abs(peer.Bounds.Left - line.Words[1].Bounds.Left) > 2 ||
+                Math.Abs(peer.Bounds.Top + peer.Bounds.Height / 2 - clip.Top - clip.Height / 2) > 3 ||
+                Math.Abs(clip.Left + clip.Width / 2 - bullet.Left - bullet.Width / 2) > 2 ||
+                peer.Bounds.Left < clip.Right + 2) continue;
+            token.ThrowIfCancellationRequested();
+            if (++probes > 12) break;
+            var gutter = Rectangle.Inflate(Rectangle.Round(clip), 0, 2);
+            if (ChoiceInk(source, gutter) is not { } sample || sample.Width is < 10 or > 24 ||
+                previous.IntersectsWith(sample)) continue;
+            gutter.Y = (int)Math.Round(bullet.Top + (bullet.Height - gutter.Height) / 2);
+            if (ChoiceInk(source, gutter) is not { } mark || mark.X != sample.X || mark.Size != sample.Size ||
+                !((RectangleF)mark).Contains(bullet) || !IsFlatControl(source, mark) ||
+                source.GetPixel(mark.Left, mark.Top + mark.Height / 2) ==
+                    source.GetPixel(mark.Left + mark.Width / 2, mark.Top + mark.Height / 2)) continue;
+            var area = Rectangle.Inflate(mark, 1, 1);
+            if (!TextRecognition.ReadPixels(source, area).AsSpan().SequenceEqual(
+                    TextRecognition.ReadPixels(source, Rectangle.Inflate(sample, 1, 1)))) continue;
+            if (!previous.IsEmpty) return area;
+            previous = sample;
+        }
+        return null;
     }
 
     private static Rectangle? ChoiceInk(Bitmap source, Rectangle box)
