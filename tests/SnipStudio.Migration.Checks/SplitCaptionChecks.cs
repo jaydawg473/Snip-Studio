@@ -35,6 +35,13 @@ internal static partial class Program
                 result.Lines.Add(line);
             }
             if (protect) result.ProtectedGraphics.Add(new Rectangle(59, 15, 4, 10));
+            OcrFontProof.CheckFinalBoundaries(result, image, CancellationToken.None);
+            var flags = SnipStudio.WinUI.Backend.OcrUncertainty.Find(result.Lines, result);
+            Check(result.Text == raw && result.Lines.Count == 2 &&
+                (caption == "Meeting" && !protect
+                    ? flags.Count == 2 && flags[0].LineIndex == 0 && flags[0].Start == 3 &&
+                      flags[1].LineIndex == 1 && flags[1].Start == 0
+                    : flags.Count == 0), "Only a proven split word gets warnings on both sides of its boundary");
             OcrFontProof.ReviewSplitCaption(result, image, CancellationToken.None);
             return result;
         }

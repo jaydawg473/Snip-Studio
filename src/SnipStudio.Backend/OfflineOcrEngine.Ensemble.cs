@@ -51,10 +51,8 @@ internal static partial class OfflineOcrEngine
     }
 
     private static async Task ReviewRegionsAsync(NativeResult primary, Size size, byte[] gray,
-        Response? panel, string root, string host, CancellationToken token)
+        Rectangle[] detected, Response? panel, string root, string host, CancellationToken token)
     {
-        if (primary.Lines.Count > 2048) return;
-        var detected = DetectTextRegions(size, gray, token);
         var coverage = primary.Lines.SelectMany(line => line.Words).Select(word => word.Bounds).ToArray();
         var missing = UncoveredInk(detected, coverage, primary.ProtectedGraphics, size, gray, token);
         var independent = panel?.Rows is { Length: > 0 and <= 64 } ? AgreeingRows(panel.Rows)

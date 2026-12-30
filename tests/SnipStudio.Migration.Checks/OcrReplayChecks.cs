@@ -59,7 +59,9 @@ internal static partial class Program
 
                 using var bitmap = png.Clone(new Rectangle(Point.Empty, png.Size), PixelFormat.Format32bppArgb);
                 var result = RestoreReplayFrame(frame);
+                var timer = System.Diagnostics.Stopwatch.StartNew();
                 await OfflineOcrEngine.CheckFinalImageAsync(result, bitmap, CancellationToken.None);
+                timer.Stop();
                 using var session = new EditorSession();
                 session.OpenImageBytes(bytes);
                 var baseline = session.GetCaptureBaseline();
@@ -67,6 +69,7 @@ internal static partial class Program
                 results.Add(new
                 {
                     frame.Name, InputSHA256 = digest, frame.GridDetected,
+                    ReviewMilliseconds = timer.Elapsed.TotalMilliseconds, result.Message,
                     ActualLines = snapshot.Lines.Select(line => line.Text).ToArray(),
                     snapshot.UncertainCharacters, snapshot.PossibleMissingText
                 });

@@ -62,6 +62,10 @@ namespace SnipStudio
         internal List<(string Text, RectangleF Bounds, int[] Weak)> WeakReadings { get; } = new();
         internal List<(string Text, RectangleF Bounds, int[] Weak)> ReviewReads { get; } = new();
         internal List<RectangleF> PossibleMissingText { get; } = new();
+        // Evidence is per recognition, keyed by text and source geometry so
+        // replacement lines cannot inherit stale warnings.
+        internal Dictionary<(string Text, RectangleF Bounds), HashSet<int>> BoundaryWarnings { get; } = new();
+        internal HashSet<(string Text, RectangleF Bounds)> ProvenProseRows { get; } = new();
         internal HashSet<(string Text, RectangleF Bounds)> VerifiedWords { get; } = new();
 #endif
         public string Language { get; set; }

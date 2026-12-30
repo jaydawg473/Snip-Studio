@@ -77,6 +77,8 @@ internal static partial class OfflineOcrEngine
                     return primary;
                 }
                 string host = Path.Combine(AppContext.BaseDirectory, "translation", "runtime", "node.exe");
+                byte[]? gray = null;
+                Rectangle[]? detected = null;
                 try
                 {
                     using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -85,7 +87,7 @@ internal static partial class OfflineOcrEngine
                     try
                     {
                         long start = elapsed.ElapsedMilliseconds;
-                        byte[] gray = Luminance(snapshot, budget.Token);
+                        gray = Luminance(snapshot, budget.Token);
                         Response? panel = null;
                         if (snapshot.Width is >= 80 and <= 1800 && snapshot.Height is >= 38 and <= 900 &&
                             gray.Length <= 1_600_000)
@@ -98,8 +100,12 @@ internal static partial class OfflineOcrEngine
                         review.CancelAfter(TimeSpan.FromSeconds(6));
                         try
                         {
-                            await ReviewRegionsAsync(primary, snapshot.Size, gray, panel, root, host, review.Token)
-                                .ConfigureAwait(false);
+                            if (primary.Lines.Count <= 2048)
+                            {
+                                detected = DetectTextRegions(snapshot.Size, gray, review.Token);
+                                await ReviewRegionsAsync(primary, snapshot.Size, gray, detected, panel, root, host, review.Token)
+                                    .ConfigureAwait(false);
+                            }
                         }
                         finally { regionMs = elapsed.ElapsedMilliseconds - start - panelMs; }
                     }
@@ -141,7 +147,9 @@ internal static partial class OfflineOcrEngine
                     await OcrFontProof.ReviewTruncatedRunsAsync(primary, snapshot, token).ConfigureAwait(false);
                 }
                 FinishReading(primary, snapshot, token);
-                await CheckFinalImageAsync(primary, snapshot, token).ConfigureAwait(false);
+                // The snapshot is immutable. Reuse only image data, never the
+                // earlier layout or the set of regions it appeared to cover.
+                await CheckFinalImageAsync(primary, snapshot, token, gray, detected).ConfigureAwait(false);
                 primary.TimingBreakdown = $"windows={nativeMs} panel={panelMs} regions={regionMs} total={elapsed.ElapsedMilliseconds} " +
                     $"layout={(verifiedMono || reading != null ? "raster" : primary.IsCodeLayout ? "columns" : "standard")}";
                 return primary;

@@ -14,23 +14,41 @@ internal static partial class OcrFontProof
     private static bool VerifyNativeInk(Bitmap source, Strip s, string text, Font font,
         Bitmap canvas, Graphics g, RectangleF limits, Color? pen = null, bool header = false,
         StringFormat? format = null, int sharedInitial = 0)
+        => PrepareNativeInk(source, s, canvas, limits, pen) is { } prepared &&
+            VerifyPreparedInk(prepared, text, font, g, header, format, sharedInitial);
+
+    // Only the source is invariant across spelling, font and layout attempts.
+    // Keep the crop local to its strip and the canvas whose width was checked.
+    private readonly record struct NativeInkSource(Strip Run, Bitmap Canvas, Rectangle Box,
+        byte[] Pixels, Color Background, Color Pen);
+
+    private static NativeInkSource? PrepareNativeInk(Bitmap source, Strip s, Bitmap canvas,
+        RectangleF limits, Color? pen = null)
     {
         var box = Rectangle.Round(limits);
         if (box != limits || !new Rectangle(Point.Empty,source.Size).Contains(box) ||
             box.Width is < 1 or > 1280 || box.Height is < 1 or > 90 || !box.Contains(s.Area) ||
-            s.Area.Left <= box.Left || s.W + 2*Pad >= canvas.Width) return false;
+            s.Area.Left <= box.Left || s.W + 2*Pad >= canvas.Width) return null;
         byte[] row = TextRecognition.ReadPixels(source,box);
         int paper = BitConverter.ToInt32(row,4*((s.Area.Y-box.Y)*box.Width));
         var bg = Color.FromArgb(paper);
-        if (bg.A != 255 || bg.G != s.Paper) return false;
+        if (bg.A != 255 || bg.G != s.Paper) return null;
         int red = bg.R, blue = bg.B;
         for (int i = 0; i < row.Length; i += 4)
         {
-            if (row[i+3] != 255) return false;
+            if (row[i+3] != 255) return null;
             if (Math.Abs(row[i]-bg.B) > Math.Abs(blue-bg.B)) blue = row[i];
             if (Math.Abs(row[i+2]-bg.R) > Math.Abs(red-bg.R)) red = row[i+2];
         }
         var color = pen ?? Color.FromArgb(red,s.Pen,blue);
+        return new NativeInkSource(s, canvas, box, row, bg, color);
+    }
+
+    private static bool VerifyPreparedInk(NativeInkSource prepared, string text, Font font,
+        Graphics g, bool header = false, StringFormat? format = null, int sharedInitial = 0)
+    {
+        var (s, canvas, box, row, bg, color) = prepared;
+        int paper = bg.ToArgb();
         g.Clear(bg);
         if (format!=null)
         {

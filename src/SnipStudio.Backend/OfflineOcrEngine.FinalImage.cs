@@ -13,7 +13,8 @@ internal static partial class OfflineOcrEngine
 {
     // Always compare the *finished* word layout. Retrying recognition earlier
     // cannot detect a region removed by a later layout or spelling pass.
-    internal static async Task CheckFinalImageAsync(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    internal static async Task CheckFinalImageAsync(TextRecognitionResult result, Bitmap image, CancellationToken token,
+        byte[]? gray = null, Rectangle[]? detected = null)
     {
         token.ThrowIfCancellationRequested();
         if (!result.Available || result.Lines.Count > 2048 || !(Math.Abs(result.TextAngle ?? 0) <= 2) ||
@@ -23,10 +24,15 @@ internal static partial class OfflineOcrEngine
         budget.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
-            FindMissingText(result, image, budget.Token);
+            gray ??= Luminance(image, budget.Token);
+            FindMissingText(result, image, budget.Token, gray, detected);
             var read = await TextRecognition.ReadForReviewAsync(image, budget.Token).ConfigureAwait(false);
             if (read != null && Math.Abs(read.TextAngle ?? 0) <= 2)
                 CompareFinalWords(result, image, read, budget.Token);
+            // A second check uses source geometry even if both OCR reads agree
+            // or neither sees the omitted text. No additional OCR invocation.
+            ReviewFieldGaps(result, image, gray, budget.Token);
+            OcrFontProof.CheckFinalBoundaries(result, image, budget.Token);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
@@ -39,10 +45,11 @@ internal static partial class OfflineOcrEngine
         token.ThrowIfCancellationRequested();
     }
 
-    internal static void FindMissingText(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    internal static void FindMissingText(TextRecognitionResult result, Bitmap image, CancellationToken token,
+        byte[]? gray = null, Rectangle[]? detected = null)
     {
-        byte[] gray = Luminance(image, token);
-        Rectangle[] runs = DetectTextRegions(image.Size, gray, token);
+        gray ??= Luminance(image, token);
+        Rectangle[] runs = detected ?? DetectTextRegions(image.Size, gray, token);
         var known = result.Lines.SelectMany(line => line.Words.Select(w => w.Bounds)
             .DefaultIfEmpty(line.Bounds)).ToArray();
         if (known.Length > 8192) return;

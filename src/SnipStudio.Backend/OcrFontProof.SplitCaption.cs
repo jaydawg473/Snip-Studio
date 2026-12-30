@@ -12,17 +12,24 @@ internal static partial class OcrFontProof
     // A caption can be split into two lines halfway through a word. The
     // bounding boxes only suggest a join. Require every pixel, including
     // bearings, spacing and the outer margins, to match the joined text.
-    internal static void ReviewSplitCaption(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    internal static void ReviewSplitCaption(TextRecognitionResult result, Bitmap source, CancellationToken token, bool warnOnly = false)
     {
         if (!result.Available || result.IsCodeLayout || result.DetectedGrid != null ||
             result.HasUncertainClippedText || result.Lines.Count is < 2 or > 256 ||
             !(Math.Abs(result.TextAngle ?? 0) <= 1)) return;
         int attempts = 0;
-        for (int i = 1; i < result.Lines.Count; i++)
+        for (int i = 1; i < result.Lines.Count + (warnOnly ? 1 : 0); i++)
         {
             token.ThrowIfCancellationRequested();
             var left = result.Lines[i-1];
-            var right = result.Lines[i];
+            // During final review, reading order may have interleaved a
+            // different column. Look for a neighbor in image coordinates.
+            var right = warnOnly
+                ? result.Lines.FirstOrDefault(l => l != left && l.Bounds.Left > left.Bounds.Left &&
+                    l.Bounds.Left - left.Bounds.Right is >= -2 and <= 3 &&
+                    Math.Abs(l.Bounds.Bottom - left.Bounds.Bottom) <= 5)
+                : result.Lines[i];
+            if (right == null) continue;
             if (!Eligible(left) || !Eligible(right) || !char.IsAsciiLetter(left.Text[^1]) ||
                 !char.IsAsciiLetter(right.Text[0])) continue;
             var a = left.Words[^1];
@@ -41,6 +48,12 @@ internal static partial class OcrFontProof
             string candidate = left.Text + right.Text;
             if (!Matches(row, box, candidate)) continue;
             token.ThrowIfCancellationRequested();
+            if (warnOnly)
+            {
+                Flag(a, result, a.Text.Length - 1);
+                Flag(b, result, 0);
+                continue;
+            }
             a.Text += b.Text;
             a.Bounds = RectangleF.Union(a.Bounds, b.Bounds);
             left.Words.AddRange(right.Words.Skip(1));

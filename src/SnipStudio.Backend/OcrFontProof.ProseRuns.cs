@@ -14,7 +14,7 @@ internal static partial class OcrFontProof
     // A native editor may use proportional text, including on a dark
     // background. Establish its typeface on an intact sentence, then
     // rebuild inconsistent rows from the original pixels, including spaces.
-    internal static void ReviewProseRuns(TextRecognitionResult result, Bitmap source, CancellationToken token)
+    internal static void ReviewProseRuns(TextRecognitionResult result, Bitmap source, CancellationToken token, bool warnOnly = false)
     {
         if (!result.Available || result.IsCodeLayout || result.DetectedGrid != null ||
             result.Lines.Count is < 2 or > 160 || !(Math.Abs(result.TextAngle ?? 0) <= 1)) return;
@@ -40,7 +40,8 @@ internal static partial class OcrFontProof
                 rows.Add((run, box));
                 if (rows.Count == 24) break;
             }
-            if (rows.Count < 2) return;
+            if (rows.Count < 2 || warnOnly && rows.All(r =>
+                result.ProvenProseRows.Contains((r.Run.Row.Text, r.Run.Row.Bounds)))) return;
             using var canvas = new Bitmap(rows.Max(r => r.Run.W) + 64, Cell);
             using var g = Graphics.FromImage(canvas);
             using var format = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
@@ -66,8 +67,14 @@ internal static partial class OcrFontProof
                     {
                         token.ThrowIfCancellationRequested();
                         var line = run.Row;
-                        bool Matches(string t) => VerifyNativeInk(source, run, t, font, canvas, g, box);
-                        if (Matches(line.Text)) continue;
+                        if (warnOnly && result.ProvenProseRows.Contains((line.Text, line.Bounds))) continue;
+                        if (PrepareNativeInk(source, run, canvas, box) is not { } prepared) continue;
+                        bool Matches(string t) => VerifyPreparedInk(prepared, t, font, g);
+                        if (Matches(line.Text))
+                        {
+                            result.ProvenProseRows.Add((line.Text, line.Bounds));
+                            continue;
+                        }
                         // Joined words can contain overlapping stems (e.g. fl)
                         // that cannot be decoded as isolated glyphs. Preserve
                         // all letters and prove a single missing space first.
@@ -86,12 +93,32 @@ internal static partial class OcrFontProof
                                 value = candidate;
                             }
                         }
+                        if (warnOnly && value == null && spacingTrials >= line.Words.Count)
+                        {
+                            // A false space can look plausible in either read.
+                            // Only accept a deletion with a complete raster match.
+                            for (int i = 1; i < line.Text.Length - 1; i++)
+                            {
+                                if (line.Text[i] != ' ') continue;
+                                token.ThrowIfCancellationRequested();
+                                spacingTrials--;
+                                string candidate = line.Text.Remove(i, 1);
+                                if (!Matches(candidate)) continue;
+                                value = candidate;
+                                break;
+                            }
+                        }
                         if (value == null)
                         {
                             atlas ??= MakeAtlas(font, TextRenderingHint.SystemDefault, run.Paper, brush, format, gdi: true);
                             value = Decode(run, atlas, t => Matches(t) &&
                                 (!atlas.IdenticalStems || KeepsIdenticalLetters(t, line.Text)), budget, token, Pair);
                             if (budget.Exhausted) return;
+                        }
+                        if (warnOnly)
+                        {
+                            if (value != null) FlagDifference(result, line, value);
+                            continue;
                         }
                         if (value == null || Words(run, value, font, g, format, gdi: true, verifiedProse: true)
                             is not { Count: > 0 } words)
@@ -100,6 +127,7 @@ internal static partial class OcrFontProof
                         line.Bounds = run.Area;
                         line.Words.Clear();
                         line.Words.AddRange(words);
+                        result.ProvenProseRows.Add((line.Text, line.Bounds));
                         result.Text = string.Join(Environment.NewLine, result.Lines.Select(r => r.Text));
                     }
                     return;

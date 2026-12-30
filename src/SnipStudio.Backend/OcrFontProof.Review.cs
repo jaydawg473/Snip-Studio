@@ -20,6 +20,8 @@ internal static partial class OcrFontProof
         if (!new Rectangle(Point.Empty, image.Size).Contains(box) ||
             Crop(image, line, box) is not { } run) return null;
         using var canvas = new Bitmap(run.W + 80, Cell);
+        token.ThrowIfCancellationRequested();
+        if (PrepareNativeInk(image, run, canvas, box) is not { } prepared) return null;
         using var g = Graphics.FromImage(canvas);
         using var format = CreateProofFormat();
         foreach (string name in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma", "Consolas", "Georgia", "Cambria", "Times New Roman" })
@@ -37,7 +39,7 @@ internal static partial class OcrFontProof
                 if (size is < 8 or > 30 || run.H < .38 * size || run.H > 1.2 * size) continue;
                 using var font = new Font(name, size, GraphicsUnit.Pixel);
                 bool Matches(string text, StringFormat? layout) =>
-                    VerifyNativeInk(image, run, text, font, canvas, g, box, format: layout);
+                    VerifyPreparedInk(prepared, text, font, g, format: layout);
                 foreach (var layout in new StringFormat?[] { null, format })
                 {
                     // TextRenderer derives the GDI font quality from the

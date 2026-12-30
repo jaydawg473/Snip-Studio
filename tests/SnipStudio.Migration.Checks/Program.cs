@@ -232,6 +232,8 @@ internal static partial class Program
         CheckOcrBinaryGlyphs();
         CheckOcrUncertainty();
         CheckFinalImageComparison();
+        CheckFieldReview();
+        CheckFinalBoundaries();
         CheckNumericRead();
         CheckFormGap();
         CheckInlinePathGap();

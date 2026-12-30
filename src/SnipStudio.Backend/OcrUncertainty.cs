@@ -62,7 +62,8 @@ internal static class OcrUncertainty
                         choices.Clear();
                         weak = null;
                     }
-                    Inspect(marks, index, offset, line, word, choices, weak, source.IsCodeLayout,
+                    source.BoundaryWarnings.TryGetValue((text, word.Bounds), out var boundaries);
+                    Inspect(marks, index, offset, line, word, choices, weak, boundaries, source.IsCodeLayout,
                         source.DetectedGrid == null && !source.IsCodeLayout);
                 }
                 offset += text.Length;
@@ -84,12 +85,12 @@ internal static class OcrUncertainty
     }
 
     private static void Inspect(List<OcrUncertainCharacter> output, int index, int offset,
-        TextLineRegion line, TextWordRegion word, HashSet<string> choices, HashSet<int>? weak, bool fixedPitch, bool prose)
+        TextLineRegion line, TextWordRegion word, HashSet<string> choices, HashSet<int>? weak, HashSet<int>? boundaries, bool fixedPitch, bool prose)
     {
         string value = word.Text;
         string? filename = line.AlternativeSpelling;
         bool hasAlternate = filename?.Length == line.Text.Length;
-        if (!hasAlternate && choices.Count == 0 && weak == null && !value.Contains('\uFFFD') &&
+        if (!hasAlternate && choices.Count == 0 && weak == null && boundaries == null && !value.Contains('\uFFFD') &&
             !value.Contains('\u00F8') && !value.Contains('\u00D8')) return;
         // Prefix and suffix must isolate the same single letter. Offer it only
         // for ordinary prose and only when there is one unambiguous other read.
@@ -115,6 +116,7 @@ internal static class OcrUncertainty
             double width = word.Bounds.Width * Width(c) / total;
             string? reason = c == '\uFFFD' ? "Unrecognized character" :
                 hasAlternate && filename![offset + i] != c ? "Ambiguous filename" :
+                boundaries?.Contains(i) == true ? "Source image differs near this character" :
                 weak?.Contains(i) == true ? "Weak character reading" :
                 (c is '\u00F8' or '\u00D8') && value.Any(char.IsAsciiDigit) ? "Possible slashed zero" :
                 choices.Any(other => Disagrees(value, other, i)) ? "OCR readings differ" : null;
