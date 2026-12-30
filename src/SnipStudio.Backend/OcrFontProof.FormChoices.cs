@@ -24,6 +24,22 @@ internal static partial class OcrFontProof
         foreach (var line in lines)
         {
             token.ThrowIfCancellationRequested();
+            // OCR sometimes folds an unchecked box into the first word and
+            // leaves a leading space only in the line. Separate the graphic
+            // only behind a clean gutter and a verified flat control.
+            if (line.Text.StartsWith(' ') && line.ExcludedGraphicBounds.IsEmpty &&
+                (line.RecognitionClipBounds.IsEmpty || line.RecognitionClipBounds == new RectangleF(PointF.Empty, source.Size)) &&
+                line.Words.Count is > 0 and <= 80 && line.Words.All(w => w.Footprint == null) &&
+                line.Text.TrimStart() == string.Join(" ", line.Words.Select(w => w.Text)) &&
+                FindInsetChoice(source, line.Words[0].Bounds) is { } inset && Safe(line, inset.Mark))
+            {
+                Protect(line, inset.Mark, false);
+                line.Words[0].Bounds = inset.Caption;
+                line.Bounds = line.Words.Select(w => w.Bounds).Aggregate(RectangleF.Union);
+                line.Text = line.Text.TrimStart();
+                result.Text = string.Join(Environment.NewLine, lines.Select(l => l.Text));
+                continue;
+            }
             if (!Eligible(line) || line.Words.Count < 2) continue;
             var first = line.Words[0];
             var b = first.Bounds;
@@ -86,6 +102,33 @@ internal static partial class OcrFontProof
             owner.Bounds = owner.Words.Select(w => w.Bounds).Aggregate(RectangleF.Union);
             result.Text = string.Join(Environment.NewLine, lines.Select(l => l.Text));
         }
+    }
+
+    private static (Rectangle Mark, RectangleF Caption)? FindInsetChoice(Bitmap source, RectangleF first)
+    {
+        if (first.Height is < 8 or > 28 || first.Width < first.Height * 1.6) return null;
+        var crop = Rectangle.Inflate(Rectangle.Round(first), 2, 3);
+        crop.Width = Math.Min(crop.Width, 40);
+        if (!new Rectangle(Point.Empty, source.Size).Contains(crop)) return null;
+        var bytes = TextRecognition.ReadPixels(source, crop);
+        int paper = BitConverter.ToInt32(bytes, 0);
+        bool Blank(int x)
+        {
+            for (int y = 0; y < crop.Height; y++)
+                if (BitConverter.ToInt32(bytes, 4 * (y * crop.Width + x)) != paper) return false;
+            return true;
+        }
+        int col = 0;
+        while (col < crop.Width && Blank(col)) col++;
+        if (col is < 1 or > 4) return null;
+        while (col < crop.Width && !Blank(col)) col++;
+        int end = col;
+        while (col < crop.Width && Blank(col)) col++;
+        if (col == crop.Width || col - end < 3 || first.Right - crop.Left - col < 3) return null;
+        crop.Width = end + 1;
+        if (ChoiceInk(source, crop) is not { } mark || mark.Width is < 10 or > 24 ||
+            !IsFlatControl(source, mark)) return null;
+        return (mark, RectangleF.FromLTRB(crop.Left + col, first.Top, first.Right, first.Bottom));
     }
 
     // A selected caption can start immediately beside the checkbox. The

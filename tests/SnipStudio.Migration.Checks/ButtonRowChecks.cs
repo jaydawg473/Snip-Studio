@@ -65,5 +65,27 @@ internal static partial class Program
         OcrFontProof.RecoverButtonLabels(protectedRead, image, default);
         Check(protectedRead.Lines.Skip(2).Select(l => l.Text).SequenceEqual(["Later"]),
             "A protected frame and an unexplained color mark block only their own captions");
+
+        using var night = new Bitmap(314, 150);
+        var frame = new Rectangle(102, 91, 119, 39);
+        using (var g = Graphics.FromImage(night))
+        using (var font = new Font("Segoe UI", 13, GraphicsUnit.Pixel))
+        using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+        {
+            g.Clear(Color.Black);
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.FillRectangle(Brushes.MidnightBlue, frame);
+            g.DrawRectangle(Pens.WhiteSmoke, frame.X, frame.Y, frame.Width - 1, frame.Height - 1);
+            g.DrawString("Save", font, Brushes.WhiteSmoke, frame, format);
+        }
+        var inverted = Start();
+        inverted.Lines[0].RecognitionClipBounds = new Rectangle(Point.Empty, night.Size);
+        OcrFontProof.RecoverButtonLabels(inverted, night, default);
+        Check(inverted.Lines.Count == 3 && inverted.Lines[^1].Text == "Save",
+            "Bright caption on colored button is recovered outside a full-image recognition clip's text");
+        night.SetPixel(110, 100, Color.Red);
+        var marked = Start();
+        OcrFontProof.RecoverButtonLabels(marked, night, default);
+        Check(marked.Lines.Count == 2, "Unrelated ink disqualifies an inverted caption");
     }
 }

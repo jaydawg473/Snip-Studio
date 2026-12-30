@@ -49,5 +49,24 @@ internal static partial class Program
         foreach (var read in new[] { Read(ink: true), Read(damaged: true), Read(item: true) })
             Check(read.Text == read.RawText && read.Lines[^1].Words.Count == 2 && read.ProtectedGraphics.Count == 2,
                 "Extra ink, a different checkbox or a numbered item prevents punctuation removal");
+        using var dark = new Bitmap(160, 90);
+        using (var g = Graphics.FromImage(dark))
+        {
+            g.Clear(Color.Black);
+            g.FillRectangle(Brushes.DimGray, 15, 20, 13, 13);
+            g.FillRectangle(Brushes.WhiteSmoke, 16, 21, 11, 11);
+            g.FillRectangle(Brushes.White, 32, 20, 4, 12);
+        }
+        var merged = new TextRecognitionResult { Available = true, RawText = " Inspect" };
+        var mergedBox = new RectangleF(15, 20, 53, 13);
+        var caption = InterruptedLine(" Inspect", mergedBox, ("Inspect", mergedBox));
+        caption.RecognitionClipBounds = new Rectangle(Point.Empty, dark.Size);
+        merged.Lines.Add(caption);
+        merged.Lines.Add(InterruptedLine("Later", new Rectangle(15, 55, 40, 14),
+            ("Later", new Rectangle(15, 55, 40, 14))));
+        OcrFontProof.ProtectFormChoices(merged, dark, default);
+        Check(caption.Text == "Inspect" && caption.Words[0].Bounds.Left == 32 &&
+            caption.Bounds.Left == 32 && merged.ProtectedGraphics.Count == 1 && merged.RawText == " Inspect",
+            "Separate the checkbox from a caption that shares its first word bounds");
     }
 }

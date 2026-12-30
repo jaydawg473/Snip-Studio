@@ -29,11 +29,10 @@ internal static partial class OcrFontProof
             for (int x = 0; x < width; x++)
             {
                 byte border = At(x,y);
-                if (border > 150) continue;
                 int left = x;
                 while (x+1 < width && At(x+1,y) == border) x++;
                 int right = x;
-                if (right-left is < 43 or > 319 || At(left+5,y+4) < border+60) continue;
+                if (right-left is < 43 or > 319 || Math.Abs(At(left+5,y+4)-border) < 60) continue;
                 int bottom = y;
                 while (bottom+1 < height && bottom-y < 72 && At(left,bottom+1) == border &&
                     At(right,bottom+1) == border) bottom++;
@@ -43,12 +42,13 @@ internal static partial class OcrFontProof
                 // Inset past the beveled corners and keep edits inside the frame.
                 var box = Rectangle.FromLTRB(left+4,offset+y+4,right-3,offset+bottom-3);
                 if (result.Lines.Any(l => l.Bounds.IntersectsWith(box) || l.ExcludedGraphicBounds.IntersectsWith(box) ||
-                    l.RecognitionClipBounds.IntersectsWith(box)) ||
+                    (l.RecognitionClipBounds != new RectangleF(PointF.Empty, source.Size) &&
+                     l.RecognitionClipBounds.IntersectsWith(box))) ||
                     result.ProtectedGraphics.Any(r => r.IntersectsWith(box)) ||
                     captions.Any(s => s.Area.IntersectsWith(box))) continue;
                 var row = new TextLineRegion { Text = "", RecognitionClipBounds = box };
                 if (Crop(source,row,box) is not { } strip || strip.W < 9 || strip.H < 7 ||
-                    strip.Paper - strip.Pen < 90 ||
+                    Math.Abs(strip.Paper - strip.Pen) < 90 ||
                     Math.Abs(strip.Area.Left + strip.Area.Right - box.Left - box.Right) > 8 ||
                     Math.Abs(strip.Area.Top + strip.Area.Bottom - box.Top - box.Bottom) > box.Height/3) continue;
                 captions.Add(strip);
@@ -66,6 +66,8 @@ internal static partial class OcrFontProof
         var recovered = new List<TextLineRegion>();
         foreach (var strip in captions)
         {
+            var inset = Rectangle.Round(strip.Row.RecognitionClipBounds);
+            var background = source.GetPixel(inset.Left, inset.Top + inset.Height/2);
             bool shaded = strip.Ink.Any(v => v != strip.Paper && v != strip.Pen);
             var mode = shaded ? TextRenderingHint.ClearTypeGridFit : TextRenderingHint.SingleBitPerPixelGridFit;
             g.TextRenderingHint = mode;
@@ -85,20 +87,20 @@ internal static partial class OcrFontProof
                 }
                 bool Matches(string text, StringFormat layout)
                 {
-                    g.Clear(Gray(strip.Paper));
+                    g.Clear(background);
                     g.DrawString(text,font,brush,Pad,Pad,layout);
                     g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
                     var rendered = TextRecognition.ReadPixels(canvas);
                     var area = Bounds(rendered,canvas.Width,0,canvas.Width,strip.Paper);
                     if (area.Size != strip.Area.Size || area.Right >= canvas.Width-1 || area.Bottom >= Cell-1)
                         return false;
-                    if (shaded)
+                    if (shaded || strip.Pen > strip.Paper || background.ToArgb() != Gray(strip.Paper).ToArgb())
                     {
                         // The green mask locates glyphs. Check every channel
                         // through the whole inset, including ClearType fringes
                         // and blank margins where an icon could be hiding.
                         var box = Rectangle.Round(strip.Row.RecognitionClipBounds);
-                        int paper = Gray(strip.Paper).ToArgb();
+                        int paper = background.ToArgb();
                         for (int y = box.Top; y < box.Bottom; y++)
                         for (int x = box.Left; x < box.Right; x++)
                         {

@@ -53,6 +53,8 @@ internal static partial class OcrFontProof
             .Select(i => top - 1 + i * pitch).Prepend(1).ToArray());
         var ordered = new List<TextLineRegion>();
         var absent = new List<Strip>();
+        var joins = new List<Strip>();
+        int merged = 0;
         var anchors = new List<Strip>();
         for (int r = 0; r < rows.Count; r++)
         {
@@ -60,8 +62,25 @@ internal static partial class OcrFontProof
             for (int c = 0; c < edges.Count - 1; c++)
             {
                 var box = grid.Cell(c, r);
-                var hits = rows[r].Where(l => l.Bounds.IntersectsWith(box)).ToArray();
-                if (hits.Length > 1) return;
+                var hits = rows[r].Where(l => l.Bounds.IntersectsWith(box)).OrderBy(l => l.Bounds.Left).ToArray();
+                if (hits.Length > 1)
+                {
+                    // Separate native segments can share one header cell. Only
+                    // reunite them when a single space between each reproduces
+                    // the whole cell, including all margins and punctuation.
+                    if (r == 0 || hits.Length > 4 || joins.Count >= 24 ||
+                        hits.Any(l => !((RectangleF)box).Contains(l.Bounds) ||
+                            l.Text.Length is < 1 or > 48 || l.AlternativeSpelling != null) ||
+                        hits.Zip(hits.Skip(1)).Any(pair => pair.First.Bounds.Right > pair.Second.Bounds.Left ||
+                            Math.Abs(pair.First.Bounds.Top - pair.Second.Bounds.Top) > 4)) return;
+                    var combined = new TextLineRegion { Text = string.Join(" ", hits.Select(l => l.Text)),
+                        RecognitionClipBounds = box };
+                    if (Crop(source, combined, box) is not { } joined || joined.W > 480) return;
+                    joins.Add(joined);
+                    merged += hits.Length - 1;
+                    ordered.Add(combined);
+                    continue;
+                }
                 if (hits.Length == 1)
                 {
                     var existing = hits[0];
@@ -85,14 +104,23 @@ internal static partial class OcrFontProof
                 ordered.Add(missing);
             }
         }
-        if (ordered.Count != lines.Count + absent.Count || anchors.Count < 2) return;
-        if (absent.Count > 0)
+        if (ordered.Count + merged != lines.Count + absent.Count || anchors.Count < 2) return;
+        if (absent.Count > 0 || joins.Count > 0)
         {
             using var canvas = new Bitmap(672, Cell);
             using var g = Graphics.FromImage(canvas);
             using var format = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
             using var font = IdentifyBandedFont(anchors.ToArray(), canvas, g, token);
             if (font == null) return;
+            foreach (var joined in joins)
+            {
+                token.ThrowIfCancellationRequested();
+                var line = joined.Row;
+                if (!VerifyNativeInk(source, joined, line.Text, font, canvas, g, line.RecognitionClipBounds, header: true) ||
+                    Words(joined, line.Text, font, g, format, true) is not { Count: > 0 } words) return;
+                line.Bounds = joined.Area;
+                line.Words.AddRange(words);
+            }
             int Pair(char a, char b) => CellWidth(g, string.Concat(a, b), font) -
                 CellWidth(g, a.ToString(), font) - CellWidth(g, b.ToString(), font);
             var maps = new Dictionary<(byte, byte), Atlas>();
@@ -108,7 +136,9 @@ internal static partial class OcrFontProof
                     maps.Add((s.Paper, s.Pen), atlas);
                 }
                 var text = Decode(s, atlas, t => t.Length is >= 2 and <= 10 &&
-                    (t.All(char.IsAsciiLetterOrDigit) || t[^1] == '%' && t[..^1].All(char.IsAsciiDigit)) &&
+                    (t.All(char.IsAsciiLetterOrDigit) || t[^1] == '%' && t[..^1].All(char.IsAsciiDigit) ||
+                     t.Contains(':') && t.Split(':') is { Length: 2 or 3 } fields &&
+                     fields.All(field => field.Length is 1 or 2 && field.All(char.IsAsciiDigit))) &&
                     (!atlas.IdenticalStems || t.IndexOfAny(['I', 'l']) < 0) &&
                     // ListView clips the first ClearType fringe at each subitem's left edge,
                     // just as its header does. Compare both full rasterizations exactly.
