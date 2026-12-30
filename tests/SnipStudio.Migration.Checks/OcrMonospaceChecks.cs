@@ -201,9 +201,45 @@ internal static partial class Program
         Check(!SnipStudio.OcrFontProof.TryReadMonoRows(native, image, default) && native.Text == native.RawText,
             "An unconfirmed symbol edge must preserve the native reading");
         native.RecoveryRawText = rows[1];
+        var sourceRows=native.Lines.ToArray();
         Check(SnipStudio.OcrFontProof.TryReadMonoRows(native, image, default) &&
             native.Lines.Select(l => l.Text).SequenceEqual(rows),
             "A confirmed symbol edge cannot suppress a verified letter or change a genuine digit");
+
+        Recognition Original()
+        {
+            var read=new Recognition { Available=true,Language="en-US",RecoveryRawText=rows[1],
+                Text=native.RawText,RawText=native.RawText };
+            read.Lines.AddRange(sourceRows);
+            return read;
+        }
+        var canceled=Original();
+        bool interrupted=false;
+        try { SnipStudio.OcrFontProof.TryReadMonoRows(canceled,image,new CancellationToken(true)); }
+        catch (OperationCanceledException) { interrupted=true; }
+        Check(interrupted && canceled.Text==canceled.RawText && canceled.Lines.SequenceEqual(sourceRows),
+            "Canceling a console proof leaves the original records untouched");
+
+        void RejectAdditionalChange(int row,int column,string reason)
+        {
+            using var changed=image.Clone(new Rectangle(Point.Empty,image.Size),PixelFormat.Format32bppArgb);
+            using var g=Graphics.FromImage(image);
+            float pitch=g.MeasureString("M",face,4096,format).Width;
+            int start=14+(int)Math.Ceiling(column*pitch);
+            var mark=(from yy in Enumerable.Range(14+row*30,13)
+                      from xx in Enumerable.Range(start,(int)pitch-1)
+                      where changed.GetPixel(xx,yy).G>1
+                      select new Point(xx,yy)).First();
+            var pixel=changed.GetPixel(mark.X,mark.Y);
+            changed.SetPixel(mark.X,mark.Y,Color.FromArgb(pixel.R,pixel.G-1,pixel.B));
+            var read=Original();
+            Check(!SnipStudio.OcrFontProof.TryReadMonoRows(read,changed,default) &&
+                read.Text==read.RawText && read.Lines.SequenceEqual(sourceRows),reason);
+        }
+        RejectAdditionalChange(1,rows[1].IndexOf('B'),
+            "A second unpaired channel change invalidates a confirmed symbol row");
+        RejectAdditionalChange(3,rows[3].LastIndexOf('1'),
+            "A confirmed symbol never excuses a changed digit elsewhere on the console");
     }
 
     private static void CheckNativeEditorRows()

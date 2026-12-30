@@ -49,8 +49,8 @@ internal static partial class OcrFontProof
                 (result.Lines.Any(l=>l.Text.Contains('\\')) ||
                  result.Lines.Count(l=>l.Text.IndexOfAny(['(', '{', '[', '=', ';'])>=0)>=2);
             if ((labels.Count>0 || plainPanel) && guides.Values.All(v=>v.Count==0) &&
-                ScaledEditor(runs,fmt,raster,token,consoleRead:plainPanel && labels.Count==0 ?
-                    result.RecoveryRawText : null) is { } body &&
+                ScaledEditor(runs,fmt,raster,token,consoleNative:plainPanel && labels.Count==0 ?
+                    result : null,consoleSource:source) is { } body &&
                 CoversOriginal(result,body.Concat(labels)))
             {
                 token.ThrowIfCancellationRequested();
@@ -628,7 +628,7 @@ internal static partial class OcrFontProof
 
     private static List<TextLineRegion>? ScaledEditor(List<Strip> runs,StringFormat format,MonoRaster raster,
         CancellationToken token, bool independentCells=false,TextRecognitionResult? panelBody=null,
-        bool fractionalSizes=false,string? consoleRead=null)
+        bool fractionalSizes=false,TextRecognitionResult? consoleNative=null,Bitmap? consoleSource=null)
     {
         var first=runs.MaxBy(s=>s.W)!;
         if (first.H<12 || first.W<100) return null;
@@ -636,6 +636,7 @@ internal static partial class OcrFontProof
         using var g=Graphics.FromImage(canvas);
         var center=runs.Select(s=>s.H).Order().ElementAt(runs.Count/2)*1.1;
         var ordered=runs.OrderByDescending(r=>r.W).ToArray();
+        var consoleRead=consoleNative?.RecoveryRawText;
         var support=consoleRead is not { Length: >0 and <=16384 } ? null :
             consoleRead.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
         var sizes=Enumerable.Range(13,15).Select(n=>fractionalSizes ? n+.5f : n).OrderBy(n=>Math.Abs(n-center));
@@ -669,7 +670,12 @@ internal static partial class OcrFontProof
                     grids.Add(key,glyphs);
                 }
                 int previous=edges?.Count??0;
-                if (PhaseLine(s,glyphs,nominal,token,edges,support!=null) is not { } line) break;
+                var read=PhaseLine(s,glyphs,nominal,token,edges,support!=null);
+                if (read==null && support!=null && consoleNative!=null && consoleSource!=null &&
+                    edges is { Count: 0 })
+                    read=ConfirmConsoleFringes(consoleNative,consoleSource,s,support,font,format,
+                        glyphs,nominal,raster,edges,token);
+                if (read is not { } line) break;
                 // A ClearType edge inside a symbol can round differently
                 // between captures. Allow one such shade in the whole
                 // viewport only when the independent read confirms the
@@ -721,6 +727,122 @@ internal static partial class OcrFontProof
             if (ok) return lines.Select(l=>l.Line).ToList();
         }
         return null;
+    }
+
+    // A changed ClearType coverage sample can move three consecutive
+    // subpixels by one level, straddling two pixels. Green alone cannot
+    // prove this. Require opposite shifts on a letter and a symbol of an
+    // independently confirmed row, and replay every other channel. Keep
+    // the ordinary single-symbol proof, including its interior-stroke test.
+    private static (TextLineRegion Line,float X,float Last)? ConfirmConsoleFringes(
+        TextRecognitionResult native,Bitmap source,Strip run,HashSet<string> support,Font font,
+        StringFormat format,List<PhaseGlyph> glyphs,float pitch,MonoRaster raster,List<EdgeShade> edges,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var originals=native.Lines.Where(l=>l.Bounds.IntersectsWith(run.Area)).Take(2).ToArray();
+        if (originals.Length!=1 || !originals[0].RecognitionClipBounds.IsEmpty ||
+            !originals[0].ExcludedGraphicBounds.IsEmpty || native.ProtectedGraphics.Any(p=>p.IntersectsWith(run.Area)))
+            return null;
+        string text=originals[0].Text;
+        // Numeric rows never enter this path. Neither agreeing reads nor
+        // subpixel colors can override a digit or an ambiguous vertical stem.
+        if (text.Length is <10 or >160 || !support.Contains(text) ||
+            text.Any(c=>c<' ' || c>'~' || char.IsAsciiDigit(c)) ||
+            !text.Any(c=>c!=' ' && !char.IsAsciiLetter(c)) ||
+            Math.Abs(text.Length*pitch-run.W)>pitch || run.Area.Left<2 || run.Area.Right>source.Width-2 ||
+            run.Area.Top<1 || run.Area.Bottom>=source.Height) return null;
+        int width=run.W+2*Pad+16;
+        if (!raster.Reserve(width)) return null;
+        using var image=new Bitmap(width,Cell);
+        using var draw=Graphics.FromImage(image);
+        using var brush=new SolidBrush(Gray(run.Pen));
+        draw.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+        draw.Clear(Gray(run.Paper));
+        draw.DrawString(text,font,brush,Pad,Pad,format);
+        draw.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+        var reference=TextRecognition.ReadPixels(image);
+        var box=Bounds(reference,width,0,width,run.Paper);
+        if (box.Size!=run.Area.Size || box.Left<2 || box.Right>width-2 ||
+            box.Top<1 || box.Bottom>=Cell) return null;
+        // ClearType's seven channel values include both end colors. Use
+        // this actual rendering as the palette, including its nonlinear ramp.
+        var levels=new SortedSet<byte>();
+        for (int i=0;i<reference.Length;i+=4)
+        {
+            for (int c=0;c<3;c++) levels.Add(reference[i+c]);
+            if (levels.Count>7) return null;
+        }
+        if (levels.Count!=7 || levels.Min!=Math.Min(run.Paper,run.Pen) ||
+            levels.Max!=Math.Max(run.Paper,run.Pen)) return null;
+        var ramp=levels.ToArray();
+        var clip=new Rectangle(0,run.Area.Top-1,source.Width,run.H+2);
+        var original=TextRecognition.ReadPixels(source,clip);
+        var changes=new List<(int Y,int Subpixel,int Step)>();
+        for (int y=0;y<clip.Height;y++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (int x=0;x<clip.Width;x++)
+            {
+                int u=x-run.Area.Left+box.Left;
+                int from=4*(y*clip.Width+x),to=4*((y+box.Top-1)*width+u);
+                if (original[from+3]!=255) return null;
+                for (int c=2;c>=0;c--)
+                {
+                    byte actual=original[from+c], expected=(uint)u<width ? reference[to+c] : run.Paper;
+                    if (actual==expected) continue;
+                    if (changes.Count>=9 || !box.Contains(u,y+box.Top-1)) return null;
+                    int index=Array.IndexOf(ramp,actual);
+                    changes.Add((y-1,3*u+2-c,index<0 ? 0 : index-Array.IndexOf(ramp,expected)));
+                }
+            }
+        }
+        var corrected=(byte[])run.Ink.Clone();
+        int direction=0,letter=-1,symbol=-1,interior=-1;
+        for (int i=0;i<changes.Count;)
+        {
+            var first=changes[i];
+            int end=i+1;
+            while (end<changes.Count && changes[end].Y==first.Y &&
+                changes[end].Subpixel==changes[end-1].Subpixel+1) end++;
+            int left=first.Subpixel/3,right=changes[end-1].Subpixel/3;
+            int col=(int)Math.Floor((left-Pad)/pitch);
+            if ((uint)col>=text.Length || (int)Math.Floor((right-Pad)/pitch)!=col ||
+                text[col] is ' ' or 'I' or 'l' or '|' || first.Y<=0 || first.Y>=run.H-1) return null;
+            if (end-i==3 && Math.Abs(first.Step)==1 && changes[i+1].Step==first.Step &&
+                changes[i+2].Step==first.Step)
+            {
+                if (direction==first.Step) return null;
+                direction=first.Step;
+                if (char.IsAsciiLetter(text[col]))
+                {
+                    if (letter>=0) return null;
+                    letter=col;
+                }
+                else
+                {
+                    if (symbol>=0) return null;
+                    symbol=col;
+                }
+                int x=(first.Subpixel+1)/3;
+                int pixel=first.Y*run.W+x-box.Left;
+                byte value=reference[4*((box.Top+first.Y)*width+x)+1];
+                if (!SameInk(corrected[pixel],value,run)) return null;
+                corrected[pixel]=value;
+            }
+            else
+            {
+                if (interior>=0 || left!=right || char.IsAsciiLetter(text[col])) return null;
+                interior=col;
+            }
+            i=end;
+        }
+        if (letter<0 || symbol<0 || symbol!=interior) return null;
+        var residual=new List<EdgeShade>();
+        if (PhaseLine(run with { Ink=corrected },glyphs,pitch,token,residual,true) is not { } result ||
+            result.Line.Text!=text || residual.Count!=1 || residual[0].Column!=symbol) return null;
+        edges.Add(residual[0]);
+        return result;
     }
 
     private static (TextLineRegion Line,float X,float Last)? PhaseLine(Strip s,List<PhaseGlyph> glyphs,

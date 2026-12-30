@@ -130,7 +130,7 @@ namespace SnipStudio
                 }
                 original = ReadCoverage(sample, foreground, background, cancellationToken);
             }
-            if (original.Ink.Width < 2 || original.Ink.Height < 3 || original.Energy < 12) return fallback;
+            if (original.Ink.Width < 2 || original.Ink.Height < 3 || !HasEnoughInk(original.Values, cancellationToken)) return fallback;
             int normalizedWidth = Math.Min(448, Math.Max(24, original.Ink.Width));
             int normalizedHeight = Math.Min(36, Math.Max(12, original.Ink.Height));
             byte[] observed = Normalize(original, normalizedWidth, normalizedHeight);
@@ -473,7 +473,7 @@ namespace SnipStudio
                     }
                     original = ReadCoverage(sample, foreground, background, token);
                 }
-                if (original.Ink.Width < 2 || original.Ink.Height < 3 || original.Energy < 12) return initial;
+                if (original.Ink.Width < 2 || original.Ink.Height < 3 || !HasEnoughInk(original.Values, token)) return initial;
                 string nativeCacheKey = original.Values.Length <= MaximumNativeCachedPixels ?
                     NativeCacheKey(text, clipped.Size, original, foreground, background, initial, nativeDpiX, nativeDpiY) : null;
                 SourceTextStyle reused;
@@ -754,14 +754,12 @@ namespace SnipStudio
         private static Coverage CropCoverage(Coverage coverage, Rectangle bounds)
         {
             byte[] values = new byte[bounds.Width * bounds.Height];
-            double energy = 0;
             for (int y = 0; y < bounds.Height; y++)
             {
                 Buffer.BlockCopy(coverage.Values, (bounds.Top + y) * coverage.Width + bounds.Left, values, y * bounds.Width, bounds.Width);
-                for (int x = 0; x < bounds.Width; x++) energy += values[y * bounds.Width + x] / 255.0;
             }
             return new Coverage { Width = bounds.Width, Height = bounds.Height, Values = values,
-                Ink = new Rectangle(0, 0, bounds.Width, bounds.Height), Energy = energy };
+                Ink = new Rectangle(0, 0, bounds.Width, bounds.Height) };
         }
 
         // Only a complete, independently separable simple run supplies glyph
@@ -999,16 +997,32 @@ namespace SnipStudio
             }
         }
 
+        // Only the original sample needs this gate. Trial font and cropped
+        // glyph rasters use the coverage bytes directly. Keep the original
+        // accumulation order at the threshold for very faint text.
+        internal static bool HasEnoughInk(byte[] values, CancellationToken token)
+        {
+            double energy = 0;
+            for (int i = 0; i < values.Length; i++)
+            {
+                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                if (values[i] == 0) continue;
+                energy += values[i] / 255.0;
+                if (energy >= 12) return true;
+            }
+            return false;
+        }
+
         private static Coverage ReadCoverage(Bitmap bitmap, Color foreground, Color background, CancellationToken token)
         {
             int width = bitmap.Width, height = bitmap.Height;
             byte[] values = new byte[checked(width * height)];
             byte[] row = new byte[checked(width * 3)];
             int left = width, top = height, right = -1, bottom = -1;
-            double energy = 0;
             int bgRed = background.R, bgGreen = background.G, bgBlue = background.B;
             double red = foreground.R - bgRed, green = foreground.G - bgGreen, blue = foreground.B - bgBlue;
             double denominator = Math.Max(1, red * red + green * green + blue * blue);
+            bool blackOnWhite = red == -255 && green == -255 && blue == -255;
             BitmapData data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
             try
             {
@@ -1024,10 +1038,17 @@ namespace SnipStudio
                         // Most trial pixels are unpainted margins. The
                         // destination is already zero-initialized.
                         if ((r | g | b) == 0) continue;
-                        double ink = (r * red + g * green + b * blue) / denominator;
-                        byte coverage = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(ink * 255)));
+                        // On the black-on-white font templates the projection
+                        // is the mean of three byte deficits. A third cannot
+                        // be a half-integer, so nearest rounding is exact.
+                        byte coverage;
+                        if (blackOnWhite) coverage = (byte)((1 - r - g - b) / 3);
+                        else
+                        {
+                            double ink = (r * red + g * green + b * blue) / denominator;
+                            coverage = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(ink * 255)));
+                        }
                         values[destination + x] = coverage;
-                        energy += coverage / 255.0;
                         if (coverage < 42) continue;
                         left = Math.Min(left, x); top = Math.Min(top, y); right = Math.Max(right, x); bottom = Math.Max(bottom, y);
                     }
@@ -1035,7 +1056,7 @@ namespace SnipStudio
             }
             finally { bitmap.UnlockBits(data); }
             Rectangle inkBounds = right < left ? Rectangle.Empty : Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
-            return new Coverage { Width = width, Height = height, Values = values, Ink = inkBounds, Energy = energy };
+            return new Coverage { Width = width, Height = height, Values = values, Ink = inkBounds };
         }
 
         private static byte[] Normalize(Coverage coverage, int width, int height)
@@ -1098,7 +1119,6 @@ namespace SnipStudio
             internal int Width, Height;
             internal byte[] Values;
             internal Rectangle Ink;
-            internal double Energy;
             internal double? PrefixMass;
             internal bool SlantAnalyzed;
             internal int Slant;

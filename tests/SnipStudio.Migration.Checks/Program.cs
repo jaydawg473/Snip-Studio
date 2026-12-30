@@ -206,6 +206,7 @@ internal static partial class Program
         CheckActionStrip();
         CheckEndControls();
         CheckSyntaxRows();
+        CheckStyleCoverage();
         CheckCardOrder();
         CheckTextPane();
         CheckNumericControls();

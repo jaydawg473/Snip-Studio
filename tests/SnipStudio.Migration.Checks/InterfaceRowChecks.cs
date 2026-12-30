@@ -153,8 +153,65 @@ internal static partial class Program
         }
     }
 
+    private static void CheckIsolatedLabelWords()
+    {
+        using var image=new Bitmap(370,224);
+        using var face=new Font("Tahoma",15,GraphicsUnit.Pixel);
+        var read=new TextRecognitionResult { Available=true };
+        string[] printed=["Burn","Timers","K-1,","K-I,","K-1,","Burn"];
+        string[] reported=["Bum","Tirners","K-I,","K-I,","K-I,","Bum"];
+        var marks=new List<RectangleF>();
+        using (var g=Graphics.FromImage(image))
+        {
+            g.Clear(Color.White);
+            g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+            for (int i=0;i<printed.Length;i++)
+            {
+                int y=8+34*i;
+                var mark=new Rectangle(6,y+4,13,13);
+                marks.Add(mark);
+                g.DrawRectangle(Pens.Navy,mark);
+                read.ProtectedGraphics.Add(mark);
+                var line=new TextLineRegion { Text="Select  "+reported[i]+" now.",ExcludedGraphicBounds=mark };
+                void Word(int x,string value,string hint)
+                {
+                    g.DrawString(value,face,Brushes.Black,x,y);
+                    var area=new RectangleF(x,y+2,(int)Math.Ceiling(g.MeasureString(value,face).Width),17);
+                    line.Words.Add(new TextWordRegion { Text=hint,Bounds=area });
+                    line.Bounds=line.Bounds.IsEmpty ? area : RectangleF.Union(line.Bounds,area);
+                }
+                Word(25,"Select","Select");
+                Word(106,printed[i],reported[i]);
+                Word(200,"now.","now.");
+                read.Lines.Add(line);
+            }
+            g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+        }
+        // A change to the red channel alone must invalidate the candidate.
+        image.SetPixel(105,8+34*4+6,Color.FromArgb(254,255,255));
+        read.Lines[5].RecognitionClipBounds=read.Lines[5].Bounds;
+        string raw=read.RawText=read.Text=string.Join(Environment.NewLine,read.Lines.Select(l=>l.Text));
+        const string secondary="Burn Timers K-1,";
+        read.RecoveryRawText=secondary;
+        var geometry=read.Lines.Select(l=>(l.Bounds,l.Words[1].Bounds,l.ExcludedGraphicBounds)).ToArray();
+        OcrFontProof.RecoverInterfaceRows(read,image,default);
+        for (int i=0;i<printed.Length;i++)
+        {
+            var line=read.Lines[i];
+            string expected=i>=4 ? reported[i] : printed[i];
+            Check(line.Text=="Select  "+expected+" now." && line.Words[1].Text==expected &&
+                line.Words[0].Text=="Select" && line.Words[2].Text=="now." &&
+                (line.Bounds,line.Words[1].Bounds,line.ExcludedGraphicBounds)==geometry[i],
+                $"Preserve exact label spacing, punctuation and bounds on row {i}, got '{line.Text}'");
+        }
+        Check(read.RawText==raw && read.RecoveryRawText==secondary && read.ProtectedGraphics.SequenceEqual(marks) &&
+            read.Text==string.Join(Environment.NewLine,read.Lines.Select(l=>l.Text)),
+            "Retain initial OCR, alternate reads, order and neighboring control exclusions");
+    }
+
     private static void CheckInterfaceRows()
     {
+        CheckIsolatedLabelWords();
         CheckCompactCaptions();
         CheckColoredCaptions();
         using var source=new Bitmap(540,154);

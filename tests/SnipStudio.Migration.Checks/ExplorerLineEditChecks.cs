@@ -162,6 +162,62 @@ internal static partial class Program
                 SecondOutsideChanges = secondOutside
             }, new JsonSerializerOptions { WriteIndented = true }));
         }
+        await CheckSelectedExplorerRowAsync(nearTop: false);
+        await CheckSelectedExplorerRowAsync(nearTop: true);
+    }
+
+    private static async Task CheckSelectedExplorerRowAsync(bool nearTop)
+    {
+        // Hold the OCR geometry fixed so this exercises conversion even when
+        // Windows changes how it rounds fractional bounds after scaling.
+        const string name = "Cooling loop (north).dwg", date = "9/07/2026 1:05 PM";
+        var panel = Color.FromArgb(240, 240, 240);
+        int rowTop = nearTop ? 23 : 20, drawTop = nearTop ? 23 : 22;
+        string edge = nearTop ? "upper" : "lower";
+        using var image = new Bitmap(360, 64);
+        using (var g = Graphics.FromImage(image))
+        using (var fill = new SolidBrush(panel))
+        using (var font = new Font("Segoe UI", 12, FontStyle.Regular, GraphicsUnit.Pixel))
+        {
+            g.Clear(Color.White);
+            g.FillRectangle(fill, 6, rowTop, 350, 19);
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            void Draw(string text, int x, int y, Color paper) => TextRenderer.DrawText(g, text, font,
+                new Point(x, y), Color.Black, paper, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            Draw("Previous.csv", 8, 2, Color.White);
+            Draw(name, 8, drawTop, panel);
+            Draw(date, 218, drawTop, panel);
+            Draw("Next.txt", 8, 42, Color.White);
+        }
+        using var encoded = new MemoryStream();
+        image.Save(encoded, ImageFormat.Png);
+        byte[] original = encoded.ToArray();
+        using var session = new EditorSession();
+        session.OpenImageBytes(original);
+        var baseline = session.GetCaptureBaseline();
+        var read = new SnipStudio.TextRecognitionResult { Available = true, Text = name + " " + date };
+        read.Lines.Add(new SnipStudio.TextLineRegion { Text = name, Bounds = new RectangleF(8.5f, 24.5f, 134, 13) });
+        read.Lines.Add(new SnipStudio.TextLineRegion { Text = date, Bounds = new RectangleF(218, 24.5f, 96.5f, 11) });
+        var snapshot = new OcrSnapshot(session, baseline.ImageIdentity, baseline.Revision, read);
+        var result = await session.ConvertRecognizedTextAsync(snapshot, [0]);
+        Check(result.Applied && result.ConvertedLineCount == 1 && session.AnnotationCount == 2 &&
+            session.GetAnnotation(result.LastAnnotationIndex)?.Text is { Text: name, Argb: 0xff000000 } note &&
+            note.InkBounds.X >= 8 && note.InkBounds.X + note.InkBounds.Width < 218 &&
+            note.InkBounds.Y >= 24 && note.InkBounds.Y + note.InkBounds.Height <= 38,
+            $"Selected filename converts verbatim on one line near the {edge} selection edge. " + result.Message);
+        byte[] rendered = (await session.RenderPreviewAsync()).PngBytes;
+        using var stream = new MemoryStream(rendered);
+        using var after = new Bitmap(stream);
+        int outside = 0;
+        for (int y = 0; y < image.Height; y++)
+        for (int x = 0; x < image.Width; x++)
+            if ((x < 8 || x >= 218 || y < 24 || y >= 38) && image.GetPixel(x, y) != after.GetPixel(x, y)) outside++;
+        Check(outside == 0 && after.GetPixel(6, rowTop) == panel && after.GetPixel(6, rowTop + 18) == panel,
+            $"The {edge} selection edge, blank margins, page, adjacent rows and date remain unchanged. Outside changes {outside}");
+        session.Undo();
+        Check(session.Revision == baseline.Revision && session.AnnotationCount == 0 &&
+            PixelHash((await session.RenderPreviewAsync()).PngBytes) == PixelHash(original),
+            "One Undo restores every original pixel of the selected row");
     }
 
     private static byte[] ExplorerInstallerRows()

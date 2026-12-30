@@ -93,5 +93,73 @@ internal static partial class Program
         try { OcrFontProof.RecoverSyntaxRows(canceled, image, new CancellationToken(true)); }
         catch (OperationCanceledException) { interrupted = true; }
         Check(interrupted && canceled.Text == canceled.RawText, "Cancel before committing syntax row changes");
+        CheckCodeUnderscores();
+    }
+
+    private static void CheckCodeUnderscores()
+    {
+        using var image = new Bitmap(462, 185);
+        using var font = new Font("Courier New", 17, GraphicsUnit.Pixel);
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        string[] printed = ["bind(unit_id, index);", "slot = rack_code + 4;", "sum = total * 3;",
+            "read(deck_slot, t);", "send(tag_a, tag_b);", "wrap(ticket, key);"];
+        TextRecognitionResult Render()
+        {
+            using var g = Graphics.FromImage(image);
+            g.Clear(Color.DimGray);
+            g.FillRectangle(Brushes.Black, 9, 12, 444, 160);
+            g.DrawRectangle(Pens.White, 9, 12, 444, 160);
+            g.FillRectangle(Brushes.Gainsboro, 435, 13, 18, 159);
+            var cell = TextRenderer.MeasureText(g, "M", font, Size.Empty, flags);
+            var read = new TextRecognitionResult { Available = true, IsCodeLayout = true };
+            for (int i = 0; i < printed.Length; i++)
+            {
+                int y = 16 + i * cell.Height;
+                TextRenderer.DrawText(g, printed[i], font, new Point(17, y), Color.White, Color.Black, flags);
+                string guess = printed[i].Replace('_', ' ');
+                var bounds = new Rectangle(18, y + 3, cell.Width * guess.Length - 2, cell.Height - 6);
+                var line = InterruptedLine(guess, bounds);
+                int column = 0;
+                foreach (string word in guess.Split(' '))
+                {
+                    line.Words.Add(new TextWordRegion { Text = word,
+                        Bounds = new Rectangle(18 + column * cell.Width, bounds.Top,
+                            cell.Width * word.Length - 2, bounds.Height) });
+                    column += word.Length + 1;
+                }
+                read.Lines.Add(line);
+            }
+            read.RawText = read.Text = string.Join(Environment.NewLine, read.Lines.Select(l => l.Text));
+            return read;
+        }
+
+        var code = Render();
+        var unchanged = code.Lines[2];
+        var raw = code.RawText;
+        OcrFontProof.RecoverSyntaxRows(code, image, default);
+        Check(code.IsCodeLayout && code.RawText == raw && code.Lines[2] == unchanged &&
+            code.Text == string.Join(Environment.NewLine, printed) && code.Lines.Select(l => l.Text).SequenceEqual(printed),
+            "A framed code pane restores detached underscores while keeping actual spaces and the existing code layout");
+        Check(code.Lines.All(line => line.Words.All(w => line.Bounds.Contains(w.Bounds)) &&
+            string.Join(" ", line.Words.Select(w => w.Text)) == line.Text),
+            "Restored identifiers have complete editable word bounds and preserve punctuation");
+
+        void Reject(TextRecognitionResult read, string message)
+        {
+            var before = read.Lines.ToArray();
+            string text = read.Text;
+            OcrFontProof.RecoverSyntaxRows(read, image, default);
+            Check(read.IsCodeLayout && read.Lines.SequenceEqual(before) && read.Text == text, message);
+        }
+        var conflict = Render();
+        conflict.Lines[0].Text = conflict.Lines[0].Text.Replace('b', 'd');
+        conflict.Text = string.Join(Environment.NewLine, conflict.Lines.Select(l => l.Text));
+        Reject(conflict, "An unrelated character disagreement blocks the complete code separator repair");
+        var graphic = Render();
+        graphic.ProtectedGraphics.Add(graphic.Lines[1].Bounds);
+        Reject(graphic, "A protected code region prevents replacement of a code pane");
+        var stray = Render();
+        image.SetPixel(387, 87, Color.White);
+        Reject(stray, "Unexplained pixels outside the code prevent a detached underscore proof");
     }
 }

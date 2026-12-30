@@ -851,7 +851,31 @@ public sealed partial class EditorSession
             if (!other.ExcludedGraphicBounds.IsEmpty)
                 mask = ProtectOcrPadding(mask, text, other.ExcludedGraphicBounds);
         }
-        return mask;
+        return TrimOcrRowPadding(mask, text);
+    }
+
+    // A selected row can start or end inside our two-pixel margin. Including
+    // the surrounding page can repaint it and make the selection look like
+    // the dominant ink color. Require one solid outer row of a different
+    // color and three matching padding rows across the full width.
+    private Rectangle TrimOcrRowPadding(Rectangle mask, RectangleF text)
+    {
+        if (mask.Width < 1 || mask.Height < 5 ||
+            mask.Top + 2 > text.Top || mask.Bottom - 2 < text.Bottom) return mask;
+
+        using Bitmap top = document.CopyBaseRegion(new Rectangle(mask.Left, mask.Top, mask.Width, 2));
+        using Bitmap bottom = document.CopyBaseRegion(new Rectangle(mask.Left, mask.Bottom - 2, mask.Width, 2));
+        Color panel = top.GetPixel(0, 1), first = top.GetPixel(0, 0), last = bottom.GetPixel(0, 1);
+        if (panel.A != 255 || first.A != 255 || last.A != 255 ||
+            (first == panel) == (last == panel)) return mask;
+        for (int x = 0; x < mask.Width; x++)
+            if (top.GetPixel(x, 0) != first || top.GetPixel(x, 1) != panel ||
+                bottom.GetPixel(x, 0) != panel || bottom.GetPixel(x, 1) != last) return mask;
+
+        // Keep one blank panel row outside the mask for the color probe
+        // and GDI+ edge coverage. Both omitted rows lie outside the full
+        // source ink, including any partially covered pixels.
+        return new Rectangle(mask.Left, first == panel ? mask.Top : mask.Top + 2, mask.Width, mask.Height - 2);
     }
 
     private static Rectangle ProtectOcrPadding(Rectangle mask, RectangleF text, RectangleF obstacle)

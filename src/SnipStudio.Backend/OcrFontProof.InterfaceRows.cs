@@ -99,6 +99,23 @@ internal static partial class OcrFontProof
         }
     }
 
+    // A second read can separate two letters that the first read joined.
+    // Compact hyphenated identifiers also admit competing stem readings.
+    // Neither source of proposals determines the spelling.
+    private static IEnumerable<string> LabelWordAlternates(string text, HashSet<string> recovered)
+    {
+        if (recovered.Count>0)
+            foreach (string option in CaptionAlternates(text,false))
+                if (recovered.Contains(option)) yield return option;
+        for (int i=2;i<text.Length;i++)
+        {
+            if (text[i-1]!='-' || !char.IsAsciiLetterOrDigit(text[i-2]) ||
+                text[i] is not ('I' or 'l' or '1') || i+1<text.Length && char.IsLetter(text[i+1])) continue;
+            foreach (char stem in "Il1")
+                if (stem!=text[i]) yield return text[..i]+stem+text[(i+1)..];
+        }
+    }
+
     // A single Windows label can have a different background or weight
     // than every neighboring row. Decode the whole run independently of
     // provider spelling. Verify the full ARGB raster of the changed region.
@@ -115,8 +132,11 @@ internal static partial class OcrFontProof
         g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
         using var fmt=CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         using var standard=StringFormat.GenericDefault;
-        int trials=0, captionChecks=96;
-        var initials=new List<(TextLineRegion Line,string Text)>();
+        int trials=0, captionChecks=96, wordChecks=12;
+        var recovered=result.RecoveryRawText is { Length: >0 and <=16384 } raw
+            ? raw.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Take(512).ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        var substitutions=new List<(TextLineRegion Line,string Text,TextWordRegion Word,string Value)>();
         var changes=new List<(TextLineRegion Line, Strip Ink, string Text, List<TextWordRegion> Words)>();
         var frame=new Rectangle(Point.Empty,source.Size);
         static bool ShortLabel(TextLineRegion l) => l.Words.Count==1 && l.Text.Length is >=2 and <=4 &&
@@ -180,11 +200,57 @@ internal static partial class OcrFontProof
                     UnderlineBody(whole,rule-whole.Area.Y) is not { } letters) continue;
                 body=letters; run=whole; link=true;
             }
-            if (!ProveCaption()) Read();
+            if (!ProveLabelWord() && !ProveCaption()) Read();
 
             bool Isolated(Rectangle b) => frame.Contains(b) && (graphic.IsEmpty || !graphic.IntersectsWith(b)) &&
                 !result.ProtectedGraphics.Any(p=>p.IntersectsWith(b)) &&
                 !result.Lines.Any(other=>other!=line && other.Bounds.IntersectsWith(b));
+
+            // Adjacent text can have different spacing or antialiasing.
+            // Verify the entire isolated word and its margins in ARGB.
+            // Retain every space, neighboring word and native selection box.
+            bool ProveLabelWord()
+            {
+                if (link || shortLabel || wordChecks<=0 || !string.IsNullOrEmpty(line.AlternativeSpelling) ||
+                    !line.Text.Split(' ',StringSplitOptions.RemoveEmptyEntries).SequenceEqual(line.Words.Select(w=>w.Text)))
+                    return false;
+                int end=0;
+                foreach (var word in line.Words)
+                {
+                    string text=word.Text;
+                    int start=line.Text.IndexOf(text,end,StringComparison.Ordinal);
+                    end=start+text.Length;
+                    if (text.Length is <3 or >32 || !line.Bounds.Contains(word.Bounds)) continue;
+                    var candidates=LabelWordAlternates(text,recovered).Distinct().Take(5).ToArray();
+                    if (candidates.Length is 0 or >4) continue;
+                    var clip=Rectangle.Inflate(Rectangle.Ceiling(word.Bounds),3,3);
+                    if (!box.Contains(clip) || !Isolated(clip) ||
+                        line.Words.Any(w=>w!=word && w.Bounds.IntersectsWith(clip)) ||
+                        Crop(source,line,clip) is not { } ink) continue;
+                    if (--wordChecks<0) return false;
+                    string? winner=null;
+                    foreach (string family in new[] { "Tahoma","Segoe UI" })
+                    foreach (int size in Enumerable.Range(10,11))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (size<ink.H*.8 || size>ink.H*1.7) continue;
+                        using var face=new Font(family,size,GraphicsUnit.Pixel);
+                        bool Matches(string s) => VerifyNativeInk(source,ink,s,face,canvas,g,clip,format:standard) ||
+                            VerifyNativeInk(source,ink,s,face,canvas,g,clip,format:fmt);
+                        if (Matches(text)) return false;
+                        foreach (string option in candidates)
+                        {
+                            if (!Matches(option)) continue;
+                            if (winner!=null && winner!=option) return false;
+                            winner=option;
+                        }
+                    }
+                    if (winner==null) continue;
+                    substitutions.Add((line,line.Text[..start]+winner+line.Text[end..],word,winner));
+                    return true;
+                }
+                return false;
+            }
 
             bool ProveCaption()
             {
@@ -233,7 +299,9 @@ internal static partial class OcrFontProof
                     if (!link && !shortLabel && body.H<=10 && char.IsAsciiLetterLower(line.Text[0]) &&
                         ProveFirstWord(source,run,box,normal,canvas,g,standard,fmt))
                     {
-                        initials.Add((line,char.ToUpperInvariant(line.Text[0])+line.Text[1..]));
+                        var first=line.Words[0];
+                        char upper=char.ToUpperInvariant(line.Text[0]);
+                        substitutions.Add((line,upper+line.Text[1..],first,upper+first.Text[1..]));
                         return;
                     }
                     float advance=g.MeasureString(line.Text,normal,2048,fmt).Width;
@@ -263,7 +331,7 @@ internal static partial class OcrFontProof
                         {
                             // The only change is a single-character substitution
                             // in the existing word. Avoid moving either boundary.
-                            initials.Add((line,option));
+                            substitutions.Add((line,option,line.Words[0],option));
                             return;
                         }
                     }
@@ -314,11 +382,11 @@ internal static partial class OcrFontProof
             }
         }
         token.ThrowIfCancellationRequested();
-        if (changes.Count==0 && initials.Count==0) return;
-        foreach (var (line,value) in initials)
+        if (changes.Count==0 && substitutions.Count==0) return;
+        foreach (var (line,text,word,value) in substitutions)
         {
-            line.Text=value;
-            line.Words[0].Text=value[0]+line.Words[0].Text[1..];
+            line.Text=text;
+            word.Text=value;
         }
         foreach(var change in changes)
         {

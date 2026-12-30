@@ -10,6 +10,53 @@ namespace SnipStudio;
 
 internal static partial class OcrFontProof
 {
+    // Code layout fits gaps between word boxes without reading the ink
+    // below the baseline. A detached underscore can occupy exactly one
+    // of those gaps. Independently prove the pane on a staged copy so a
+    // failed proof cannot disturb code indentation or the original words.
+    private static void RecoverCodeUnderscores(TextRecognitionResult result, Bitmap image, CancellationToken token)
+    {
+        if (result.Lines.Count is < 4 or > 64 || !result.Lines.Any(l => l.Text.Contains(' ')) ||
+            result.Lines.Any(l => l.Text.Length is < 1 or > 200 || l.Words.Count > 200 ||
+                !l.RecognitionClipBounds.IsEmpty || !l.ExcludedGraphicBounds.IsEmpty ||
+                !string.IsNullOrEmpty(l.AlternativeSpelling) || l.Words.Any(w => w.Footprint != null))) return;
+        token.ThrowIfCancellationRequested();
+        var proof = new TextRecognitionResult { Available = true };
+        proof.ProtectedGraphics.AddRange(result.ProtectedGraphics);
+        foreach (var line in result.Lines)
+        {
+            var copy = new TextLineRegion { Text = line.Text, Bounds = line.Bounds };
+            foreach (var word in line.Words)
+                copy.Words.Add(new TextWordRegion { Text = word.Text, Bounds = word.Bounds });
+            proof.Lines.Add(copy);
+        }
+        RecoverTextPane(proof, image, token);
+        if (proof.Lines.Count != result.Lines.Count) return;
+
+        var rows = result.Lines.ToArray();
+        bool changed = false;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var line = proof.Lines[i];
+            // Code rows use the first glyph's X for indentation on copy.
+            // Never turn indentation or an existing character into ink.
+            string before = rows[i].Text, after = line.Text.TrimStart(' ');
+            if (before == after) continue;
+            if (before.Length != after.Length || !rows[i].Bounds.IntersectsWith(line.Bounds) ||
+                string.Join(" ", line.Words.Select(w => w.Text)) != after) return;
+            for (int j = 0; j < before.Length; j++)
+                if (before[j] != after[j] && (before[j] != ' ' || after[j] != '_')) return;
+            line.Text = after;
+            rows[i] = line;
+            changed = true;
+        }
+        if (!changed || !CoversOriginal(result, rows)) return;
+        token.ThrowIfCancellationRequested();
+        result.Lines.Clear();
+        result.Lines.AddRange(rows);
+        result.Text = string.Join(Environment.NewLine, rows.Select(l => l.Text));
+    }
+
     // A highlighted editor row gives the height of a whole line, including
     // extra spacing above and below the font. Recover the common grid only
     // inside a bounded viewport. The tabs and status controls keep their
@@ -17,8 +64,14 @@ internal static partial class OcrFontProof
     internal static void RecoverSyntaxRows(TextRecognitionResult result, Bitmap image, CancellationToken token)
     {
         int w = image.Width, h = image.Height;
-        if (!result.Available || result.DetectedGrid != null || result.IsCodeLayout || result.IsCaptionedDialog ||
-            Math.Abs(result.TextAngle ?? 0) > 1 || w is < 220 or > 1920 || h is < 120 or > 1080 ||
+        if (!result.Available || result.DetectedGrid != null || result.IsCaptionedDialog ||
+            Math.Abs(result.TextAngle ?? 0) > 1) return;
+        if (result.IsCodeLayout)
+        {
+            RecoverCodeUnderscores(result, image, token);
+            return;
+        }
+        if (w is < 220 or > 1920 || h is < 120 or > 1080 ||
             result.Lines.Count is < 6 or > 160 ||
             result.Lines.Count(l => l.Text.IndexOfAny(['[', ']', '(', ')', '=', ';', '{', '}']) >= 0) < 2) return;
         token.ThrowIfCancellationRequested();
