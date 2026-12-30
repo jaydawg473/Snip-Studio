@@ -230,6 +230,9 @@ internal static partial class Program
         CheckOcrFormOrder();
         CheckOcrCodePanel();
         CheckOcrCheckbox();
+        CheckOcrInitials();
+        CheckOcrNativeStops();
+        CheckOcrRichTerminal();
         CheckBitmapGrid();
         CheckMonoColumns();
         CheckRepeatedRowIcons();

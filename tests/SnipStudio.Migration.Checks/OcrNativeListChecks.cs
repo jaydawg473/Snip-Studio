@@ -7,6 +7,7 @@ internal static partial class Program
     private static void CheckOcrNativeList()
     {
         CheckCompactActivityLog();
+        CheckLightEditorList();
         string[] rows =
         [
             "19:03:59 [OK] Open rack_188.ini",
@@ -59,6 +60,39 @@ internal static partial class Program
         Check(!OcrFontProof.TryNativeList(damaged, image, default) && damaged.Text == "fragmented" &&
             damaged.Lines.Count == 10 && damaged.ProtectedGraphics.Count == 1,
             "A stray mark must reject the complete list proof without partial changes");
+    }
+
+    private static void CheckLightEditorList()
+    {
+        string[] rows = ["# Tasks", "- [x] Start review", "- [ ] Copy notes.txt", "- [ ] Finish indexing"];
+        using var font = new Font("Courier New", 16, GraphicsUnit.Pixel);
+        if (font.Name != "Courier New") return;
+        using var image = new Bitmap(366, 134);
+        var read = new TextRecognitionResult { Available = true };
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.White);
+            g.DrawRectangle(Pens.Gray, 0, 0, 365, 133);
+            g.FillRectangle(Brushes.LightGray, 348, 2, 16, 130);
+            for (int i = 0; i < rows.Length; i++)
+            {
+                int y = i == 0 ? 3 : 3+(i+1)*18;
+                TextRenderer.DrawText(g, rows[i], font, new Point(5, y), Color.Black, Color.White,
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                read.Lines.Add(new TextLineRegion { Text = rows[i].Replace("[ ]", "[ J"),
+                    Bounds = new Rectangle(9, y+4, i == 0 ? 59 : 159, 10) });
+            }
+        }
+        var word = new TextWordRegion { Text = "indexing", Bounds = new Rectangle(135, 78, 80, 14) };
+        read.Lines[^1].Words.Add(word);
+        read.ProtectedGraphics.Add(new Rectangle(192, 82, 12, 8));
+        image.SetPixel(348, 23, Color.Black);
+        Check(!OcrFontProof.TryNativeList(read, image, default) && read.ProtectedGraphics.Count == 1,
+            "An interrupted scrollbar rail cannot prove where the editor ends");
+        image.SetPixel(348, 23, Color.LightGray);
+        Check(OcrFontProof.TryReadMonoRows(read, image, default) &&
+            read.Lines.Select(l => l.Text).SequenceEqual(rows) && read.ProtectedGraphics.Count == 0,
+            "A white editor must preserve checked and unchecked literal brackets and verified word descenders");
     }
 
     private static void CheckCompactActivityLog()

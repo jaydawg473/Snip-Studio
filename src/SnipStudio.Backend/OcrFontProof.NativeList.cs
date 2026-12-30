@@ -19,11 +19,22 @@ internal static partial class OcrFontProof
         if (w < 224 || h < 104 || result.Lines.Count < 4) return false;
         int At(int x, int y) => image.GetPixel(x, y).ToArgb();
         int edge = At(0, 0), rim = At(1, 1), paper = At(2, 2);
-        if (edge == rim || paper == rim || (uint)edge >> 24 != 255 || (uint)rim >> 24 != 255 ||
+        if (edge == rim || (uint)edge >> 24 != 255 || (uint)rim >> 24 != 255 ||
             At(w-1, h-1) != edge || At(w-2, h-2) != rim || At(2, h-3) != paper) return false;
         token.ThrowIfCancellationRequested();
         int end = w-2;
         while (end > w-42 && At(end-1, 2) != paper) end--;
+        // On light controls the inner frame and the editing paper may
+        // coincide. Identify the scrollbar by both uninterrupted rails
+        // before excluding it. A blank top row alone is insufficient.
+        if (paper == rim)
+        {
+            if (end == w-2 || end <= w-42) return false;
+            int rail = At(end, 2);
+            for (int y = 2; y < h-2; y++)
+                if (At(end, y) != rail || At(w-3, y) != rail) return false;
+            end--;
+        }
         if (end < 222 || end != w-2 && (w-end is < 10 or >= 42 || At(end, 2) != rim)) return false;
         for (int x = 1; x < w-1; x++)
             if (At(x, 0) != edge || At(x, h-1) != edge ||
@@ -51,15 +62,28 @@ internal static partial class OcrFontProof
             foreach (var word in line.Words) word.Bounds = Shift(word.Bounds, 2);
         }
 
-        // A short leading number is sometimes classified as an icon. Only
-        // release such a mark inside a fully verified numeric time field.
-        var numeric = result.ProtectedGraphics.Where(mark => staged.Lines.Any(line =>
-            line.Words.FirstOrDefault() is { } word && word.Text.Contains(':') &&
-            word.Text.All(c => char.IsAsciiDigit(c) || c is ':' or '.') &&
-            RectangleF.Inflate(word.Bounds, 1, 1).Contains(mark))).ToHashSet();
-        if (!CoversOriginal(result, staged.Lines, numericCells: numeric)) return false;
+        // A short number or descender may be classified as an icon.
+        // Outside a verified timestamp, require that both native OCR
+        // and the full raster proof independently read the same word
+        // and that the mark covers only a fraction of that word.
+        bool IsVerifiedText(RectangleF mark)
+        {
+            foreach (var line in staged.Lines)
+            foreach (var word in line.Words)
+            {
+                if (!RectangleF.Inflate(word.Bounds, 1, 1).Contains(mark)) continue;
+                if (word == line.Words[0] && word.Text.Contains(':') &&
+                    word.Text.All(c => char.IsAsciiDigit(c) || c is ':' or '.')) return true;
+                if (mark.Width * 2 < word.Bounds.Width && word.Text.Count(char.IsAsciiLetter) >= 4 &&
+                    result.Lines.Any(original => original.Words.Any(native =>
+                        native.Text == word.Text && native.Bounds.Contains(mark)))) return true;
+            }
+            return false;
+        }
+        var proven = result.ProtectedGraphics.Where(IsVerifiedText).ToHashSet();
+        if (!CoversOriginal(result, staged.Lines, numericCells: proven)) return false;
         token.ThrowIfCancellationRequested();
-        result.ProtectedGraphics.RemoveAll(numeric.Contains);
+        result.ProtectedGraphics.RemoveAll(proven.Contains);
         result.Lines.Clear();
         result.Lines.AddRange(staged.Lines);
         result.IsCodeLayout = false;
