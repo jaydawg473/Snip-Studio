@@ -273,8 +273,38 @@ internal static partial class OcrFontProof
                 }
                 return substitutions.Count!=prior;
 
+                // A ClearType diagonal on an unchanged initial can round
+                // differently on the second render. Only allow this when an
+                // independent, isolated copy of the same prefix on this row
+                // matches every source pixel. Never relax the disputed stem.
+                int SharedInitialWidth(string text, Strip ink)
+                {
+                    if (text.Length!=3 || !char.IsAsciiLetterUpper(text[0]) || text[1]!='-' ||
+                        text[2] is not ('1' or 'I' or 'l') || ink.W<16 || ink.H<9 ||
+                        ink.Paper!=255 || ink.Pen!=0) return 0;
+                    int width=Math.Min(ink.H,ink.W/2);
+                    var initial=new Rectangle(ink.Area.Left,ink.Area.Top,width,ink.H);
+                    foreach (var peer in line.Words)
+                    {
+                        if (peer.Text.Length<3 || peer.Text.Length>12 || peer.Text[0]!=text[0] ||
+                            peer.Text[1]!='-' || peer.Text[2]==text[2] || !char.IsAsciiDigit(peer.Text[2]) ||
+                            !line.Bounds.Contains(peer.Bounds)) continue;
+                        var clip=Rectangle.Inflate(Rectangle.Ceiling(peer.Bounds),3,3);
+                        if (!box.Contains(clip) || !Isolated(clip) ||
+                            line.Words.Any(w=>w!=peer && w.Bounds.IntersectsWith(clip)) ||
+                            Crop(source,line,clip) is not { } other || other.H!=ink.H ||
+                            other.Area.Top!=initial.Top || other.W<width+4 ||
+                            other.Pen!=ink.Pen || other.Paper!=ink.Paper) continue;
+                        var copy=new Rectangle(other.Area.Location,initial.Size);
+                        if (!copy.IntersectsWith(initial) && TextRecognition.ReadPixels(source,initial).AsSpan()
+                            .SequenceEqual(TextRecognition.ReadPixels(source,copy))) return width;
+                    }
+                    return 0;
+                }
+
                 string? ProveWord(string text, Strip ink, Rectangle clip, string[] candidates)
                 {
+                    int sharedInitial=SharedInitialWidth(text,ink);
                     string? winner=null;
                     foreach (string family in new[] { "Tahoma","Segoe UI" })
                     foreach (int size in Enumerable.Range(10,11))
@@ -282,8 +312,13 @@ internal static partial class OcrFontProof
                         token.ThrowIfCancellationRequested();
                         if (size<ink.H*.8 || size>ink.H*1.7) continue;
                         using var face=new Font(family,size,GraphicsUnit.Pixel);
-                        bool Matches(string s) => VerifyNativeInk(source,ink,s,face,canvas,g,clip,format:standard) ||
-                            VerifyNativeInk(source,ink,s,face,canvas,g,clip,format:fmt);
+                        bool Matches(string s)
+                        {
+                            int prefix=sharedInitial>0 && s.Length==3 && s[0]==text[0] && s[1]=='-' &&
+                                s[2] is 'I' or 'l' or '1' ? sharedInitial : 0;
+                            return VerifyNativeInk(source,ink,s,face,canvas,g,clip,format:standard,sharedInitial:prefix) ||
+                                VerifyNativeInk(source,ink,s,face,canvas,g,clip,format:fmt,sharedInitial:prefix);
+                        }
                         if (Matches(text)) return null;
                         foreach (string option in candidates)
                         {

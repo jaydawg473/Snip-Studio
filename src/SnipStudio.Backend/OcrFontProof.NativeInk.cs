@@ -13,7 +13,7 @@ internal static partial class OcrFontProof
     // ClearType edges, all spaces and the original left and right margins.
     private static bool VerifyNativeInk(Bitmap source, Strip s, string text, Font font,
         Bitmap canvas, Graphics g, RectangleF limits, Color? pen = null, bool header = false,
-        StringFormat? format = null)
+        StringFormat? format = null, int sharedInitial = 0)
     {
         var box = Rectangle.Round(limits);
         if (box != limits || !new Rectangle(Point.Empty,source.Size).Contains(box) ||
@@ -70,13 +70,19 @@ internal static partial class OcrFontProof
             }
             if (ink.Size != s.Area.Size) return false;
             int dx = ink.Left - (s.Area.Left-box.Left), dy = ink.Top - (s.Area.Top-box.Top);
-            for (int y=0; y<box.Height; y++)
+            bool comparedRest=false;
+            for (int y=0; !comparedRest && y<box.Height; y++)
             for (int x=0; x<box.Width; x++)
             {
                 int u=x+dx, v=y+dy;
                 int expected = (uint)u < width && (uint)v < Cell
                     ? BitConverter.ToInt32(rendered,4*(v*width+u)) : paper;
-                if (BitConverter.ToInt32(row,4*(y*box.Width+x)) != expected) return false;
+                int index=y*box.Width+x;
+                if (BitConverter.ToInt32(row,4*index)==expected) continue;
+                if (sharedInitial==0 || !MatchesInitialEdge(row,box,s.Area,sharedInitial,
+                    rendered,width,dx,dy,paper,index)) return false;
+                comparedRest=true;
+                break;
             }
             // Fail also when any part of the rendered glyph falls outside its crop.
             for (int v=0; v<Cell; v++)
@@ -85,5 +91,50 @@ internal static partial class OcrFontProof
                     BitConverter.ToInt32(rendered,4*(v*width+u)) != paper) return false;
             return true;
         }
+    }
+
+    // One sloped edge can round one coverage level differently across
+    // adjacent scanlines. A moved sample changes three consecutive RGB
+    // subpixels in a single direction. An unpaired channel, a changed
+    // margin or any difference past the witnessed initial vetoes the word.
+    private static bool MatchesInitialEdge(byte[] row,Rectangle box,Rectangle area,int sharedInitial,
+        byte[] rendered,int width,int dx,int dy,int paper,int start)
+    {
+        var shades=new System.Collections.Generic.SortedSet<byte>();
+        for (int i=0;i<rendered.Length;i+=4)
+        {
+            for (int ch=0;ch<3;ch++) shades.Add(rendered[i+ch]);
+            if (shades.Count>7) return false;
+        }
+        if (shades.Count!=7 || shades.Min!=0 || shades.Max!=255) return false;
+        var levels=System.Linq.Enumerable.ToArray(shades);
+        int step=0, count=0, lastY=-1, lastX=-1;
+        for (int i=start;i<row.Length/4;i++)
+        {
+            int x=i%box.Width,y=i/box.Width;
+            int u=x+dx,v=y+dy;
+            int expected=(uint)u<width && (uint)v<Cell ?
+                BitConverter.ToInt32(rendered,4*(v*width+u)) : paper;
+            if (BitConverter.ToInt32(row,4*i)==expected) continue;
+            if (x+box.Left<=area.Left || x+box.Left>=area.Left+sharedInitial ||
+                y+box.Top<=area.Top || y+box.Top>=area.Bottom-1 || (uint)u>=width || (uint)v>=Cell)
+                return false;
+            for (int ch=2;ch>=0;ch--)
+            {
+                int a=row[4*i+ch], b=rendered[4*(v*width+u)+ch];
+                if (a==b) continue;
+                int p=Array.IndexOf(levels,(byte)a), q=Array.IndexOf(levels,(byte)b);
+                if (p<0 || q<0 || Math.Abs(p-q)!=1 || count>=9) return false;
+                int subpixel=3*x+2-ch;
+                if (count==0) step=p-q;
+                else if (step!=p-q || (count%3==0 ?
+                    y!=lastY+1 || Math.Abs(subpixel-(lastX-2))>3 :
+                    y!=lastY || subpixel!=lastX+1)) return false;
+                count++;
+                lastX=subpixel;
+                lastY=y;
+            }
+        }
+        return count is 3 or 6 or 9;
     }
 }

@@ -257,8 +257,77 @@ internal static partial class Program
             "Keep ordinal text, raw transcript and original selection bounds after multiple substitutions");
     }
 
+    private static void CheckLabelPrefixRounding()
+    {
+        // Two observed ClearType rasters for the diagonal of a 15px
+        // Tahoma capital. Each variant spans three rows of one glyph.
+        int[] light=[0xe09c48,0xffe09c,0x480048,0xffffe0,0x9c4800];
+        int[] dark=[0xbf7400,0xffbf74,0x000048,0xffffbf,0x740000];
+        Point[] offsets=[new(6,4),new(6,5),new(7,5),new(6,6),new(7,6)];
+        using var face=new Font("Tahoma",15,GraphicsUnit.Pixel);
+        foreach (var variant in new[] {light,dark})
+        {
+            Test("A-1",variant,true,false);
+            Test("A-I",variant,false,false);
+            Test("A-1",variant,false,true);
+        }
+        void Test(string printed,int[] variant,bool restore,bool corrupt)
+        {
+            using var image=new Bitmap(350,60);
+            var read=new TextRecognitionResult { Available=true };
+            var line=new TextLineRegion { Text="Inspect A-I or A-9" };
+            using (var g=Graphics.FromImage(image))
+            {
+                g.Clear(Color.White);
+                g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+                void Word(int x,string actual,string hint)
+                {
+                    g.DrawString(actual,face,Brushes.Black,x,12);
+                    var bounds=new RectangleF(x,14,(int)Math.Ceiling(g.MeasureString(actual,face).Width),17);
+                    line.Words.Add(new TextWordRegion { Text=hint,Bounds=bounds });
+                    line.Bounds=line.Bounds.IsEmpty ? bounds : RectangleF.Union(line.Bounds,bounds);
+                }
+                Word(12,"Inspect","Inspect");
+                Word(110,printed,"A-I");
+                Word(185,"or","or");
+                Word(260,"A-9","A-9");
+                g.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+            }
+            foreach (int left in new[]{110,260})
+            {
+                int x0=left+40,y0=40;
+                for (int y=10;y<35;y++)
+                for (int x=left;x<left+32;x++)
+                    if (image.GetPixel(x,y).ToArgb()!=-1)
+                    { x0=Math.Min(x0,x); y0=Math.Min(y0,y); }
+                for (int i=0;i<offsets.Length;i++)
+                {
+                    int x=x0+offsets[i].X,y=y0+offsets[i].Y;
+                    int actual=image.GetPixel(x,y).ToArgb()&0xffffff;
+                    Check(actual==light[i] || actual==dark[i],"Shared initial has one of the measured raster phases");
+                    image.SetPixel(x,y,Color.FromArgb(unchecked((int)0xff000000)|variant[i]));
+                }
+                if (left==110 && corrupt)
+                {
+                    var c=image.GetPixel(x0+18,y0+5);
+                    image.SetPixel(x0+18,y0+5,Color.FromArgb(c.R^1,c.G,c.B));
+                }
+            }
+            read.Lines.Add(line);
+            string raw=read.RawText=read.Text=line.Text;
+            var bounds=line.Words.Select(w=>w.Bounds).ToArray();
+            OcrFontProof.RecoverInterfaceRows(read,image,default);
+            Check(read.RawText==raw && read.Text==line.Text &&
+                line.Text==(restore ? "Inspect A-1 or A-9" : raw) &&
+                line.Words[1].Text==(restore ? "A-1" : "A-I") &&
+                line.Words.Select(w=>w.Bounds).SequenceEqual(bounds),
+                "Repeated prefix preserves an exact identifier tail and vetoes a changed digit or a genuine letter");
+        }
+    }
+
     private static void CheckInterfaceRows()
     {
+        CheckLabelPrefixRounding();
         CheckPairedLabelWords();
         CheckIsolatedLabelWords();
         CheckCompactCaptions();
