@@ -48,11 +48,25 @@ internal static partial class OfflineOcrEngine
         if (known.Length > 8192) return;
         var excluded = result.ProtectedGraphics.Concat(result.Lines.Select(l => l.ExcludedGraphicBounds))
             .Where(b => !b.IsEmpty).ToList();
+        var quantities = result.Lines.SelectMany(l => l.Words)
+            .Where(w => w.Text.Length is > 0 and < 12 && w.Text.All(char.IsAsciiDigit))
+            .Select(w => w.Bounds).ToArray();
         foreach (var gap in UncoveredInk(runs, known, excluded, image.Size, gray, token))
         {
             // Require a multi-glyph run. Isolated punctuation and toolbar
             // graphics are frequently detected next to valid text.
-            if (gap.Width < Math.Max(9, gap.Height * 1.35) || gap.Height > 60) continue;
+            if (gap.Height > 60) continue;
+            if (gap.Width < Math.Max(9, gap.Height * 1.35))
+            {
+                // Single glyphs also matter in a numeric column. Require
+                // multiple aligned quantities and an occupied sibling cell.
+                if (gap.Width >= 4 && gap.Width < gap.Height &&
+                    quantities.Count(q => Math.Abs(q.Left - gap.Left) <= 3 &&
+                        Math.Abs(q.Height - gap.Height) <= 3 && Math.Abs(q.Top - gap.Top) > gap.Height) >= 3 &&
+                    known.Any(q => Math.Abs(q.Bottom - gap.Bottom) <= 3 && q.Right < gap.Left - gap.Height))
+                    result.PossibleMissingText.Add(gap);
+                continue;
+            }
             var mask = NormalizeRegion(image.Size, gray, gap);
             int strokes = 0, ink = 0;
             bool previous = false;
@@ -89,7 +103,7 @@ internal static partial class OfflineOcrEngine
         // Index by geometry, since the reader can return columns in different
         // orders. Never patch the text from a single disagreement.
         static int Band(RectangleF b) => (int)((b.Top + b.Height / 2) / 16);
-        var reads = reread.Lines.SelectMany(l => l.Words).Where(w => w.Text.Length is > 0 and <= 128)
+        var reads = reread.Lines.SelectMany(WordCandidates).Where(w => w.Text.Length is > 0 and <= 128)
             .Take(8192).ToLookup(w => Band(w.Bounds));
         var earlier = result.ReviewReads.ToLookup(r => Band(r.Bounds));
         int budget = 150000, proofs = 24;
@@ -146,8 +160,28 @@ internal static partial class OfflineOcrEngine
             }
         }
 
+        // A merged OCR token can conceal a dropped space. Compare the pair
+        // with its union of source rectangles, including the space itself.
+        static IEnumerable<TextWordRegion> WordCandidates(TextLineRegion row)
+        {
+            for (int i = 0; i < row.Words.Count; i++)
+            {
+                var word = row.Words[i];
+                yield return word;
+                if (i == 0) continue;
+                var previous = row.Words[i - 1];
+                float gap = word.Bounds.Left - previous.Bounds.Right;
+                if (gap <= 0 || gap > word.Bounds.Height ||
+                    Math.Abs(previous.Bounds.Bottom - word.Bounds.Bottom) > 4 ||
+                    previous.Text.Length + word.Text.Length > 127) continue;
+                yield return new TextWordRegion { Text = previous.Text + " " + word.Text,
+                    Bounds = RectangleF.Union(previous.Bounds, word.Bounds) };
+            }
+        }
+
         static bool IsLocalChange(string text, string other)
         {
+            if (other.Contains(' ') && (!text.AsSpan().SequenceEqual(other.Replace(" ", "")))) return false;
             int first = text.AsSpan().CommonPrefixLength(other);
             return OcrUncertainty.Disagrees(text, other, Math.Min(first, text.Length - 1));
         }

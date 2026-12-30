@@ -135,8 +135,11 @@ internal static partial class OcrFontProof
                     atlas = MakeAtlas(font, TextRenderingHint.SystemDefault, s.Paper, brush, format, true);
                     maps.Add((s.Paper, s.Pen), atlas);
                 }
-                var text = Decode(s, atlas, t => t.Length is >= 2 and <= 10 &&
-                    (t.All(char.IsAsciiLetterOrDigit) || t[^1] == '%' && t[..^1].All(char.IsAsciiDigit) ||
+                // A count can be a single digit. Keep single letters in the
+                // uniqueness search so an identical O and 0 cannot force a
+                // number. Only accept a lone digit after proving the cell.
+                var text = Decode(s, atlas, t => t.Length is >= 1 and <= 10 &&
+                    (t.All(char.IsAsciiLetterOrDigit) || t.Length > 1 && t[^1] == '%' && t[..^1].All(char.IsAsciiDigit) ||
                      t.Contains(':') && t.Split(':') is { Length: 2 or 3 } fields &&
                      fields.All(field => field.Length is 1 or 2 && field.All(char.IsAsciiDigit))) &&
                     (!atlas.IdenticalStems || t.IndexOfAny(['I', 'l']) < 0) &&
@@ -144,7 +147,7 @@ internal static partial class OcrFontProof
                     // just as its header does. Compare both full rasterizations exactly.
                     VerifyNativeInk(source, s, t, font, canvas, g, s.Row.RecognitionClipBounds, header: true),
                     budget, token, Pair);
-                if (text == null || budget.Exhausted) return;
+                if (text == null || budget.Exhausted || text.Length == 1 && !char.IsAsciiDigit(text[0])) return;
                 s.Row.Text = text;
                 s.Row.Bounds = s.Area;
                 s.Row.Words.Add(new TextWordRegion { Text = text, Bounds = s.Area });

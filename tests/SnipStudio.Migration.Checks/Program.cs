@@ -235,6 +235,9 @@ internal static partial class Program
         CheckNumericRead();
         CheckFormGap();
         CheckInlinePathGap();
+        CheckSplitCaption();
+        CheckProseRuns();
+        CheckTableOmissions();
         CheckOcrNativeList();
         CheckOcrMissingWord();
         CheckOcrFormOrder();
