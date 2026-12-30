@@ -482,7 +482,46 @@ internal static partial class Program
                 read.Lines.Skip(1).Select((l, i) => l.Bounds == bands[i] && l.Words.Count > 0).All(ok => ok),
                 terminal ? "Recover independently recognized timestamp digits mistaken for graphics" :
                     "Recover changing baseline phases, indentation, operators and missing braces at fractional scale");
-            if (!terminal) continue;
+            if (!terminal)
+            {
+                // Two independent renders of this fractional row differed
+                // at one interior edge of the A. Both colors must already
+                // occur elsewhere on this row, away from the tested pixel.
+                var edge=new Point(166,53);
+                var low=Color.FromArgb(104,107,111);
+                var high=Color.FromArgb(118,120,124);
+                var palette=new HashSet<int>();
+                var band=bands[0];
+                for (int y=band.Top;y<band.Bottom;y++)
+                for (int x=band.Left;x<band.Right;x++)
+                    if (x!=edge.X || y!=edge.Y) palette.Add(image.GetPixel(x,y).ToArgb());
+                int observed=image.GetPixel(edge.X,edge.Y).ToArgb();
+                Check(band.Contains(edge) && palette.Count==16 && palette.Contains(low.ToArgb()) &&
+                    palette.Contains(high.ToArgb()) && (observed==low.ToArgb() || observed==high.ToArgb()),
+                    "Fractional letter captures use two adjacent shades of the generated row");
+                void VerifyLetter(Color color,bool valid,string reason)
+                {
+                    using var variant=image.Clone(new Rectangle(Point.Empty,image.Size),PixelFormat.Format32bppArgb);
+                    variant.SetPixel(edge.X,edge.Y,color);
+                    var candidate=Native(16);
+                    var before=candidate.Lines.ToArray();
+                    bool accepted=SnipStudio.OcrFontProof.TryReadMonoRows(candidate,variant,default);
+                    Check(candidate.RawText==raw && candidate.ProtectedGraphics.Count==0 &&
+                        (valid ? accepted && candidate.Lines[0].Text==heading &&
+                            candidate.Lines.Skip(1).Select(l=>l.Text).SequenceEqual(rows) &&
+                            candidate.Lines.Skip(1).Select((l,i)=>l.Bounds==bands[i] && l.Words.Count>0).All(ok=>ok)
+                            : !accepted && candidate.Text==raw && candidate.Lines.SequenceEqual(before)),reason);
+                }
+                VerifyLetter(low,true,"Recover original code and geometry with the lower letter-edge shade");
+                VerifyLetter(high,true,"Recover original code and geometry with the higher letter-edge shade");
+                VerifyLetter(Color.FromArgb(high.R,low.G,high.B),false,
+                    "A matching lower green value cannot override different red and blue channels");
+                VerifyLetter(Color.FromArgb(low.R,high.G,low.B),false,
+                    "A matching higher green value cannot override different red and blue channels");
+                VerifyLetter(Color.FromArgb(high.R,high.G-1,high.B),false,
+                    "A single off-palette channel invalidates the fractional letter proof");
+                continue;
+            }
             var conflict = Native(28);
             Check(!SnipStudio.OcrFontProof.TryReadMonoRows(conflict, image, default) &&
                 conflict.Text == raw && conflict.ProtectedGraphics.Count == 1,

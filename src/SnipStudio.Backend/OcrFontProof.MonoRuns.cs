@@ -349,6 +349,9 @@ internal static partial class OcrFontProof
                     // Use it only to order the remaining phase probes. Every
                     // row must still match with the same horizontal origin.
                     int originPhase=phase, advance=0;
+                    bool rounded=false;
+                    int symbolRow=-1;
+                    byte[]? symbolInk=null;
                     for (int i=0;i<body.Length;i++)
                     {
                         var run=body[i];
@@ -361,7 +364,9 @@ internal static partial class OcrFontProof
                         {
                             int rowPhase=anchor ? phase : (originPhase+i*advance-step)&3;
                             value=FractionalRow(run,atlas,font,fmt,canvas,g,brush,[],raster,token,
-                                margin-run.Area.Left,rowPhase*.25f,dx);
+                                margin-run.Area.Left,rowPhase*.25f,dx,
+                                !rounded && quick && size!=MathF.Truncate(size) ? original : null,
+                                () => rounded=true);
                             if (raster.Exhausted) return false;
                             if (value==null) continue;
                             if (i==0) originPhase=rowPhase;
@@ -375,7 +380,8 @@ internal static partial class OcrFontProof
                             triedSymbolPair=true;
                             int predicted=anchor ? phase : (originPhase+i*advance)&3;
                             value=ConfirmPanelSymbolPair(original,run,atlas,font,fmt,canvas,g,brush,
-                                raster,token,margin,predicted*.25f,dx);
+                                raster,token,margin,predicted*.25f,dx,out symbolInk);
+                            if (value!=null) symbolRow=i;
                             if (raster.Exhausted) return false;
                         }
                         if (value==null || Words(run,value.TrimStart(' '),font,g,fmt) is not { Count:>0 } words) break;
@@ -384,11 +390,41 @@ internal static partial class OcrFontProof
                         lines.Add(line);
                     }
                     if (lines.Count!=body.Length || !lines.Any(l=>l.Text[0]!=' ')) continue;
+                    // Fractionally placed editor glyphs use grayscale
+                    // antialiasing. The green projection alone can hide a
+                    // corrupt red/blue sample. Reject ambiguous color ramps.
+                    if (size!=MathF.Truncate(size))
+                    {
+                        for (int i=0;i<body.Length;i++)
+                            if (!ConsistentEditorColors(source,body[i],i==symbolRow ? symbolInk : null,token))
+                                return false;
+                    }
                     if (CommitBody(lines)) return true;
                 }
             }
         }
         return false;
+    }
+
+    private static bool ConsistentEditorColors(Bitmap image,Strip run,byte[]? symbolInk,CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var bytes=TextRecognition.ReadPixels(image,run.Area);
+        Span<int> colors=stackalloc int[256];
+        colors.Clear();
+        for (int i=0;i<bytes.Length;i+=4)
+        {
+            if (bytes[i+3]!=255) return false;
+            int rb=1+(bytes[i+2]<<8)+bytes[i];
+            // A marker pair confirmed independently by native text and
+            // both glyphs can have a shifted green edge. Only its proven
+            // samples use the reconstructed level for this comparison.
+            byte level=symbolInk==null ? bytes[i+1] : symbolInk[i/4];
+            ref int prior=ref colors[level];
+            if (prior!=0 && prior!=rb) return false;
+            prior=rb;
+        }
+        return true;
     }
 
     // A cached antialiased diagonal can move by one gray level inside a
@@ -397,8 +433,9 @@ internal static partial class OcrFontProof
     // changed letter nor an inferred operator is eligible for this retry.
     private static string? ConfirmPanelSymbolPair(TextRecognitionResult native,Strip run,Atlas atlas,
         Font font,StringFormat format,Bitmap canvas,Graphics g,SolidBrush brush,MonoRaster raster,
-        CancellationToken token,int margin,float baseline,float horizontal)
+        CancellationToken token,int margin,float baseline,float horizontal,out byte[]? verifiedInk)
     {
+        verifiedInk=null;
         var pairs=native.Lines.Where(l=>l.Bounds.IntersectsWith(run.Area)).SelectMany(l=>l.Words)
             .Where(w=>w.Text is { Length:2 } && w.Text[0]==w.Text[1] && w.Text[0] is >= '!' and <= '~' &&
                 !char.IsAsciiLetterOrDigit(w.Text[0]) && w.Bounds.IntersectsWith(run.Area)).Take(2).ToArray();
@@ -451,6 +488,7 @@ internal static partial class OcrFontProof
             // private copy. The original pixels still determine word boxes.
             var value=FractionalRow(run with { Ink=ink },atlas,font,format,canvas,g,brush,[],raster,token,
                 margin-run.Area.Left,baseline,horizontal);
+            verifiedInk=ink;
             return value!=null && value.Length>col+3 && value[col-1]==' ' && value[col+2]==' ' &&
                 value.AsSpan(col,2).SequenceEqual(pair.Text) ? value : null;
         }
@@ -1153,7 +1191,8 @@ internal static partial class OcrFontProof
     // the candidate pitch, then verify the winning string including edges.
     private static string? FractionalRow(Strip run, Atlas atlas, Font font, StringFormat format,
         Bitmap canvas, Graphics g, SolidBrush brush, List<MonoGuide> guides, MonoRaster raster, CancellationToken token,
-        int? sharedX=null,float baseline=0,float horizontal=0)
+        int? sharedX=null,float baseline=0,float horizontal=0,
+        TextRecognitionResult? corroboration=null,Action? usedEdge=null)
     {
         int X(int col) => (int)Math.Round(col*atlas.Space+horizontal);
         int count = (int)Math.Ceiling((run.W-(sharedX??0))/atlas.Space)+2;
@@ -1175,6 +1214,11 @@ internal static partial class OcrFontProof
         byte At(int x,int y) => (uint)x < run.W && (uint)y < run.H ?
             run.Ink[y*run.W+x] : run.Paper;
         string? best = null;
+        bool needsEdge=false;
+        // A fractional GDI+ glyph can round one interior edge to an
+        // adjacent coverage level. Never infer a digit or punctuation
+        // this way. Require independent native text and a unique glyph.
+        bool allowEdge=corroboration!=null && run.W>=80 && run.H>=10 && atlas.Space>=8;
         var offsets = new HashSet<(int,int)>();
         if (sharedX is int origin)
             for (int top=0;top<=Cell-run.H;top++) offsets.Add((origin,Pad-top));
@@ -1197,13 +1241,15 @@ internal static partial class OcrFontProof
             int n=(int)Math.Ceiling((run.W-x0-horizontal-1)/atlas.Space);
             if (n<1 || n>=count || y0>Pad || Pad-y0+run.H>Cell) continue;
             var chars = new char[n];
+            int edgeColumn=-1;
             bool complete=true;
             for (int col=0;col<n;col++)
             {
                 // Interior columns are independent of the two adjacent
                 // bearings. All omitted columns are checked in the final pass.
                 int a=X(col)+1,b=X(col+1)-1;
-                char found='\0';
+                char found='\0', near='\0';
+                bool ambiguous=false;
                 for (char c=' '; c<='~'; c++)
                 {
                     if (!rulers.TryGetValue(c,out var pixels))
@@ -1213,15 +1259,31 @@ internal static partial class OcrFontProof
                         Render(new string(c,count),x0,y0);
                         rulers[c]=pixels=raster.Read(canvas,width,c);
                     }
-                    bool matches=true;
+                    bool matches=true, different=false;
                     for (int y=0;matches && y<Cell;y++)
                     for (int x=a;x<b;x++)
-                        if (pixels[y*width+Pad+x]!=At(x0+x,y-Pad+y0))
+                    {
+                        byte predicted=pixels[y*width+Pad+x], actual=At(x0+x,y-Pad+y0);
+                        if (predicted==actual) continue;
+                        if (!allowEdge || different || edgeColumn>=0 ||
+                            !char.IsAsciiLetter(c) || c is 'l' or 'I' ||
+                            actual==run.Pen || predicted==run.Pen || !SameInk(predicted,actual,run))
                         { matches=false; break; }
+                        different=true;
+                    }
                     if (!matches) continue;
-                    if (found!='\0') { found='\0'; break; }
+                    if (different)
+                    {
+                        if (near!='\0') ambiguous=true;
+                        near=c;
+                        continue;
+                    }
+                    if (found!='\0') { complete=false; break; }
                     found=c;
                 }
+                if (!complete) break;
+                if (found=='\0' && !ambiguous && near!='\0')
+                { found=near; edgeColumn=col; }
                 if (found=='\0') { complete=false; break; }
                 chars[col]=found;
             }
@@ -1232,14 +1294,47 @@ internal static partial class OcrFontProof
             var proof=TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
             var area=Bounds(proof,width,0,width,run.Paper);
             if (area.Size!=run.Area.Size || area.X!=Pad-x0 || area.Y!=Pad-y0) continue;
+            bool rounded=false;
             for (int y=0;complete && y<run.H;y++)
             for (int x=0;x<run.W;x++)
-                if (proof[4*((area.Y+y)*width+area.X+x)+1]!=At(x,y))
+            {
+                byte predicted=proof[4*((area.Y+y)*width+area.X+x)+1],actual=At(x,y);
+                if (predicted==actual) continue;
+                if (!allowEdge || rounded || y==0 || y==run.H-1 ||
+                    actual==run.Pen || predicted==run.Pen || !SameInk(predicted,actual,run))
                 { complete=false; break; }
+                int col=(int)Math.Floor((x-x0-horizontal)/atlas.Space);
+                if ((uint)col>=value.Length || edgeColumn>=0 && col!=edgeColumn ||
+                    !char.IsAsciiLetter(value[col]) || value[col] is 'I' or 'l' ||
+                    x-x0<=X(col) || x-x0>=X(col+1)-1)
+                { complete=false; break; }
+                var shades=run.Ink.Distinct().Order().ToArray();
+                int expected=Array.IndexOf(shades,predicted);
+                // The disputed sample cannot introduce a new level into
+                // its own palette. Require an independent second pixel of
+                // the same shade elsewhere in the source row.
+                if (shades.Length is <9 or >17 || expected<0 ||
+                    run.Ink.AsSpan().Count(actual)<2 ||
+                    Math.Abs(expected-Array.IndexOf(shades,actual))!=1)
+                { complete=false; break; }
+                rounded=true;
+            }
             if (!complete) continue;
+            if (rounded || edgeColumn>=0)
+            {
+                var matches=corroboration!.Lines.Where(l=>l.Bounds.IntersectsWith(run.Area)).Take(2).ToArray();
+                if (matches.Length!=1 || !matches[0].ExcludedGraphicBounds.IsEmpty ||
+                    !matches[0].RecognitionClipBounds.IsEmpty ||
+                    corroboration.ProtectedGraphics.Any(r=>r.IntersectsWith(run.Area))) continue;
+                string candidate=value.TrimStart();
+                if (candidate.Length<8 || candidate!=matches[0].Text &&
+                    candidate.Replace("\"","")!=matches[0].Text) continue;
+                needsEdge=true;
+            }
             if (best!=null && best!=value) return null;
             best=value;
         }
+        if (best!=null && needsEdge) usedEdge?.Invoke();
         return best;
     }
 }
