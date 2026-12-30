@@ -22,6 +22,7 @@ internal sealed class DesktopHelpWindow : Window
         if (File.Exists(icon)) AppWindow.SetIcon(icon);
 
         layout = new Grid { Padding = new Thickness(24, 16, 24, 16), RowSpacing = 12 };
+        layout.Style = App.SecondaryWindowRootStyle;
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition());
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

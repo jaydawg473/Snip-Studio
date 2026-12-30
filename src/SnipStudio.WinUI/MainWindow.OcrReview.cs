@@ -265,9 +265,10 @@ public sealed partial class MainWindow
         SetStatus(result.Message + " Text tool selected.");
     }
 
-    private Window CreateTextToolWindow(string title, FrameworkElement content)
+    private Window CreateTextToolWindow(string title, Grid content)
     {
-        content.RequestedTheme = Root.ActualTheme;
+        content.Style = App.SecondaryWindowRootStyle;
+        content.RequestedTheme = Root.RequestedTheme;
         var window = new Window { Title = title, Content = content };
         string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "SnipStudio.ico");
         if (File.Exists(icon)) window.AppWindow.SetIcon(icon);

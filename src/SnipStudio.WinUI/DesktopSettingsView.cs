@@ -67,6 +67,7 @@ internal sealed class DesktopSettingsView : Window
         initialSettings = JsonSerializer.SerializeToNode(draft);
         Title = "Snip Studio — Settings";
         layout.Padding = new Thickness(24, 16, 24, 16);
+        layout.Style = App.SecondaryWindowRootStyle;
         layout.RequestedTheme = preferences.Theme switch { "Light" => ElementTheme.Light, "Dark" => ElementTheme.Dark, _ => ElementTheme.Default };
         string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "SnipStudio.ico");
         if (File.Exists(icon)) AppWindow.SetIcon(icon);

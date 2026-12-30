@@ -7,6 +7,9 @@ public partial class App : Application
 {
     private bool startupCompleted;
 
+    // A separate window has its own surface. Resolve its brush on the themed content root.
+    internal static Style SecondaryWindowRootStyle => (Style)Current.Resources["SecondaryWindowRootStyle"];
+
     public App()
     {
         StartupDiagnostics.Stage("App.constructor.begin");

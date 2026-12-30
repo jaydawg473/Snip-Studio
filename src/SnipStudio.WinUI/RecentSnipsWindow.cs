@@ -53,6 +53,7 @@ internal sealed class RecentSnipsWindow : Window
             RowSpacing = 12,
             RequestedTheme = theme switch { "Light" => ElementTheme.Light, "Dark" => ElementTheme.Dark, _ => ElementTheme.Default }
         };
+        layout.Style = App.SecondaryWindowRootStyle;
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition());

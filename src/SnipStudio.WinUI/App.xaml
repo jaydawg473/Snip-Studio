@@ -22,6 +22,9 @@
                     <SolidColorBrush x:Key="StudioFrameBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="SecondaryWindowRootStyle" TargetType="Grid">
+                <Setter Property="Background" Value="{ThemeResource StudioCanvasBrush}" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>
