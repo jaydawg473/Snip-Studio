@@ -106,6 +106,19 @@ internal static partial class Program
             Check(OcrUncertainty.Find(read.Lines, read).Count == 0 && line.Text == printed,
                 "Only exact pixels dismiss a competing read " + printed);
             read.VerifiedWords.Clear();
+            read.ReviewReads.Clear();
+            read.WeakReadings.Add((printed, bounds, [printed.Length - 1]));
+            OfflineOcrEngine.CompareFinalWords(read, image, second, default);
+            Check(OcrUncertainty.Find(read.Lines, read).Count == 0 && line.Text == printed,
+                "Unique printed final character clears a weak vote " + printed);
+            read.VerifiedWords.Clear();
+            read.WeakReadings.Clear();
+            read.ReviewReads.Add((printed, bounds, [0, 1]));
+            OfflineOcrEngine.CompareFinalWords(read, image, second, default);
+            Check(OcrUncertainty.Find(read.Lines, read).Count == 2,
+                "Multiple weak glyphs retain their warnings " + printed);
+            read.ReviewReads.Clear();
+            read.ReviewReads.Add((other, bounds, null));
             image.SetPixel(bounds.Left, bounds.Top, Color.Red);
             OfflineOcrEngine.CompareFinalWords(read, image, second, default);
             Check(OcrUncertainty.Find(read.Lines, read).Count == 1 && line.Text == printed,

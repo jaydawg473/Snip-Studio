@@ -113,7 +113,8 @@ internal static partial class OfflineOcrEngine
         var reads = reread.Lines.SelectMany(WordCandidates).Where(w => w.Text.Length is > 0 and <= 128)
             .Take(8192).ToLookup(w => Band(w.Bounds));
         var earlier = result.ReviewReads.ToLookup(r => Band(r.Bounds));
-        int budget = 150000, proofs = 24;
+        var hints = result.WeakReadings.ToLookup(w => w.Text, StringComparer.Ordinal);
+        int budget = 150000, proofs = 24, weakProofs = 3;
         foreach (var line in result.Lines)
         foreach (var word in line.Words)
         {
@@ -122,6 +123,14 @@ internal static partial class OfflineOcrEngine
             int band = Band(word.Bounds);
             var conflicts = new HashSet<string>(StringComparer.Ordinal);
             string? alternate = null;
+            int weak = -1;
+            void Remember(int[]? offsets)
+            {
+                if (offsets == null || offsets.Length > 128) return;
+                foreach (int offset in offsets)
+                    if ((uint)offset < word.Text.Length)
+                        weak = weak == -1 || weak == offset ? offset : -2;
+            }
             for (int b = band - 1; b <= band + 1; b++)
             {
                 foreach (var candidate in reads[b])
@@ -137,11 +146,28 @@ internal static partial class OfflineOcrEngine
                 foreach (var candidate in earlier[b])
                 {
                     if (--budget < 0) return;
-                    if (candidate.Text != word.Text && OcrUncertainty.SameInk(candidate.Bounds, word.Bounds) &&
-                        IsLocalChange(word.Text, candidate.Text)) conflicts.Add(candidate.Text);
+                    if (!OcrUncertainty.SameInk(candidate.Bounds, word.Bounds)) continue;
+                    if (candidate.Text == word.Text) Remember(candidate.Weak);
+                    else if (IsLocalChange(word.Text, candidate.Text)) conflicts.Add(candidate.Text);
                 }
             }
-            if (conflicts.Count == 0) continue;
+            if (conflicts.Count == 0)
+            {
+                // Give actual conflicts priority. Spend a separate small budget
+                // on single weak glyphs only when the entire token is available.
+                if (weakProofs == 0 || word.Text.Length is < 2 or > 32) continue;
+                foreach (var hint in hints[word.Text])
+                {
+                    if (--budget < 0) return;
+                    if (OcrUncertainty.SameInk(hint.Bounds, word.Bounds)) Remember(hint.Weak);
+                }
+                if (weak < 0 || !char.IsAsciiLetterOrDigit(word.Text[weak]) ||
+                    word.Text.Any(c => c < '!' || c > '~')) continue;
+                weakProofs--;
+                if (OcrFontProof.VerifyReviewWord(image, line, word, conflicts, token, weak) == word.Text)
+                    result.VerifiedWords.Add((word.Text, word.Bounds));
+                continue;
+            }
             bool confirmed = false;
             if (proofs > 0 && conflicts.Count <= 4)
             {

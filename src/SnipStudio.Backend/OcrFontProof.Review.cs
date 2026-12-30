@@ -12,9 +12,9 @@ internal static partial class OcrFontProof
     // A fresh read can overrule an earlier vote only if one spelling
     // reproduces all pixels in the crop. Ties preserve existing warnings.
     internal static string? VerifyReviewWord(Bitmap image, TextLineRegion line, TextWordRegion word,
-        HashSet<string> alternatives, CancellationToken token)
+        HashSet<string> alternatives, CancellationToken token, int weakOffset = -1)
     {
-        if (word.Footprint != null || word.Bounds.Width is < 2 or > 600 ||
+        if (weakOffset >= word.Text.Length || word.Footprint != null || word.Bounds.Width is < 2 or > 600 ||
             word.Bounds.Height is < 5 or > 28 || word.Text.Length > 80) return null;
         var box = Rectangle.Inflate(Rectangle.Round(word.Bounds), 2, 2);
         if (!new Rectangle(Point.Empty, image.Size).Contains(box)) return null;
@@ -60,7 +60,24 @@ internal static partial class OcrFontProof
                 }
                 match = candidate;
             }
-            return match != null;
+            if (match == null) return false;
+            if (weakOffset >= 0)
+            {
+                // A weak vote has no competing spelling. Do not suppress it
+                // if another printable ASCII character could give these pixels.
+                // Only test substitutions once the full word already matches.
+                var letters = word.Text.ToCharArray();
+                for (char c = '!'; c <= '~'; c++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (c == word.Text[weakOffset]) continue;
+                    letters[weakOffset] = c;
+                    if (!Matches(new string(letters))) continue;
+                    match = null;
+                    break;
+                }
+            }
+            return true;
         }
 
         foreach (string name in new[] { "Segoe UI", "Arial", "Calibri", "Tahoma", "Consolas", "Georgia", "Cambria", "Times New Roman" })
