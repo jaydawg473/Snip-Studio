@@ -10,10 +10,11 @@ public sealed partial class MainWindow
     private (uint Pen, uint Marker, bool Dark)? renderedInkIcons;
     private bool updatingInkIcons;
     private bool? eraserDarkTheme;
+    private bool? wandDarkTheme;
 
     private async void RefreshInkToolIcons()
     {
-        if (closed || updatingInkIcons || PenButton is null || HighlighterButton is null || EraserButton is null) return;
+        if (closed || updatingInkIcons || PenButton is null || HighlighterButton is null || EraserButton is null || OcrButton is null) return;
         updatingInkIcons = true;
         try
         {
@@ -36,6 +37,16 @@ public sealed partial class MainWindow
                     }
                 }
                 if (closed) break;
+                if (wandDarkTheme != current.Dark)
+                {
+                    var wand = await MakeWandIconAsync(current.Dark);
+                    if (closed) break;
+                    if (wand is not null)
+                    {
+                        OcrButton.Icon = new ImageIcon { Source = wand };
+                        wandDarkTheme = current.Dark;
+                    }
+                }
                 if (pen is not null) PenButton.Icon = new ImageIcon { Source = pen };
                 if (marker is not null) HighlighterButton.Icon = new ImageIcon { Source = marker };
             }
@@ -73,6 +84,20 @@ public sealed partial class MainWindow
             </svg>
             """;
         return LoadToolIconAsync(artwork);
+    }
+
+    private static Task<SvgImageSource?> MakeWandIconAsync(bool dark)
+    {
+        string handle = dark ? "#F6F7F9" : "#1D2532";
+        string gold = dark ? "#FFD052" : "#C88900";
+        return LoadToolIconAsync($"""
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
+              <path fill="{handle}" d="M1 16.6L11.1 6.5L14.5 9.9L4.4 20Z"/>
+              <path fill="{gold}" d="M15 0L16.1 2.9L19 4L16.1 5.1L15 8L13.9 5.1L11 4L13.9 2.9Z
+                M4 1L4.9 3.1L7 4L4.9 4.9L4 7L3.1 4.9L1 4L3.1 3.1Z
+                M17 11L17.7 12.3L19 13L17.7 13.7L17 15L16.3 13.7L15 13L16.3 12.3Z"/>
+            </svg>
+            """);
     }
 
     private static Task<SvgImageSource?> MakeEraserIconAsync(bool dark)
