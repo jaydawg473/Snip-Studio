@@ -177,11 +177,12 @@ internal static partial class Program
         string[] rows = ["[Start] Read report", "[Check] A & B", "[Item] Valve1 valid", "[End] Result 11"];
         var native = new Recognition { Available = true, Language = "en-US" };
         int x;
+        float pitch;
         using (var g = Graphics.FromImage(image))
         {
             g.Clear(Color.Black);
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            float pitch = g.MeasureString("M", face, 4096, format).Width;
+            pitch = g.MeasureString("M", face, 4096, format).Width;
             for (int i = 0; i < rows.Length; i++)
             {
                 g.DrawString(rows[i], face, ink, 14, 10 + i * 30, format);
@@ -220,11 +221,9 @@ internal static partial class Program
         Check(interrupted && canceled.Text==canceled.RawText && canceled.Lines.SequenceEqual(sourceRows),
             "Canceling a console proof leaves the original records untouched");
 
-        void RejectAdditionalChange(int row,int column,string reason)
+        void RejectAdditionalChange(Bitmap source,int row,int column,string reason)
         {
-            using var changed=image.Clone(new Rectangle(Point.Empty,image.Size),PixelFormat.Format32bppArgb);
-            using var g=Graphics.FromImage(image);
-            float pitch=g.MeasureString("M",face,4096,format).Width;
+            using var changed=source.Clone(new Rectangle(Point.Empty,source.Size),PixelFormat.Format32bppArgb);
             int start=14+(int)Math.Ceiling(column*pitch);
             var mark=(from yy in Enumerable.Range(14+row*30,13)
                       from xx in Enumerable.Range(start,(int)pitch-1)
@@ -236,10 +235,48 @@ internal static partial class Program
             Check(!SnipStudio.OcrFontProof.TryReadMonoRows(read,changed,default) &&
                 read.Text==read.RawText && read.Lines.SequenceEqual(sourceRows),reason);
         }
-        RejectAdditionalChange(1,rows[1].IndexOf('B'),
+        RejectAdditionalChange(image,1,rows[1].IndexOf('B'),
             "A second unpaired channel change invalidates a confirmed symbol row");
-        RejectAdditionalChange(3,rows[3].LastIndexOf('1'),
+        RejectAdditionalChange(image,3,rows[3].LastIndexOf('1'),
             "A confirmed symbol never excuses a changed digit elsewhere on the console");
+
+        // Two captured ClearType edge states vary independently. Recreate
+        // the mixed pairs from this row's own palette, without relying on
+        // which glyphs the process first cached. Verify the exact source
+        // samples before changing anything on either clone.
+        const int rowTop=40;
+        var palette=(from yy in Enumerable.Range(rowTop,20)
+                     from xx in Enumerable.Range(14,(int)(pitch*rows[1].Length))
+                     where xx!=x || yy!=y
+                     let color=image.GetPixel(xx,yy)
+                     from channel in new[] { color.R,color.G,color.B }
+                     select channel).Distinct().Order().ToArray();
+        Check(palette.Length==7 && palette[0]==0 && palette[^1]==ink.Color.G,
+            "The generated console has the full seven-level ClearType palette");
+        int a=14+(int)(rows[1].IndexOf('A')*pitch)+2;
+        int amp=14+(int)(rows[1].IndexOf('&')*pitch)+7;
+        Color Rgb(int r,int g,int b) => Color.FromArgb(palette[r],palette[g],palette[b]);
+        Color Left(int step) => Rgb(4,6,5+step);
+        Color Right(int step) => Rgb(3+step,1+step,0);
+        Color Symbol(int step) => Rgb(1-step,3-step,5-step);
+        bool Same(int xx,int yy,Color expected) =>
+            image.GetPixel(xx,rowTop+yy).ToArgb()==expected.ToArgb();
+        Check(Enumerable.Range(0,2).Any(i=>Same(a,10,Left(i)) && Same(a+1,10,Right(i))) &&
+            Enumerable.Range(0,2).Any(i=>Same(amp,14,Symbol(i))),
+            "Both console glyphs match the captured subpixel states before replay");
+        foreach (int step in new[]{0,1})
+        {
+            using var mixed=image.Clone(new Rectangle(Point.Empty,image.Size),PixelFormat.Format32bppArgb);
+            mixed.SetPixel(a,rowTop+10,Left(step));
+            mixed.SetPixel(a+1,rowTop+10,Right(step));
+            mixed.SetPixel(amp,rowTop+14,Symbol(1-step));
+            var read=Original();
+            Check(SnipStudio.OcrFontProof.TryReadMonoRows(read,mixed,default) &&
+                read.Lines.Select(l=>l.Text).SequenceEqual(rows) && read.RawText==native.RawText,
+                $"Independent letter and symbol raster states preserve all console rows and digits ({step})");
+            RejectAdditionalChange(mixed,1,rows[1].IndexOf('B'),
+                $"An extra channel change in a different letter rejects a mixed console row ({step})");
+        }
     }
 
     private static void CheckNativeEditorRows()

@@ -737,11 +737,11 @@ internal static partial class OcrFontProof
         return null;
     }
 
-    // A changed ClearType coverage sample can move three consecutive
-    // subpixels by one level, straddling two pixels. Green alone cannot
-    // prove this. Require opposite shifts on a letter and a symbol of an
-    // independently confirmed row, and replay every other channel. Keep
-    // the ordinary single-symbol proof, including its interior-stroke test.
+    // ClearType rounds each glyph independently. A changed coverage
+    // sample moves three consecutive subpixels by one palette level.
+    // Check each full triplet against the rendered row, including the
+    // neighboring pixel when the triplet straddles a pixel boundary.
+    // Two triplets must still be on different glyphs in opposite directions.
     private static (TextLineRegion Line,float X,float Last)? ConfirmConsoleFringes(
         TextRecognitionResult native,Bitmap source,Strip run,HashSet<string> support,Font font,
         StringFormat format,List<PhaseGlyph> glyphs,float pitch,MonoRaster raster,List<EdgeShade> edges,
@@ -846,18 +846,20 @@ internal static partial class OcrFontProof
             }
             i=end;
         }
-        if (interior>=0 && (symbol<0 || symbol==interior && letter<0))
+        // Both OCR reads must agree with the reconstructed line, and
+        // exactly one interior symbol edge must survive the glyph check.
+        // Either glyph can round differently even within a single draw.
+        if (interior<0 || symbol>=0 && symbol!=interior) return null;
+        if (letter<0 && symbol<0)
         {
-            // The atlas can change between individual glyphs. An isolated
-            // symbol pixel with zero or one complete fringe can request a
-            // new atlas, but cannot itself establish a matching row.
+            // No fringe to correct. Only rebuilding the atlas can resolve
+            // a disagreement with the complete row in this case.
             inconsistentAtlas=true;
             return null;
         }
-        if (letter<0 || symbol<0 || symbol!=interior) return null;
         var residual=new List<EdgeShade>();
         if (PhaseLine(run with { Ink=corrected },glyphs,pitch,token,residual,true) is not { } result ||
-            result.Line.Text!=text || residual.Count!=1 || residual[0].Column!=symbol)
+            result.Line.Text!=text || residual.Count!=1 || residual[0].Column!=interior)
         {
             inconsistentAtlas=true;
             return null;
