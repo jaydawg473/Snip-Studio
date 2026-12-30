@@ -93,7 +93,8 @@ internal static partial class OcrFontProof
                                 (!atlas.IdenticalStems || KeepsIdenticalLetters(t, line.Text)), budget, token, Pair);
                             if (budget.Exhausted) return;
                         }
-                        if (value == null || Words(run, value, font, g, format, gdi: true) is not { Count: > 0 } words)
+                        if (value == null || Words(run, value, font, g, format, gdi: true, verifiedProse: true)
+                            is not { Count: > 0 } words)
                             continue;
                         line.Text = value;
                         line.Bounds = run.Area;

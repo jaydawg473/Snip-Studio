@@ -793,7 +793,7 @@ internal static partial class OcrFontProof
     }
 
     private static List<TextWordRegion>? Words(Strip strip, string text, Font font, Graphics g, StringFormat fmt,
-        bool gdi = false, Func<string,int>? inkWidth = null)
+        bool gdi = false, Func<string,int>? inkWidth = null, bool verifiedProse = false)
     {
         var words = new List<TextWordRegion>();
         int start = 0, left = 0;
@@ -811,6 +811,27 @@ internal static partial class OcrFontProof
                 right = Enumerable.Range(mid-4,9).Where(x => x > left && x < strip.W-1 &&
                     Enumerable.Range(0, strip.H).All(y => strip.Ink[y*strip.W+x] == strip.Paper))
                     .OrderBy(x => Math.Abs(x-mid)).FirstOrDefault();
+                if (right == 0 && verifiedProse)
+                {
+                    // ClearType can leave opposing serifs in the word space.
+                    // Only after a full, exact row render, allow the boundary
+                    // between two faint columns near the measured separator.
+                    int limit = Math.Abs(strip.Pen - strip.Paper) * 2 / 3;
+                    int best = limit + 1;
+                    for (int x = Math.Max(left + 2, mid - 3); x <= Math.Min(strip.W - 2, mid + 3); x++)
+                    {
+                        int ink = 0;
+                        for (int y = 0; y < strip.H && ink < best; y++)
+                        {
+                            int offset = y * strip.W + x;
+                            ink += Math.Abs(strip.Ink[offset - 1] - strip.Paper) +
+                                Math.Abs(strip.Ink[offset] - strip.Paper);
+                        }
+                        if (ink >= best) continue;
+                        best = ink;
+                        right = x;
+                    }
+                }
                 if (right == 0) return null;
             }
             int x0 = right, x1 = left, y0 = strip.H, y1 = 0;
