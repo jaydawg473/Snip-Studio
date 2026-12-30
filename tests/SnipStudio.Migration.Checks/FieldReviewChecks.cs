@@ -9,7 +9,7 @@ internal static partial class Program
     {
         foreach (bool dark in new[] { true, false })
         {
-            using var image = new Bitmap(380, 132);
+            using var image = new Bitmap(380, 172);
             using var font = new Font("Segoe UI", 14, GraphicsUnit.Pixel);
             using var paper = new SolidBrush(dark ? Color.FromArgb(57, 57, 57) : Color.White);
             var ink = dark ? Color.White : Color.Black;
@@ -17,9 +17,9 @@ internal static partial class Program
             using (var g = Graphics.FromImage(image))
             {
                 g.Clear(dark ? Color.FromArgb(32, 32, 32) : Color.White);
-                string[] labels = ["Port", "Limit", "Station"];
-                string[] values = ["42", "00606", "830"];
-                for (int i = 0; i < 3; i++)
+                string[] labels = ["Port", "Limit", "Station", "Route"];
+                string[] values = ["42", "00606", "830", "70"];
+                for (int i = 0; i < 4; i++)
                 {
                     int top = 10 + i * 40;
                     g.FillRectangle(paper, 126, top, 230, 25);
@@ -45,7 +45,7 @@ internal static partial class Program
             Review();
             Check(read.PossibleMissingText.Count == 1 && read.PossibleMissingText[0].Contains(145, 62) &&
                 new RectangleF(128, 52, 226, 21).Contains(read.PossibleMissingText[0]) &&
-                read.Text == original && read.RawText == original && read.Lines.Count == 5,
+                read.Text == original && read.RawText == original && read.Lines.Count == 7,
                 "A missed framed value gets one ink-only warning without changing the recognized text");
             read.PossibleMissingText.Clear();
             var area = new Rectangle(130, 57, 40, 11);
@@ -62,6 +62,17 @@ internal static partial class Program
             for (int y = 52; y < 73; y++)
                 Array.Fill(gray, paper.Color.R, y * image.Width + 128, 226);
             Review();
+            // Two compact glyphs in 13 columns with four parallel stems.
+            for (int y = 58; y < 68; y++)
+                foreach (int x in new[] { 130, 134, 138, 142 }) gray[y * image.Width + x] = ink.R;
+            Review();
+            Check(read.PossibleMissingText.Count == 1, "Narrow multi-stroke value matches a four-field form");
+            read.PossibleMissingText.Clear();
+            read.Lines.RemoveRange(5, 2);
+            Review();
+            Check(read.PossibleMissingText.Count == 0, "Narrow values require a third corroborating field");
+            for (int y = 52; y < 73; y++)
+                Array.Fill(gray, paper.Color.R, y * image.Width + 128, 226);
             for (int y = 56; y < 68; y++) gray[y * image.Width + 131] = ink.R;
             Review();
             Check(read.PossibleMissingText.Count == 0, "Blank edits and a lone insertion caret are valid");

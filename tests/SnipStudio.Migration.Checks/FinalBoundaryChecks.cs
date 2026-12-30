@@ -9,7 +9,7 @@ internal static partial class Program
     {
         foreach (bool dark in new[] { false, true })
         {
-            using var bitmap = new Bitmap(364, 144);
+            using var bitmap = new Bitmap(364, 174);
             using var font = new Font("Georgia", 13, GraphicsUnit.Pixel);
             var paper = dark ? Color.FromArgb(21, 30, 32) : Color.White;
             var ink = dark ? Color.FromArgb(222, 228, 234) : Color.Black;
@@ -37,6 +37,11 @@ internal static partial class Program
                 Draw("Two birds in the window.", "Two birds in the win dow.", 60);
                 Draw("Clouds over the mountain.", "Clouds over the mountain.", 86);
                 Draw("The box is on the floor.", "The box is onthe floor.", 112);
+                Draw("They sent out the note.", "They sent out the", 138);
+                var tail = result.Lines[^1];
+                int end = TextRenderer.MeasureText(g, tail.Text, font, Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+                tail.Bounds = new Rectangle(9, 138, end + 3, 20);
             }
             result.ProtectedGraphics.Add(new Rectangle(18, 115, 55, 10));
             string before = string.Join("\n", result.Lines.Select(l => l.Text));
@@ -46,9 +51,16 @@ internal static partial class Program
             var flags = OcrUncertainty.Find(result.Lines, result);
             Check(flags.Select(f => (f.LineIndex, f.Start)).SequenceEqual(new[] { (1, 9), (2, 19), (2, 21) }),
                 "Flag both kinds of space error exactly once without marking correct or protected text");
+            Check(result.PossibleMissingText.Count == 1 &&
+                result.PossibleMissingText[0].Left >= result.Lines[^1].Bounds.Right,
+                "Find omitted trailing words on an otherwise correct row without painting its prefix");
             Check(before == string.Join("\n", result.Lines.Select(l => l.Text)) &&
                 boxes.SequenceEqual(result.Lines.SelectMany(l => l.Words).Select(w => w.Bounds)),
                 "A second verification cannot change copied text or source boxes");
+            OcrFontProof.ReviewProseRuns(result, bitmap, default);
+            Check(result.Lines[^1].Text == "They sent out the note." &&
+                result.Lines[^1].Words[^1].Text == "note.",
+                "Only the correction pass may restore pixel-verified trailing prose");
         }
     }
 }

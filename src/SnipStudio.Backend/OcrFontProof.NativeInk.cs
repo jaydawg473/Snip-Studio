@@ -20,7 +20,7 @@ internal static partial class OcrFontProof
     // Only the source is invariant across spelling, font and layout attempts.
     // Keep the crop local to its strip and the canvas whose width was checked.
     private readonly record struct NativeInkSource(Strip Run, Bitmap Canvas, Rectangle Box,
-        byte[] Pixels, Color Background, Color Pen);
+        byte[] Pixels, Color Background, Color Pen, byte[] Rendered);
 
     private static NativeInkSource? PrepareNativeInk(Bitmap source, Strip s, Bitmap canvas,
         RectangleF limits, Color? pen = null)
@@ -41,13 +41,16 @@ internal static partial class OcrFontProof
             if (Math.Abs(row[i+2]-bg.R) > Math.Abs(red-bg.R)) red = row[i+2];
         }
         var color = pen ?? Color.FromArgb(red,s.Pen,blue);
-        return new NativeInkSource(s, canvas, box, row, bg, color);
+        // Local to this crop and its graphics context. CopyPixels replaces
+        // every byte on each attempt, including after a failed layout.
+        int width = Math.Min(canvas.Width, s.W + 2 * Pad + 8);
+        return new NativeInkSource(s, canvas, box, row, bg, color, new byte[width * Cell * 4]);
     }
 
     private static bool VerifyPreparedInk(NativeInkSource prepared, string text, Font font,
         Graphics g, bool header = false, StringFormat? format = null, int sharedInitial = 0)
     {
-        var (s, canvas, box, row, bg, color) = prepared;
+        var (s, canvas, box, row, bg, color, rendered) = prepared;
         int paper = bg.ToArgb();
         g.Clear(bg);
         if (format!=null)
@@ -69,7 +72,7 @@ internal static partial class OcrFontProof
         {
             g.Flush(FlushIntention.Sync);
             int width = Math.Min(canvas.Width,s.W+2*Pad+8);
-            var rendered = TextRecognition.ReadPixels(canvas,new Rectangle(0,0,width,Cell));
+            TextRecognition.CopyPixels(canvas, new Rectangle(0, 0, width, Cell), rendered);
             var ink = Bounds(rendered,width,0,width,s.Paper);
             // Windows can draw one extra solid pen pixel at the end
             // of a continuous underline. Only remove that terminal

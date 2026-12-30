@@ -33,6 +33,12 @@ internal static partial class OcrFontProof
                     line.Text.Count(char.IsAsciiLetter) < 12 || !frame.Contains(Rectangle.Ceiling(area))) continue;
                 var box = Rectangle.FromLTRB((int)Math.Floor(area.Left) - 2, (int)Math.Ceiling(area.Top) - 1,
                     (int)Math.Ceiling(area.Right) + 2, (int)Math.Floor(area.Bottom) + 1);
+                // OCR can stop halfway across a sentence. In a left-aligned
+                // paragraph, inspect the rest of its line band before trusting
+                // that boundary. Only a complete native render can extend it.
+                if (frame.Contains(box) && line.RecognitionClipBounds.IsEmpty &&
+                    WiderProseBand(result, source, line, box) is { } wider)
+                    box = wider;
                 if (!frame.Contains(box) || result.ProtectedGraphics.Any(p => p.IntersectsWith(box)) ||
                     result.Lines.Any(other => other != line && other.Bounds.IntersectsWith(area)) ||
                     Crop(source, line, box) is not { } run ||
@@ -117,7 +123,17 @@ internal static partial class OcrFontProof
                         }
                         if (warnOnly)
                         {
-                            if (value != null) FlagDifference(result, line, value);
+                            if (value != null)
+                            {
+                                FlagDifference(result, line, value);
+                                if (run.Area.Right > line.Bounds.Right + 6 &&
+                                    Words(run, value, font, g, format, gdi: true, verifiedProse: true) is { } printed)
+                                {
+                                    foreach (var trailing in printed.Where(w => w.Bounds.Left >= line.Bounds.Right))
+                                        if (!result.PossibleMissingText.Any(gap => gap.IntersectsWith(trailing.Bounds)))
+                                            result.PossibleMissingText.Add(trailing.Bounds);
+                                }
+                            }
                             continue;
                         }
                         if (value == null || Words(run, value, font, g, format, gdi: true, verifiedProse: true)
@@ -138,5 +154,41 @@ internal static partial class OcrFontProof
         {
             // A missing font or unsupported native render cannot certify a change.
         }
+    }
+
+    private static Rectangle? WiderProseBand(TextRecognitionResult result, Bitmap image,
+        TextLineRegion row, Rectangle box)
+    {
+        var aligned = result.Lines.Where(l => l != row && l.Words.Count >= 4 &&
+            Math.Abs(l.Bounds.Left - row.Bounds.Left) <= 3 &&
+            Math.Abs(l.Bounds.Height - row.Bounds.Height) <= 5 &&
+            Math.Abs(l.Bounds.Top - row.Bounds.Top) <= row.Bounds.Height * 6).ToArray();
+        if (aligned.Length < 2) return null;
+        int right = Math.Min(Math.Min(box.Right + 160, image.Width), (int)Math.Ceiling(aligned.Max(l => l.Bounds.Right)) + 3);
+        if (right <= box.Right + 8) return null;
+        int bottom = Math.Min(image.Height, box.Bottom + 4);
+        foreach (var other in result.Lines)
+        {
+            if (other == row || other.Bounds.Left >= right || other.Bounds.Right <= box.Left) continue;
+            if (other.Bounds.Top >= row.Bounds.Bottom)
+                bottom = Math.Min(bottom, (int)Math.Floor(other.Bounds.Top));
+            else if (other.Bounds.Bottom > box.Top) return null;
+        }
+        if (bottom < box.Bottom) return null;
+        var candidate = Rectangle.FromLTRB(box.Left, box.Top, right, bottom);
+        if (result.ProtectedGraphics.Any(p => p.IntersectsWith(candidate)) ||
+            result.Lines.Any(l => l.ExcludedGraphicBounds.IntersectsWith(candidate))) return null;
+        if (Crop(image, row, candidate) is not { } run || run.Area.Right <= box.Right + 4) return null;
+        // Do not bridge a gutter or join a separate column to the paragraph.
+        int gap = 0;
+        for (int x = Math.Max(0, box.Right - run.Area.Left - 2); x < run.W; x++)
+        {
+            bool occupied = false;
+            for (int y = 0; y < run.H && !occupied; y++)
+                occupied = run.Ink[y * run.W + x] != run.Paper;
+            gap = occupied ? 0 : gap + 1;
+            if (gap >= row.Bounds.Height) return null;
+        }
+        return candidate;
     }
 }

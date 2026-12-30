@@ -61,9 +61,10 @@ internal static partial class OfflineOcrEngine
         foreach (var (frame, labelX, read) in fields)
         {
             token.ThrowIfCancellationRequested();
-            if (read || result.PossibleMissingText.Any(p => p.IntersectsWith(frame)) ||
-                fields.Count(f => f.Read && Math.Abs(f.LabelX - labelX) <= 4 &&
-                    f.Frame.Left == frame.Left && f.Frame.Size == frame.Size) < 2) continue;
+            if (read || result.PossibleMissingText.Any(p => p.IntersectsWith(frame))) continue;
+            int peers = fields.Count(f => f.Read && Math.Abs(f.LabelX - labelX) <= 4 &&
+                f.Frame.Left == frame.Left && f.Frame.Size == frame.Size);
+            if (peers < 2) continue;
 
             // Skip both layers of a double border. Count separated strokes
             // across several scanlines so a blank, caret or rule cannot pass.
@@ -92,8 +93,11 @@ internal static partial class OfflineOcrEngine
                 ink += count;
             }
             var gap = Rectangle.FromLTRB(left, top, right, bottom);
+            // A narrow two-digit value needs stronger evidence than a long
+            // label. Require a third peer and repeated independent strokes.
+            bool narrowPair = peers >= 3 && rows >= 4 && gap.Width >= gap.Height * 1.2;
             if (rows >= 3 && gap.Height >= 6 && gap.Height <= inner.Height * .8 &&
-                gap.Width >= gap.Height * 1.5 && gap.Left - inner.Left <= gap.Height &&
+                (gap.Width >= gap.Height * 1.5 || narrowPair) && gap.Left - inner.Left <= gap.Height &&
                 Math.Abs(gap.Top + gap.Bottom - inner.Top - inner.Bottom) <= 6 &&
                 widest < gap.Width * .85 && ink >= gap.Width * gap.Height * .1)
                 result.PossibleMissingText.Add(gap);
