@@ -517,6 +517,7 @@ public sealed partial class EditorSession
         try
         {
             var replacements = new List<global::SnipStudio.RecognizedTextReplacement>();
+            var fits = new List<(RectangleF Source, NativeStyle Style)>();
             var noteEdits = new Dictionary<int, global::SnipStudio.EditorDocument.TextAnnotation>();
             int keptNotes = 0, lastExistingNote = -1;
             NativeFamily? family = null;
@@ -596,6 +597,7 @@ public sealed partial class EditorSession
                         partialLine ? segment : null, partialLine ? review!.Selection : null, matchedStyles: matchedStyles);
                     replacement = PrepareOcrReplacement(replacementText, inkBounds, mask, layout, foreground, background,
                         style, reviewedTranslation != null && isTranslation, token);
+                    if (reviewedTranslation == null) fits.Add((inkBounds, style));
                 }
                 catch (InvalidOperationException exception) when (reviewedTranslation != null)
                 {
@@ -619,6 +621,20 @@ public sealed partial class EditorSession
             int lastIndex;
             try
             {
+                // The individual layout pass sees neighboring ink. Only now do
+                // we know the padded erase masks of every row in this batch.
+                if (reviewedTranslation == null && replacements.Count > 1)
+                {
+                    for (int i = 0; i < replacements.Count; i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var row = replacements[i];
+                        if (!ExtensionMeetsSourceMask(row, replacements)) continue;
+                        var (source, style) = fits[i];
+                        replacements[i] = PrepareOcrReplacement(row.PlainText, source, row.Bounds, row.Bounds,
+                            row.Foreground, row.Background, style, false, token) ?? row;
+                    }
+                }
                 lastIndex = document.ReplaceRecognizedTextBlocks(replacements, snapshot.ImageIdentity, snapshot.Revision, noteEdits);
             }
             catch (ArgumentException exception)
@@ -1123,6 +1139,24 @@ public sealed partial class EditorSession
     {
         if (obstacle.IsEmpty || obstacle.Bottom <= mask.Top || obstacle.Top >= mask.Bottom || obstacle.Right <= mask.Right || obstacle.Left >= right) return right;
         return Math.Min(right, Math.Max(mask.Right, (int)Math.Floor(obstacle.Left) - 2));
+    }
+
+    internal static bool ExtensionMeetsSourceMask(global::SnipStudio.RecognizedTextReplacement row,
+        IReadOnlyList<global::SnipStudio.RecognizedTextReplacement> batch)
+    {
+        var ink = row.MeasuredInkBounds;
+        ink.Offset(row.TextLocation);
+        if (ink.Right <= row.Bounds.Right && ink.Left >= row.Bounds.Left) return false;
+        int top = (int)Math.Floor(ink.Top), bottom = (int)Math.Ceiling(ink.Bottom);
+        foreach (var other in batch)
+        {
+            if (ReferenceEquals(other, row) || other.Bounds.Top >= bottom || other.Bounds.Bottom <= top) continue;
+            if (ink.Right > row.Bounds.Right && other.Bounds.Right > row.Bounds.Right &&
+                other.Bounds.Left < Math.Ceiling(ink.Right) + 1) return true;
+            if (ink.Left < row.Bounds.Left && other.Bounds.Left < row.Bounds.Left &&
+                other.Bounds.Right > Math.Floor(ink.Left) - 1) return true;
+        }
+        return false;
     }
 
     private static global::SnipStudio.RecognizedTextReplacement? PrepareOcrReplacement(string text, RectangleF sourceInk, Rectangle mask,

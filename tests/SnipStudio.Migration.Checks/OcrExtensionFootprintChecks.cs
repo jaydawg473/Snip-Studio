@@ -33,6 +33,9 @@ internal static partial class Program
         long revision = editor.Revision;
         string original = Raster(editor);
 
+        Check(!SnipStudio.WinUI.Backend.EditorSession.ExtensionMeetsSourceMask(target, [target, Peer(40)]) &&
+            SnipStudio.WinUI.Backend.EditorSession.ExtensionMeetsSourceMask(target, [target, Peer(inkTop + 1)]),
+            "Batch fitting distinguishes a mask on a visible extension from one confined to padding");
         int applied = editor.ReplaceRecognizedTextBlocks([target, Peer(40)], editor.BaseIdentity, revision);
         Check(applied == 2 && editor.AnnotationCount == 3 &&
             editor.GetTextAnnotation(1)?.Text == convertedText && editor.GetTextAnnotation(2)?.Text == peerText &&
