@@ -28,6 +28,7 @@ internal static partial class OcrFontProof
         {
             int width = image.Width, height = image.Height;
             var pixels = TextRecognition.ReadPixels(image);
+            if (TryReadEditorBand(result,image,pixels,anchors,token)) return;
             int At(int x,int y) => BitConverter.ToInt32(pixels,4*(y*width+x));
             // The inner paper can occupy exactly the same area as a
             // failed stack of labels. Still try the true editor frame.

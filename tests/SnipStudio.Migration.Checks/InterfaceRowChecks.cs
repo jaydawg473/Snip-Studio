@@ -4,6 +4,48 @@ using SnipStudio;
 
 internal static partial class Program
 {
+    private static void CheckColoredCaptions()
+    {
+        // Keep the counters, link and heading unrelated to the reported
+        // screenshots. Check both directions, including real rn and m.
+        string[] printed=["Open attachments (14)","Return timing summary","Summer reading list","Month end (21"];
+        string[] detected=["Open attachments (141","Retum timing summary","Surnmer reading list","Month end (21"];
+        using var source=new Bitmap(430,188);
+        using var span=new Font("Segoe UI",16,FontStyle.Underline,GraphicsUnit.Pixel);
+        using var heading=new Font("Segoe UI",16,FontStyle.Bold,GraphicsUnit.Pixel);
+        using var ink=new SolidBrush(Color.FromArgb(167,221,208));
+        using var blue=new SolidBrush(Color.FromArgb(0,98,174));
+        var read=new TextRecognitionResult { Available=true };
+        using (var g=Graphics.FromImage(source))
+        {
+            g.Clear(Color.FromArgb(24,33,42));
+            g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
+            for (int i=0;i<printed.Length;i++)
+            {
+                int y=10+i*43;
+                bool link=i is 0 or 3;
+                var face=link ? span : heading;
+                if (link) g.FillRectangle(Brushes.White,0,y-5,source.Width,37);
+                g.DrawString(printed[i],face,link ? blue : ink,14,y);
+                var line=new TextLineRegion { Text=detected[i],
+                    Bounds=new RectangleF(16,y+3,g.MeasureString(printed[i],face).Width-4,18) };
+                foreach(string word in detected[i].Split(' '))
+                    line.Words.Add(new TextWordRegion { Text=word,Bounds=line.Bounds });
+                read.Lines.Add(line);
+            }
+        }
+        read.RawText=read.Text=string.Join(Environment.NewLine,detected);
+        OcrFontProof.RecoverInterfaceRows(read,source,default);
+        for(int i=0;i<printed.Length;i++)
+        {
+            var line=read.Lines[i];
+            Check(line.Text==printed[i] && string.Join(" ",line.Words.Select(w=>w.Text))==printed[i],
+                $"Confirm colored control including letter pairs and digits {i} got '{line.Text}'");
+        }
+        Check(read.RawText==string.Join(Environment.NewLine,detected) &&
+            read.Text==string.Join(Environment.NewLine,printed),"Retain source alternatives separately from corrected copy order");
+    }
+
     private static void CheckCompactCaptions()
     {
         using var source=new Bitmap(390,166);
@@ -114,6 +156,7 @@ internal static partial class Program
     private static void CheckInterfaceRows()
     {
         CheckCompactCaptions();
+        CheckColoredCaptions();
         using var source=new Bitmap(540,154);
         using var format=OcrFontProof.CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         using var face=new Font("Segoe UI",12,GraphicsUnit.Pixel);

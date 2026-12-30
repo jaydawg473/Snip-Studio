@@ -69,8 +69,75 @@ internal static partial class Program
             "Unknown ink prevents replacing any line of a bordered diagnostic pane");
         CheckPackedTextPane();
         CheckLabelPane();
+        CheckEditorBand();
         CheckPaneGlyphCandidates();
         CheckPanePixels();
+    }
+
+    private static void CheckEditorBand()
+    {
+        string[] printed =
+        [
+            "switch (state):",
+            "case \"active\":",
+            "result = head + tail",
+            "send(I, a | b, \"x,y\");"
+        ];
+        int[] origins=[22,41,60,60];
+        using var image=new Bitmap(440,192,System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        using var font=new Font("Consolas",17,GraphicsUnit.Pixel);
+        using var format=StringFormat.GenericDefault;
+        float pitch;
+        using (var draw=Graphics.FromImage(image))
+        {
+            draw.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            draw.Clear(Color.DarkSlateBlue);
+            draw.FillRectangle(Brushes.MidnightBlue,0,30,image.Width,128);
+            pitch=draw.MeasureString("MM",font,4096,format).Width-draw.MeasureString("M",font,4096,format).Width;
+            for (int i=0;i<printed.Length;i++)
+                draw.DrawString(printed[i],font,i%2==0 ? Brushes.White : Brushes.LightGreen,origins[i],35+i*29,format);
+        }
+        var title=new TextLineRegion { Text="Snippet",Bounds=new Rectangle(41,6,54,16) };
+        var status=new TextLineRegion { Text="Editing",Bounds=new Rectangle(22,166,51,15) };
+        TextRecognitionResult Read(bool protect=false,bool clip=false)
+        {
+            var native=new TextRecognitionResult { Available=true };
+            native.Lines.Add(title);
+            void Add(int row,params (int Cell,string Text)[] pieces)
+            {
+                var line=new TextLineRegion { Text=string.Join(" ",pieces.Select(p=>p.Text)) };
+                foreach (var (cell,text) in pieces)
+                {
+                    float w=text=="I" ? 2 : text.Length*pitch-2;
+                    var area=new RectangleF(origins[row]+3+(cell+text.Length*.5f)*pitch-w/2,38+29*row,w,16);
+                    line.Words.Add(new TextWordRegion { Text=text,Bounds=area });
+                    line.Bounds=line.Words.Count==1 ? area : RectangleF.Union(line.Bounds,area);
+                }
+                native.Lines.Add(line);
+            }
+            Add(0,(0,"switch"),(7,"(state)"),(14,":"));
+            Add(1,(0,"case"),(5,"\"active\""),(13,":"));
+            Add(2,(0,"result"),(7,"="),(9,"head"),(14,"+"));
+            Add(2,(16,"tail"));
+            Add(3,(0,"send(I,"),(8,"a"),(10,"I"),(12,"b,"),(15,"\"x,"),(18,"y\");"));
+            native.Lines.Add(status);
+            if (protect) native.ProtectedGraphics.Add(new Rectangle(160,125,3,16));
+            if (clip) native.Lines[3].RecognitionClipBounds=native.Lines[3].Bounds;
+            native.Text=native.RawText=string.Join(Environment.NewLine,native.Lines.Select(l=>l.Text));
+            OcrFontProof.RecoverTextPane(native,image,default);
+            return native;
+        }
+        var read=Read();
+        Check(read.Lines[0]==title && read.Lines[^1]==status &&
+            read.Lines.Skip(1).SkipLast(1).Select(l=>l.Text).SequenceEqual(printed) &&
+            read.RawText!=read.Text && read.Lines.Skip(1).SkipLast(1).All(l=>l.Words.Count>0 &&
+                l.Words.All(w=>l.Bounds.Contains(w.Bounds))),
+            "Independent row origins preserve literal I, verified bars, adjacent punctuation and split operands");
+        bool Unchanged(TextRecognitionResult r) => r.Text==r.RawText && r.Lines.Count==7;
+        Check(Unchanged(Read(protect:true)) && Unchanged(Read(clip:true)),
+            "Protected marks and independent recognition clips block editor row reconstruction");
+        image.SetPixel(379,142,Color.FromArgb(26,25,112));
+        Check(Unchanged(Read()),"A one-channel change in a row margin rejects the entire editor band");
     }
 
     private static void CheckPackedTextPane()

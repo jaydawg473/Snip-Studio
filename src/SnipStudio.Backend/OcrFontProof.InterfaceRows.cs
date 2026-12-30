@@ -81,6 +81,24 @@ internal static partial class OcrFontProof
         return Paint(char.ToUpperInvariant(first.Text[0])+first.Text[1..]) && !Paint(first.Text);
     }
 
+    // Propose one visual confusion at a time. Re-render the complete
+    // caption before accepting a change, including spaces and underline.
+    private static IEnumerable<string> CaptionAlternates(string text, bool link)
+    {
+        if (link && text[^1] is '1' or 'I' or 'l' or '|')
+        {
+            int left=text.LastIndexOf('(');
+            if (left>=0 && left<text.Length-2 && text.LastIndexOf(')')<left)
+                yield return text[..^1]+")";
+        }
+        for (int i=0;i<text.Length;i++)
+        {
+            if (text[i]=='m') yield return text[..i]+"rn"+text[(i+1)..];
+            if (text[i]=='r' && i+1<text.Length && text[i+1]=='n')
+                yield return text[..i]+"m"+text[(i+2)..];
+        }
+    }
+
     // A single Windows label can have a different background or weight
     // than every neighboring row. Decode the whole run independently of
     // provider spelling. Verify the full ARGB raster of the changed region.
@@ -97,7 +115,7 @@ internal static partial class OcrFontProof
         g.TextRenderingHint=TextRenderingHint.ClearTypeGridFit;
         using var fmt=CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         using var standard=StringFormat.GenericDefault;
-        int trials=0;
+        int trials=0, captionChecks=96;
         var initials=new List<(TextLineRegion Line,string Text)>();
         var changes=new List<(TextLineRegion Line, Strip Ink, string Text, List<TextWordRegion> Words)>();
         var frame=new Rectangle(Point.Empty,source.Size);
@@ -162,11 +180,41 @@ internal static partial class OcrFontProof
                     UnderlineBody(whole,rule-whole.Area.Y) is not { } letters) continue;
                 body=letters; run=whole; link=true;
             }
-            Read();
+            if (!ProveCaption()) Read();
 
             bool Isolated(Rectangle b) => frame.Contains(b) && (graphic.IsEmpty || !graphic.IntersectsWith(b)) &&
                 !result.ProtectedGraphics.Any(p=>p.IntersectsWith(b)) &&
                 !result.Lines.Any(other=>other!=line && other.Bounds.IntersectsWith(b));
+
+            bool ProveCaption()
+            {
+                if (captionChecks<=0 || shortLabel ||
+                    !line.Text.Contains('m') && !line.Text.Contains("rn",StringComparison.Ordinal) && !link)
+                    return false;
+                var proposals=CaptionAlternates(line.Text,link).Take(6).ToArray();
+                if (proposals.Length==0) return false;
+                var style=link ? FontStyle.Underline : FontStyle.Bold;
+                foreach (int size in Enumerable.Range(10,11).OrderBy(s=>Math.Abs(s-run.H)))
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (size<run.H*.8 || size>run.H*1.6) continue;
+                    using var face=new Font("Segoe UI",size,style,GraphicsUnit.Pixel);
+                    if (Math.Abs(g.MeasureString(line.Text,face,2048,fmt).Width-run.W)>12) continue;
+                    bool Matches(string s) => VerifyNativeInk(source,run,s,face,canvas,g,box,format:fmt) ||
+                        VerifyNativeInk(source,run,s,face,canvas,g,box,format:standard);
+                    foreach (var value in proposals)
+                    {
+                        if (Math.Abs(g.MeasureString(value,face,2048,fmt).Width-run.W)>6) continue;
+                        if (--captionChecks<0) return false;
+                        if (!Matches(value)) continue;
+                        if (Matches(line.Text) || Words(body,value,face,g,fmt) is not { Count: >0 } words)
+                            return false;
+                        changes.Add((line,run,value,words));
+                        return true;
+                    }
+                }
+                return false;
+            }
 
             void Read()
             {

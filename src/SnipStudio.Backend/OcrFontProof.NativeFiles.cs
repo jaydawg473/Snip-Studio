@@ -10,30 +10,34 @@ namespace SnipStudio;
 
 internal static partial class OcrFontProof
 {
+    private static bool PlainFileCell(TextLineRegion line) => line.RecognitionClipBounds.IsEmpty &&
+        line.ExcludedGraphicBounds.IsEmpty && line.Bounds.Height is >= 6 and <= 26 &&
+        line.Words.Count is > 0 and <= 12 && line.Words.All(w => w.Footprint == null) &&
+        line.Text == string.Join(" ", line.Words.Select(w => w.Text));
+
+    private static bool PlainFileName(TextLineRegion line) => PlainFileCell(line) &&
+        line.Bounds.Width <= 480 && line.Text.Length is > 0 and <= 72 &&
+        line.Text.All(c => c is >= ' ' and <= '~');
+
     // Native details lists can place file icons within a few pixels of
     // the first letter. Learn the GDI font from intact right-aligned amounts,
     // then prove each filename or malformed amount against its own pixels.
     internal static void ReviewNativeFiles(TextRecognitionResult result, Bitmap source,
         TextLineRegion[] files, TextLineRegion[] sizes, CancellationToken token)
     {
-        static bool Plain(TextLineRegion line) => line.RecognitionClipBounds.IsEmpty &&
-            line.ExcludedGraphicBounds.IsEmpty && line.Bounds.Height is >= 6 and <= 26 &&
-            line.Words.Count is > 0 and <= 12 && line.Words.All(w => w.Footprint == null) &&
-            line.Text == string.Join(" ", line.Words.Select(w => w.Text));
         static float Mid(TextLineRegion line) => line.Bounds.Top + line.Bounds.Height / 2;
         if (result.IsCodeLayout || result.DetectedGrid != null || Math.Abs(result.TextAngle ?? 0) > 1 ||
             result.Lines.Count > 160 || files.Length < 3 || sizes.Length < 3) return;
-        var samples = sizes.Where(l => Plain(l) && l.Bounds.Width is >= 12 and <= 160 &&
+        var samples = sizes.Where(l => PlainFileCell(l) && l.Bounds.Width is >= 12 and <= 160 &&
             l.Text.Length <= 24 && !result.ProtectedGraphics.Any(p => p.IntersectsWith(l.Bounds))).ToList();
         if (samples.Count < 3 || samples.Max(l => l.Bounds.Right) - samples.Min(l => l.Bounds.Right) > 4) return;
         float right = samples.Max(l => l.Bounds.Right);
         float start = files.Select(l => l.Bounds.Left).Order().ElementAt(files.Length / 2);
-        var names = files.Where(l => Plain(l) && Math.Abs(l.Bounds.Left - start) <= 3 &&
-            l.Bounds.Width <= 480 && l.Text.Length <= 72 && l.Text.All(c => c is >= ' ' and <= '~')).ToArray();
+        var names = files.Where(l => PlainFileName(l) && Math.Abs(l.Bounds.Left - start) <= 3).ToArray();
         bool SameRow(TextLineRegion name, TextLineRegion size) =>
             name.Bounds.Right + 8 < size.Bounds.Left && Math.Abs(Mid(name) - Mid(size)) <= 4;
         if (names.Count(n => samples.Any(s => SameRow(n, s))) < 3) return;
-        var amounts = result.Lines.Where(l => Plain(l) && l.Words.Count == 2 &&
+        var amounts = result.Lines.Where(l => PlainFileCell(l) && l.Words.Count == 2 &&
             Math.Abs(l.Bounds.Right - right) <= 4 && l.Text.Length <= 24 &&
             !StorageSize.IsMatch(l.Text) && StorageSize.IsMatch("1 " + l.Words[1].Text) &&
             names.Any(n => SameRow(n, l))).Take(8).ToArray();
@@ -42,6 +46,13 @@ internal static partial class OcrFontProof
         using var g = Graphics.FromImage(canvas);
         using var font = FindColumnFont(source, samples, canvas, g, token, out bool transparent);
         if (font == null || transparent) return;
+        ReviewNativeFileRuns(result, source, names, amounts, font, canvas, g, token);
+    }
+
+    private static void ReviewNativeFileRuns(TextRecognitionResult result, Bitmap source,
+        IEnumerable<TextLineRegion> names, TextLineRegion[] amounts, Font font, Bitmap canvas,
+        Graphics g, CancellationToken token)
+    {
         using var format = CreateProofFormat(StringFormatFlags.MeasureTrailingSpaces);
         var frame = new Rectangle(Point.Empty, source.Size);
         var maps = new Dictionary<(byte, byte), Atlas>();
@@ -69,7 +80,7 @@ internal static partial class OcrFontProof
                 Math.Abs(run.Area.Right - line.Bounds.Right) > 3 ||
                 CellMatches(run, line.Text, font, canvas, g)) continue;
             bool Proof(string value) => CellMatches(run, value, font, canvas, g) &&
-                VerifyNativeInk(source, run, value, font, canvas, g, box, Gray(run.Pen));
+                VerifyNativeInk(source, run, value, font, canvas, g, box, amount ? Gray(run.Pen) : null);
             string? value = null;
             if (amount)
             {
@@ -87,7 +98,7 @@ internal static partial class OcrFontProof
             }
             else
             {
-                foreach (string candidate in FileLetterVariants(line.Text))
+                foreach (string candidate in FileNameVariants(line.Text))
                 {
                     token.ThrowIfCancellationRequested();
                     if (--budget.Renders <= 0) break;
@@ -98,7 +109,8 @@ internal static partial class OcrFontProof
             }
             if (value == null || budget.Exhausted ||
                 Words(run, value, font, g, format, gdi: true) is not { } words ||
-                words.Count != line.Words.Count) continue;
+                words.Count != line.Words.Count && (amount || words.Count != line.Words.Count - 1 ||
+                    value.Replace('.', ' ') != line.Text.Replace('.', ' '))) continue;
             line.Text = value;
             line.Bounds = run.Area;
             line.Words.Clear();
@@ -107,11 +119,30 @@ internal static partial class OcrFontProof
         }
     }
 
-    private static IEnumerable<string> FileLetterVariants(string text)
+    private static IEnumerable<string> FileNameVariants(string text)
     {
+        // No extension dictionary. A dot may have disappeared or been
+        // returned as a word break. The whole name must render uniquely.
+        for (int i = text.Length - 1; i > 0 && text.Length - i <= 10; i--)
+        {
+            if (!char.IsAsciiLetterOrDigit(text[i])) break;
+            if (text[i - 1] == '.') break;
+            if (text[i - 1] == ' ')
+            {
+                if (i > 1) yield return text[..(i - 1)] + "." + text[i..];
+                break;
+            }
+            yield return text.Insert(i, ".");
+        }
         for (int i = 0; i < text.Length; i++)
         {
             char c = text[i];
+            if (c is 'l' or 'I') yield return text[..i] + "1" + text[(i + 1)..];
+            if (c == '1')
+            {
+                yield return text[..i] + "I" + text[(i + 1)..];
+                yield return text[..i] + "l" + text[(i + 1)..];
+            }
             if (!char.IsAsciiLetter(c)) continue;
             char other = char.IsAsciiLetterUpper(c) ? char.ToLowerInvariant(c) : char.ToUpperInvariant(c);
             yield return text[..i] + other + text[(i + 1)..];

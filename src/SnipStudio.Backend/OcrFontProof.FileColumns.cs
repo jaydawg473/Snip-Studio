@@ -650,6 +650,22 @@ internal static partial class OcrFontProof
             if (!rows.Any(c => Math.Abs(c - center) < half)) rows.Add(center);
         }
         if (rows.Count < 3 || rows.Count > 80) return;
+        // A separate path column bypasses ReviewFileExtensions. Locate the
+        // filename by its row, even if OCR lost the dot or split the suffix.
+        if (!transparent && alignedPaths >= 3)
+        {
+            var names = result.Lines.Where(l => PlainFileName(l) && l.Bounds.Right + 8 < start &&
+                paths.Any(p => Math.Abs(p.Bounds.Left - start) < 4 &&
+                    Math.Abs(p.Bounds.Top + p.Bounds.Height / 2 - l.Bounds.Top - l.Bounds.Height / 2) <= 4)).ToArray();
+            var anchors = names.Where(l => Regex.IsMatch(l.Text, @"\.[A-Za-z0-9]{1,10}\z")).ToArray();
+            if (anchors.Length >= 3)
+            {
+                float nameLeft = anchors.Select(l => l.Bounds.Left).Order().ElementAt(anchors.Length / 2);
+                bool Aligned(TextLineRegion line) => Math.Abs(line.Bounds.Left - nameLeft) <= 3;
+                if (anchors.Count(Aligned) >= 3)
+                    ReviewNativeFileRuns(result, source, names.Where(Aligned), [], face, canvas, g, token);
+            }
+        }
         var ranges = new List<(int Left, int Right)> { (start - 3, pathEnd) };
         foreach (var col in columns)
             ranges.Add((col.Left - 3, Math.Min(source.Width, col.Right + 3)));

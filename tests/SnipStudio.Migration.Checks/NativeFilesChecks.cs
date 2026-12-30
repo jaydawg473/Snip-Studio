@@ -6,6 +6,7 @@ internal static partial class Program
 {
     private static void CheckNativeFiles()
     {
+        CheckFilesBesidePaths();
         var read = Sample();
         Check(read.Lines[0].Text == "Board.pdf" && read.Lines[1].Text == "PhotoCalc.zip" &&
             read.Lines[1].Words.Single().Text == "PhotoCalc.zip" && read.Lines[2].Text == "PhotoCaIc.zip" &&
@@ -90,6 +91,65 @@ internal static partial class Program
             result.Text = string.Join(Environment.NewLine, result.Lines.Select(l => l.Text));
             OcrFontProof.ReviewNativeFiles(result, page, files.ToArray(), amounts.Take(4).ToArray(), default);
             return result;
+        }
+    }
+
+    private static void CheckFilesBesidePaths()
+    {
+        using var page = new Bitmap(510, 246, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        using var font = new Font("Segoe UI", 15, GraphicsUnit.Pixel);
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        string[] printed = ["Seal-A.q7", "Unit_2.arc", "Plan (1).data", "Plan (l).data", "Notes.log",
+            "Brief arc", "Seal-Aq7", "Marked.arc", "Safe.arc"];
+        string[] native = ["Seal-Aq7", "Unit_2 arc", "Plan (l).data", "Plan (l).data", "Notes.log",
+            "Brief arc", "Seal-Aq7", "Markedarc", "Safearc"];
+        var read = new TextRecognitionResult { Available = true };
+        var names = new List<TextLineRegion>();
+        var ink = Color.FromArgb(38, 43, 56);
+        using (var g = Graphics.FromImage(page))
+        {
+            g.Clear(Color.White);
+            int Width(string text) => TextRenderer.MeasureText(g, text, font, Size.Empty, flags).Width;
+            for (int row = 0; row < printed.Length; row++)
+            {
+                int y = 5 + row * 26;
+                TextLineRegion Draw(int x, string label, string text)
+                {
+                    TextRenderer.DrawText(g, label, font, new Point(x, y), ink, Color.White, flags);
+                    var line = new TextLineRegion { Text = text, Bounds = new Rectangle(x, y + 1, Width(label), 18) };
+                    int offset = 0;
+                    foreach (string word in text.Split(' '))
+                    {
+                        line.Words.Add(new TextWordRegion { Text = word,
+                            Bounds = new Rectangle(x + offset, y + 1, Width(word), 18) });
+                        offset += Width(word) + Width(" ");
+                    }
+                    read.Lines.Add(line);
+                    return line;
+                }
+                names.Add(Draw(12, printed[row], native[row]));
+                string path = @"E:\Plans\Archive";
+                Draw(205, path, path);
+                string size = $"{120 + row} KB";
+                Draw(495 - Width(size), size, size);
+            }
+        }
+        // A single red-channel discrepancy must veto an otherwise exact correction.
+        var marked = names[^2].Bounds;
+        int px = (int)marked.Left + 3, py = (int)marked.Top + 4;
+        var pixel = page.GetPixel(px, py);
+        page.SetPixel(px, py, Color.FromArgb(pixel.R ^ 1, pixel.G, pixel.B));
+        read.ProtectedGraphics.Add(names[^1].Bounds);
+        string raw = read.Text = read.RawText = string.Join(Environment.NewLine, read.Lines.Select(l => l.Text));
+        for (int pass = 0; pass < 2; pass++)
+        {
+            OcrFontProof.Recover(read, page, default);
+            Check(names.Take(7).Select(l => l.Text).SequenceEqual(printed.Take(7)) &&
+                names[1].Words.Single().Text == printed[1] && names[2].Words.Last().Text == "(1).data" &&
+                read.RawText == raw && read.Text == string.Join(Environment.NewLine, read.Lines.Select(l => l.Text)),
+                "A path column allows verified dots and digits while preserving literal spaces, suffixless names and lowercase l");
+            Check(names[^2].Text == native[^2] && names[^1].Text == native[^1],
+                "Nonmatching color or protected file pixels prevent a suffix repair");
         }
     }
 }
