@@ -18,6 +18,20 @@ public sealed partial class EditorViewport
         RecognizedTextSpotlight.Data = recognition is { Lines.Count: > 0 }
             ? CreateRecognizedTextSpotlight(recognition, view.ImageWidth, view.ImageHeight)
             : null;
+        OcrDoubtTint.Data = null;
+        if (recognition is { UncertainCharacters.Count: > 0 })
+        {
+            var tint = new GeometryGroup { FillRule = FillRule.Nonzero };
+            foreach (var mark in recognition.UncertainCharacters)
+            {
+                var box = mark.Bounds;
+                double right = Math.Min(view.ImageWidth, box.X + box.Width);
+                double bottom = Math.Min(view.ImageHeight, box.Y + box.Height);
+                if (right > box.X && bottom > box.Y)
+                    tint.Children.Add(new RectangleGeometry { Rect = new Rect(box.X, box.Y, right - box.X, bottom - box.Y) });
+            }
+            OcrDoubtTint.Data = tint;
+        }
         PositionRecognizedTextHighlights();
     }
 
@@ -25,12 +39,16 @@ public sealed partial class EditorViewport
     {
         bool visible = tool == PreviewTool.OcrSelect && Picture.Source is not null && RecognizedTextSpotlight.Data is not null;
         RecognizedTextSpotlight.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        OcrDoubtTint.Visibility = visible && OcrDoubtTint.Data != null ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
 
         CanvasPoint origin = view.DisplayOrigin;
         Canvas.SetLeft(RecognizedTextSpotlight, origin.X);
         Canvas.SetTop(RecognizedTextSpotlight, origin.Y);
         RecognizedTextSpotlightScale.ScaleX = RecognizedTextSpotlightScale.ScaleY = view.Scale;
+        Canvas.SetLeft(OcrDoubtTint, origin.X);
+        Canvas.SetTop(OcrDoubtTint, origin.Y);
+        OcrDoubtScale.ScaleX = OcrDoubtScale.ScaleY = view.Scale;
     }
 
     private static GeometryGroup? CreateRecognizedTextSpotlight(OcrSnapshot recognition, int width, int height)

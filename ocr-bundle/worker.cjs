@@ -393,6 +393,12 @@ function describeWords(tokens, row, input, steps, image, panel, isInk = pixel =>
       group = { text: "", first: token.first, last: token.last };
       groups.push(group);
     }
+    // Preserve weak UTF-16 offsets before averaging across the entire line.
+    // The signal is for visual review only and never changes the decoded word.
+    if (token.confidence < 0.70) {
+      group.weak ??= [];
+      group.weak.push(group.text.length);
+    }
     group.text += token.text;
     group.last = token.last;
   }
@@ -420,7 +426,7 @@ function describeWords(tokens, row, input, steps, image, panel, isInk = pixel =>
       }
     }
     if (inkRight < inkLeft) return [];
-    words.push({ text: group.text, bounds: {
+    words.push({ text: group.text, weak: group.weak, bounds: {
       x: inkLeft, y: inkTop, width: inkRight - inkLeft + 1, height: inkBottom - inkTop + 1,
     } });
     beginning = end;

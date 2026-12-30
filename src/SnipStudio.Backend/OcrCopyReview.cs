@@ -16,6 +16,8 @@ public sealed class OcrCopyReview
     public string Original { get; }
     public bool CanJoinRows => joins.Length != 0;
     public IReadOnlyList<OcrFilenameChoice> Filenames { get; }
+    private readonly Dictionary<int, int> wordOffsets = new();
+    public IReadOnlyList<OcrUncertainCharacter> Suggestions { get; }
 
     internal OcrCopyReview(OcrSnapshot source, string copyText)
     {
@@ -44,15 +46,37 @@ public sealed class OcrCopyReview
         }
         choices.Sort((a,b) => a.Offset.CompareTo(b.Offset));
         Filenames = Array.AsReadOnly(choices.Select(c => c.Choice).ToArray());
+        var suggestions = new List<OcrUncertainCharacter>();
+        if (direct)
+        {
+            var starts = new int[source.Lines.Count];
+            for (int i = 1; i < starts.Length; i++)
+                starts[i] = starts[i - 1] + source.Lines[i - 1].Text.Length + 2;
+            foreach (var mark in source.UncertainCharacters)
+            {
+                if (mark.SuggestedWord == null) continue;
+                wordOffsets.Add(mark.Start + starts[mark.LineIndex], suggestions.Count);
+                suggestions.Add(mark);
+            }
+        }
+        Suggestions = suggestions.AsReadOnly();
         offsets = choices.Select(c => c.Offset).ToArray();
         joins = rowBreaks.ToArray();
     }
 
-    public string Format(bool joinRows, IReadOnlyCollection<int> alternativeLines)
+    public string Format(bool joinRows, IReadOnlyCollection<int> alternativeLines,
+        IReadOnlyCollection<int>? selectedSuggestions = null)
     {
         ArgumentNullException.ThrowIfNull(alternativeLines);
-        if ((!joinRows || !CanJoinRows) && alternativeLines.Count == 0) return Original;
+        if ((!joinRows || !CanJoinRows) && alternativeLines.Count == 0 && selectedSuggestions is not { Count: > 0 }) return Original;
         var copy = new StringBuilder(Original);
+        if (selectedSuggestions is { Count: > 0 })
+            foreach (var (at, id) in wordOffsets)
+                if (selectedSuggestions.Contains(id))
+                {
+                    var suggestion = Suggestions[id];
+                    copy[at] = suggestion.SuggestedWord![suggestion.Start - suggestion.WordStart];
+                }
         for (int i = 0; i < Filenames.Count; i++)
         {
             var item = Filenames[i];

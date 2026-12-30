@@ -31,7 +31,8 @@ internal static partial class OcrFontProof
                 !line.Text.StartsWith(first.Text + " ", StringComparison.Ordinal) ||
                 b.Width is < 8 or > 54 || Math.Abs(b.Width - b.Height) > 2 ||
                 line.Words[1].Bounds.Left - b.Right is < 3 or > 40) continue;
-            if (first.Text == "•" && RepeatedChecklistMark(result, source, line, token) is { } check &&
+            if ((first.Text == "•" || first.Text.Any(char.IsPunctuation)) &&
+                RepeatedChecklistMark(result, source, line, token) is { } check &&
                 Safe(line, check) && line.Words.Skip(1).All(w => w.Bounds.Left >= check.Right + 2))
             {
                 Protect(line, check, true);
@@ -88,7 +89,8 @@ internal static partial class OcrFontProof
     }
 
     // A selected caption can start immediately beside the checkbox. The
-    // provider may report only its inset as a bullet. Locate the full square
+    // provider may report its inset as a bullet or its outline as punctuation.
+    // Locate the full square
     // in the same gutter as two independently protected neighboring controls.
     private static Rectangle? RepeatedChecklistMark(TextRecognitionResult result, Bitmap source,
         TextLineRegion line, CancellationToken token)
@@ -115,7 +117,7 @@ internal static partial class OcrFontProof
                 previous.IntersectsWith(sample)) continue;
             gutter.Y = (int)Math.Round(bullet.Top + (bullet.Height - gutter.Height) / 2);
             if (ChoiceInk(source, gutter) is not { } mark || mark.X != sample.X || mark.Size != sample.Size ||
-                !((RectangleF)mark).Contains(bullet) || !IsFlatControl(source, mark) ||
+                !CoversControl(source, mark, bullet) || !IsFlatControl(source, mark) ||
                 source.GetPixel(mark.Left, mark.Top + mark.Height / 2) ==
                     source.GetPixel(mark.Left + mark.Width / 2, mark.Top + mark.Height / 2)) continue;
             var area = Rectangle.Inflate(mark, 1, 1);
@@ -125,6 +127,25 @@ internal static partial class OcrFontProof
             previous = sample;
         }
         return null;
+    }
+
+    // OCR can include the left list border and surrounding padding in its
+    // word box. Reject any extra ink except a solid edge at the image boundary.
+    private static bool CoversControl(Bitmap source, Rectangle mark, RectangleF word)
+    {
+        if (((RectangleF)mark).Contains(word)) return true;
+        var outer = Rectangle.FromLTRB((int)Math.Floor(word.Left), (int)Math.Floor(word.Top),
+            (int)Math.Ceiling(word.Right), (int)Math.Ceiling(word.Bottom));
+        if (!Rectangle.Inflate(mark, 3, 3).Contains(outer) ||
+            !new Rectangle(Point.Empty, source.Size).Contains(outer) ||
+            !Rectangle.Inflate(outer, 1, 1).Contains(mark)) return false;
+        int paper = source.GetPixel(mark.Left - 1, mark.Top - 1).ToArgb();
+        int border = source.GetPixel(0, outer.Top).ToArgb();
+        for (int y = outer.Top; y < outer.Bottom; y++)
+        for (int x = outer.Left; x < outer.Right; x++)
+            if (!mark.Contains(x, y) && source.GetPixel(x, y).ToArgb() != (x == 0 ? border : paper))
+                return false;
+        return true;
     }
 
     private static Rectangle? ChoiceInk(Bitmap source, Rectangle box)

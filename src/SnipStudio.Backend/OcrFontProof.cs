@@ -108,6 +108,7 @@ internal static partial class OcrFontProof
             RecoverViewerHeader(result, source, token);
             RecoverMonoColumns(result, source, token);
             RecoverWordSpacing(result, source, token);
+            RecoverMissingWord(result, source, token);
             RecoverItalicRuns(result, source, token);
             SeparateRepeatedRowIcons(result, source, token);
             RecoverCounts(result, source, token);

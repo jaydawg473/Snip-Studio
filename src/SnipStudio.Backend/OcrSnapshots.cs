@@ -74,6 +74,7 @@ public sealed class OcrSnapshot
     public string? TimingBreakdown { get; }
     public bool HasUncertainClippedText { get; }
     public bool HasAmbiguousFilenames { get; }
+    public IReadOnlyList<OcrUncertainCharacter> UncertainCharacters { get; }
     public bool WasResized { get; }
     public IReadOnlyList<OcrLineSnapshot> Lines { get; }
     public IReadOnlyList<OcrBounds> ProtectedGraphics { get; }
@@ -147,6 +148,7 @@ public sealed class OcrSnapshot
             : string.Join("\r\n", lines.Select(line => line.Text));
         native.Text = Text;
         NativeResult = native;
+        UncertainCharacters = OcrUncertainty.Find(native.Lines, result);
     }
 
     private static IEnumerable<NativeLine> VerticalReadingOrder(NativeOcrResult result, out bool form)
@@ -325,7 +327,8 @@ public sealed class OcrSnapshot
             rows.Skip(1).SkipLast(1).All(r => r.Length == 1 && Math.Abs(r[0].Left - rows[0][0].Left) <= 2 * height) &&
             rows.Skip(1).SkipLast(1).Count(r => r[0].Right > (rows[0][0].Right + rows[0][1].Left) / 2) >= 2)
             return true;
-        if (HasInlineControl(lines, order, rows, height) || HasInsetFieldsAndAction(rows, height)) return true;
+        if (HasInlineControl(lines, order, rows, height) || HasInsetFieldsAndAction(rows, height) ||
+            HasPairedFieldsAndActions(rows, height)) return true;
         if (order.Length < 10 || rows[0].Length != 2 || rows[1].Length != 1 || rows[^2].Length < 2)
             return false;
 
@@ -347,6 +350,31 @@ public sealed class OcrSnapshot
             if (row.Length != columns.Length) return false;
             for (int j = 0; j < row.Length; j++)
                 if (Math.Abs(row[j].Left - columns[j].Left) > height * 2) return false;
+        }
+        return true;
+    }
+
+    // A form may have one heading, aligned label/value pairs and two buttons
+    // below the value column. Require the action strip to break both the
+    // regular field pitch and the column alignment before overriding OCR.
+    private static bool HasPairedFieldsAndActions(List<RectangleF[]> rows, float height)
+    {
+        if (rows[0].Length != 1 || rows[0][0].Height < 1.25f * height ||
+            rows.Skip(1).Any(row => row.Length != 2)) return false;
+        var fields = rows[1];
+        var actions = rows[^1];
+        float pitch = MidpointY(rows[2][0]) - MidpointY(fields[0]);
+        if (pitch < 2 * height || Math.Abs(fields[0].Left - rows[0][0].Left) > height ||
+            fields[0].Top - rows[0][0].Bottom < height ||
+            actions[0].Left - fields[1].Left < 2 * height ||
+            actions.Any(action => action.Width > 10 * height) ||
+            actions.Min(a => a.Top) - rows[^2].Max(b => b.Bottom) < pitch) return false;
+
+        for (int i = 2; i < rows.Count - 1; i++)
+        {
+            if (Math.Abs(MidpointY(rows[i][0]) - MidpointY(rows[i-1][0]) - pitch) > height ||
+                Math.Abs(rows[i][0].Left - fields[0].Left) > height ||
+                Math.Abs(rows[i][1].Left - fields[1].Left) > height) return false;
         }
         return true;
     }

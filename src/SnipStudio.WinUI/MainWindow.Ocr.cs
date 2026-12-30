@@ -57,6 +57,8 @@ public sealed partial class MainWindow
         string message = result.HasUncertainClippedText ? result.Message : "";
         if (result.HasAmbiguousFilenames)
             message = (message + " A filename has two possible readings. Choose Review recognized text to compare them.").Trim();
+        if (result.UncertainCharacters.Count > 0)
+            message = (message + " Yellow marks possible OCR errors. Click a line to edit or choose Review recognized text.").Trim();
         return string.IsNullOrWhiteSpace(message) ? fallback : message;
     }
 
@@ -178,6 +180,31 @@ public sealed partial class MainWindow
             string copyText = review.Original;
             var panel = new StackPanel { Spacing = 8 };
             var alternatives = new HashSet<int>();
+            var suggestions = new HashSet<int>();
+            if (source.UncertainCharacters.Count > 0)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "Yellow marks possible errors. Check these characters against the image. Suggestions affect only this copy.",
+                    TextWrapping = TextWrapping.Wrap
+                });
+                foreach (var group in source.UncertainCharacters.GroupBy(m => m.LineIndex))
+                {
+                    string text = source.Lines[group.Key].Text;
+                    var row = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false };
+                    var highlights = new Microsoft.UI.Xaml.Documents.TextHighlighter
+                    {
+                        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Gold),
+                        Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Black)
+                    };
+                    foreach (var mark in group)
+                        highlights.Ranges.Add(new Microsoft.UI.Xaml.Documents.TextRange { StartIndex = mark.Start, Length = mark.Length });
+                    row.TextHighlighters.Add(highlights);
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(row,
+                        $"Line {group.Key + 1}, check character positions {string.Join(", ", group.Select(m => m.Start + 1))}. {text}");
+                    panel.Children.Add(row);
+                }
+            }
             var joinRows = new CheckBox { Content = "Copy side-by-side text on one line" };
             if (review.CanJoinRows) panel.Children.Add(joinRows);
             var options = new StackPanel { Spacing = 4 };
@@ -191,6 +218,22 @@ public sealed partial class MainWindow
                 });
             }
             var preview = AddReviewTextBox("Text to copy", copyText, 210);
+            for (int i = 0; i < review.Suggestions.Count; i++)
+            {
+                int id = i;
+                var mark = review.Suggestions[id];
+                string original = source.Lines[mark.LineIndex].Text.Substring(mark.WordStart, mark.SuggestedWord!.Length);
+                string description = $"Use {mark.SuggestedWord} instead of {original} (line {mark.LineIndex + 1}, character {mark.Start + 1})";
+                var option = new CheckBox { Content = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap } };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(option, description);
+                option.Click += (_, _) =>
+                {
+                    if (option.IsChecked == true) suggestions.Add(id);
+                    else suggestions.Remove(id);
+                    RefreshCopy();
+                };
+                panel.Children.Add(option);
+            }
             foreach (OcrFilenameChoice choice in review.Filenames)
             {
                 string description = $"Use {choice.Alternative} instead of {choice.Original} (line {choice.LineIndex + 1})";
@@ -212,7 +255,7 @@ public sealed partial class MainWindow
             joinRows.Click += (_, _) => RefreshCopy();
             void RefreshCopy()
             {
-                copyText = review.Format(joinRows.IsChecked == true, alternatives);
+                copyText = review.Format(joinRows.IsChecked == true, alternatives, suggestions);
                 preview.Text = copyText;
             }
             if (!string.Equals(source.RawText.ReplaceLineEndings("\r\n"), copyText, StringComparison.Ordinal) &&

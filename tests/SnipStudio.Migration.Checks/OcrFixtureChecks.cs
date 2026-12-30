@@ -575,6 +575,7 @@ internal static partial class Program
             ExpectedLines = fixture.ExpectedLines,
             ActualLines = actualLines,
             CopyAll = recognized is { Available: true } ? copyAll : null,
+            UncertainCharacters = recognized?.UncertainCharacters,
             CopyOptions = copyOptions,
             Timing = recognized?.TimingBreakdown,
             CodeLayout = recognized?.NativeResult.IsCodeLayout,

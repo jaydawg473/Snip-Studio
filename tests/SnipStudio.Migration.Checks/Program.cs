@@ -224,6 +224,12 @@ internal static partial class Program
         CheckClosingPunctuation();
         CheckOcrCopyRowOrder();
         CheckOcrBinaryGlyphs();
+        CheckOcrUncertainty();
+        CheckOcrNativeList();
+        CheckOcrMissingWord();
+        CheckOcrFormOrder();
+        CheckOcrCodePanel();
+        CheckOcrCheckbox();
         CheckBitmapGrid();
         CheckMonoColumns();
         CheckRepeatedRowIcons();

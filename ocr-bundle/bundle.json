@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "worker.cjs",
-      "sha256": "0661450E9A8B7165882D28B5A92E5ECFFA42709D3707B92C159093946C9FA026"
+      "sha256": "C085A360FE25B6E9EEB0BC4DC37E4AF2EDD17EC03C4C65C4E27447F8347DEB0C"
     },
     {
       "path": "licenses/onnxruntime-LICENSE.txt",

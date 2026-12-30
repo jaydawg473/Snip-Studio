@@ -24,7 +24,8 @@ internal static partial class OcrFontProof
             result.Lines.Any(l => l.Words.Any(w => w.Footprint != null))) return false;
         try
         {
-            if (TryNativeEditor(result, source, token)) return true;
+            if (TryCodePanel(result, source, token) || TryNativeList(result, source, token) ||
+                TryNativeEditor(result, source, token)) return true;
             var pixels = plane?.Read(source) ?? WinUI.Backend.OcrMonospace.Green(source);
             if (TryConsoleWindow(result, source, pixels, token)) return true;
             if (TryGuidedPane(result, source, pixels, token)) return true;

@@ -77,6 +77,7 @@ internal static partial class OfflineOcrEngine
                 independent.AddRange(MapReviewRows(sheet, response));
             }
         }
+        RememberReadings(primary, independent, token);
         if (missing.Count == 0 && independent.Count == 0) return;
 
         var differences = FindSpanDifferences(primary, independent, size, token).ToArray();
@@ -118,11 +119,22 @@ internal static partial class OfflineOcrEngine
             }
         }
 
+        RememberReadings(primary, retries, token);
         int changes = ReconcileSpans(differences.ToList(), retries);
         changes += ReconcileWords(primary, independent, retries, token);
         foreach (var area in missing.Take(RetryLimit))
             if (InsertVerifiedRegion(primary, area, independent, retries)) changes++;
         if (changes > 0) RecordRecovery(primary, new Response("regions", null, independent.ToArray()));
+    }
+
+    private static void RememberReadings(NativeResult primary, List<Row> rows, CancellationToken token)
+    {
+        foreach (var row in ConsensusReads(rows, token))
+        foreach (var word in row.Words)
+        {
+            if (primary.ReviewReads.Count >= 4096) return;
+            primary.ReviewReads.Add((word.Text, word.Bounds.ToRectangle(), word.Weak));
+        }
     }
 
     private static Box RegionBox(RectangleF b) => new(b.X, b.Y, b.Width, b.Height);

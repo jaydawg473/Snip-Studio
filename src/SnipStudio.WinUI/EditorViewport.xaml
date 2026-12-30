@@ -73,6 +73,12 @@
                     <ScaleTransform x:Name="RecognizedTextSpotlightScale" />
                 </Path.RenderTransform>
             </Path>
+            <Path x:Name="OcrDoubtTint" Visibility="Collapsed" IsHitTestVisible="False"
+                  AutomationProperties.AccessibilityView="Raw" Stretch="None" Fill="#70FFDB00">
+                <Path.RenderTransform>
+                    <ScaleTransform x:Name="OcrDoubtScale" />
+                </Path.RenderTransform>
+            </Path>
             <Path Fill="#1946A2F8" Stretch="None" AutomationProperties.AccessibilityView="Raw">
                 <Path.Data><GeometryGroup x:Name="RecognizedBandTint" FillRule="Nonzero" /></Path.Data>
             </Path>

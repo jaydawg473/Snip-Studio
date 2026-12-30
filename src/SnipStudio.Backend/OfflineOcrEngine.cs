@@ -32,7 +32,7 @@ internal static partial class OfflineOcrEngine
     {
         internal RectangleF ToRectangle() => new(X, Y, Width, Height);
     }
-    internal sealed record Word(string Text, Box Bounds);
+    internal sealed record Word(string Text, Box Bounds, int[]? Weak = null);
     internal sealed record Row(string Text, Box Bounds, Word[] Words, double Confidence, int Agreement);
     internal sealed record Response(string Kind, Box? Panel, Row[] Rows);
     private enum ReadMode { Standard, InterruptedLine, LineAnchor }
