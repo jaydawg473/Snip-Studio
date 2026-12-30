@@ -6,12 +6,18 @@ internal static partial class Program
 {
     private static void CheckOcrShortCells()
     {
+        CheckShortLabels(12, "C34");
+        CheckShortLabels(13, "97%");
+    }
+
+    private static void CheckShortLabels(int size, string lastLabel)
+    {
         using var image = new Bitmap(313, 154);
         var read = new TextRecognitionResult { Available = true };
         string[,] cells = { { "Device", "Rack", "Room" }, { "Pump", "x37", "South" },
-            { "Fan", "x68", "West" }, { "Panel", "", "East" }, { "Motor", "C34", "North" } };
+            { "Fan", "x68", "West" }, { "Panel", "", "East" }, { "Motor", lastLabel, "North" } };
         using (var g = Graphics.FromImage(image))
-        using (var font = new Font("Segoe UI", 12, GraphicsUnit.Pixel))
+        using (var font = new Font("Segoe UI", size, GraphicsUnit.Pixel))
         {
             g.Clear(Color.White);
             for (int c = 0; c < 3; c++)

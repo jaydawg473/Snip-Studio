@@ -865,17 +865,32 @@ public sealed partial class EditorSession
 
         using Bitmap top = document.CopyBaseRegion(new Rectangle(mask.Left, mask.Top, mask.Width, 2));
         using Bitmap bottom = document.CopyBaseRegion(new Rectangle(mask.Left, mask.Bottom - 2, mask.Width, 2));
-        Color panel = top.GetPixel(0, 1), first = top.GetPixel(0, 0), last = bottom.GetPixel(0, 1);
+        // The first cell can also straddle the left edge by one pixel.
+        // Require the entire outside column to match the outside row,
+        // and the adjacent inside column to match the panel. Neither
+        // column may contain source text, an icon or a selection border.
+        int inset = mask.Width >= 5 && top.GetPixel(0, 1) != top.GetPixel(1, 1) ? 1 : 0;
+        Color panel = top.GetPixel(inset, 1), first = top.GetPixel(inset, 0), last = bottom.GetPixel(inset, 1);
         if (panel.A != 255 || first.A != 255 || last.A != 255 ||
             (first == panel) == (last == panel)) return mask;
-        for (int x = 0; x < mask.Width; x++)
+        for (int x = inset; x < mask.Width; x++)
             if (top.GetPixel(x, 0) != first || top.GetPixel(x, 1) != panel ||
                 bottom.GetPixel(x, 0) != panel || bottom.GetPixel(x, 1) != last) return mask;
+        if (inset != 0)
+        {
+            if (mask.Left + 1 > text.Left) return mask;
+            Color outside = first == panel ? last : first;
+            using Bitmap edge = document.CopyBaseRegion(new Rectangle(mask.Left, mask.Top, 2, mask.Height));
+            for (int y = 0; y < mask.Height; y++)
+                if (edge.GetPixel(0, y) != outside ||
+                    edge.GetPixel(1, y) != (y == 0 ? first : y == mask.Height - 1 ? last : panel)) return mask;
+        }
 
         // Keep one blank panel row outside the mask for the color probe
         // and GDI+ edge coverage. Both omitted rows lie outside the full
         // source ink, including any partially covered pixels.
-        return new Rectangle(mask.Left, first == panel ? mask.Top : mask.Top + 2, mask.Width, mask.Height - 2);
+        return new Rectangle(mask.Left + inset, first == panel ? mask.Top : mask.Top + 2,
+            mask.Width - inset, mask.Height - 2);
     }
 
     private static Rectangle ProtectOcrPadding(Rectangle mask, RectangleF text, RectangleF obstacle)

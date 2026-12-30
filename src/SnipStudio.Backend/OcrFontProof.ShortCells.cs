@@ -107,7 +107,8 @@ internal static partial class OcrFontProof
                     atlas = MakeAtlas(font, TextRenderingHint.SystemDefault, s.Paper, brush, format, true);
                     maps.Add((s.Paper, s.Pen), atlas);
                 }
-                var text = Decode(s, atlas, t => t.Length is >= 2 and <= 10 && t.All(char.IsAsciiLetterOrDigit) &&
+                var text = Decode(s, atlas, t => t.Length is >= 2 and <= 10 &&
+                    (t.All(char.IsAsciiLetterOrDigit) || t[^1] == '%' && t[..^1].All(char.IsAsciiDigit)) &&
                     (!atlas.IdenticalStems || t.IndexOfAny(['I', 'l']) < 0) &&
                     // ListView clips the first ClearType fringe at each subitem's left edge,
                     // just as its header does. Compare both full rasterizations exactly.
